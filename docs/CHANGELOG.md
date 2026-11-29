@@ -3,6 +3,11 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.65.2 (2026-11-28)
+
+- parallel-next's `inflight.py` no longer turns a leftover worktree into a false claim. A file whose content the default branch already holds is not claimed, so a squash-merged branch or a merge of main stopped part way claims only what main lacks. A worktree whose work all landed is listed under Idle worktrees with its idle hours and claims nothing.
+- The report's header says how many session rows it read and how many are live, so a session list cut short shows.
+
 ## bstack 0.65.1 (2026-11-28)
 
 - beau-help lists the architecture plugin's new `survey` command, which compares scheduled jobs and project branch activity with what you wrote down.

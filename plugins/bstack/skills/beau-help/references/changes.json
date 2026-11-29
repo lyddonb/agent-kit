@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "id": "bstack@0.65.2",
+      "date": "2026-11-28",
+      "plugin": "bstack",
+      "version": "0.65.2",
+      "changes": [
+        "parallel-next's `inflight.py` no longer turns a leftover worktree into a false claim. A file whose content the default branch already holds is not claimed, so a squash-merged branch or a merge of main stopped part way claims only what main lacks. A worktree whose work all landed is listed under Idle worktrees with its idle hours and claims nothing.",
+        "The report's header says how many session rows it read and how many are live, so a session list cut short shows."
+      ]
+    },
+    {
       "id": "bstack@0.65.1",
       "date": "2026-11-28",
       "plugin": "bstack",
