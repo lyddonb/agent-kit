@@ -9,9 +9,16 @@
 
 - date: 2026-11-29
   plugin: bstack
-  version: 0.66.2
+  version: 0.67.1
   changes:
     - "The Large work item playbook and show-me-your-work say a `spend` entry holds only the spend since the previous one, never a running total, because the ledger adds the entries up. The close records its own spend that way and compares `ledger spend`'s total with the estimate in a `decision` entry. The old wording asked for a final spend entry compared with the estimate, and a run that followed it recorded the whole run's spend again, so `ledger spend` overstated the run."
+
+- date: 2026-11-29
+  plugin: bstack
+  version: 0.67.0
+  changes:
+    - "parallel-next's new `roadmap.py` prints every open item in your repos' `ROADMAP.md` files in one pass: id, priority, status, trigger and Depends on text as written, plus the merged pull requests whose title or branch names the id. It reads each roadmap from the remote default branch and marks an item done only on an explicit marker (`**Done DATE**`, a `— Done` heading, or a status that starts with Done), so a ranking no longer greps each roadmap by hand or mistakes a done item for an open one. Step 2.2 runs it."
+  try: "/parallel-next"
 
 - date: 2026-11-28
   plugin: bstack

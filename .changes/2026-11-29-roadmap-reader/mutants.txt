@@ -1,0 +1,8 @@
+Mutants of roadmap.py at the commit before its final fixup (the id boundary later also rejects a trailing letter, with its own test that fails without it), each run against tests/test_roadmap.py with /usr/bin/python3 (3.9).
+a Done when line counts as done: FAILED (failures=3)
+(equivalent: match() still anchors) done anywhere in a status: OK
+no trailing token boundary on ids: FAILED (failures=3)
+an unread pull list prints none: FAILED (failures=1)
+wrapped field lines dropped: FAILED (failures=3)
+done anywhere in a status (search, no anchor): FAILED (failures=2)
+unmutated: OK

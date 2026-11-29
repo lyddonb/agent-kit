@@ -8,7 +8,7 @@
   ],
   "claims": [
     {
-      "claim": "The kit generates and validates with the new text, and bstack's version moves to 0.66.2 with a changes.yaml entry.",
+      "claim": "The kit generates and validates with the new text, and bstack's version moves to 0.67.1 with a changes.yaml entry.",
       "verdict": "VERIFIED",
       "check": "make gen validate versions BASE=origin/main, and make claude-validate",
       "commit": "92de201",
@@ -49,6 +49,6 @@
     }
   ],
   "release": {
-    "see": "changes.yaml bstack 0.66.2"
+    "see": "changes.yaml bstack 0.67.1"
   }
 }

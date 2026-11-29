@@ -29,7 +29,15 @@ Load beau-mode first if it isn't loaded. This skill ends in a short list of item
 ## 2. Pick candidates
 
 1. Set the limit. Read `budgets.tier2.max_parallel_agents` from the project's `.agents/policy.yaml` and from `~/.agents/policy.yaml`, and take the lower (4 if neither sets it). Subtract the sessions whose `running` (`isRunning` in `list_sessions` output) is true. If the project's instructions cap how many items to propose, the limit is the lower of the two.
-2. Rank the planned work by the project's own rules for choosing what comes next (its `AGENTS.md` or `CLAUDE.md`). With none, take roadmap items whose trigger is met, by priority, then in roadmap order. Blockers, open gates and work already started never take a proposal slot: they were reported in step 1. Skip an item whose trigger isn't met, whose dependency isn't done, or that a human task holds. Read only as far as it takes to settle that, and say which one held it.
+2. Read the roadmaps with one command from this skill's folder, not by grepping them:
+
+   ```bash
+   python3 scripts/roadmap.py PATHS
+   ```
+
+   It reads each repo's `ROADMAP.md` as the remote default branch has it and prints every open item with its id, priority, status, trigger and Depends on text, as written, plus the merged pull requests whose title or branch names its id. Items it marks done are listed by id only; leave them out. An open item's status is a claim: when merged pull requests name it, read them before you call the item untouched or in progress. Exit 1 means a roadmap or a pull request list went unread: say which, and read that roadmap by hand.
+
+   Rank the planned work by the project's own rules for choosing what comes next (its `AGENTS.md` or `CLAUDE.md`). With none, take roadmap items whose trigger is met, by priority, then in roadmap order. Blockers, open gates and work already started never take a proposal slot: they were reported in step 1. Skip an item whose trigger isn't met, whose dependency isn't done, or that a human task holds. Read only as far as it takes to settle that, and say which one held it.
 3. Take about twice the limit. For each, read the item and the code it names, and list the files or globs you would edit by hand. Leave out files a generator writes; the repo's hot files cover most of them. These are guesses: label them inferred everywhere you show them.
 4. Write the candidates to a scratch file, best first, as a JSON list of `{"id", "repo", "paths"}`. `repo` is the repo's folder name. Use the item's id as the roadmap writes it; for an item with none, use its heading as written (`phase 1b`). An item whose work lands in more than one repo gets one entry per repo, all with the same id, and its state is the worst of its entries. Then run:
 

@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "goal": "Give any agent ranking what's next one command that prints every open roadmap item across the workspace repos, with the merged pull requests that name it, so the ranking stops grepping five or six roadmaps by hand and stops mistaking done items for open ones.",
+  "changed": [
+    "New parallel-next/scripts/roadmap.py PATHS: reads each repo's ROADMAP.md from the remote default branch and prints every open ### entry and every open row of a table with a Status, Opens when or Starts when column, with id, priority, status, trigger and Depends on text as written, the merged pull requests whose title or branch names the id, and the done ids in one line. --json and --no-pulls; exit 1 when a roadmap or a pull request list went unread.",
+    "An item is done only on an explicit marker: **Done DATE**, a heading ending in Done, a Status line or cell starting with Done, a Done trigger cell in a table without a Status column, or (done in a row's name.",
+    "parallel-next step 2.2 runs it before ranking; ROADMAP.md marks R51 done. bstack 0.67.0. The workspace AGENTS.md ranking switches to it in a paired pull request."
+  ],
+  "claims": [
+    {
+      "claim": "On made-up fixtures in each of the six formats, it reads entries, unit headings, milestone, unit and phase tables, wrapped fields and section status notes; done markers close items and Done when does not; ids match pull requests only as whole tokens (R5 not R50, P4.1 not P4.10, A0 not a hex branch suffix like a0f9ed, p4-1 branches); a Lands in repo is searched; the working-tree copy is not read; an unread or truncated pull list is a problem, never 'none'.",
+      "verdict": "VERIFIED",
+      "check": "/usr/bin/python3 -m unittest tests.test_roadmap -v (19 tests), plus six mutants of the done, boundary, wrapping and unread rules: five fail the tests, one is equivalent",
+      "commit": "06a4c21",
+      "record": ".changes/2026-11-29-roadmap-reader/test-roadmap.txt",
+      "remaining": "Formats not in the six workspace roadmaps are untested."
+    },
+    {
+      "claim": "Run on the six workspace roadmaps it exits 0, also with a gh whose auth status fails, and matches a hand read on every item in five of them; in the sixth one phase row whose cell says Built instead of Done is listed as open. The five items a 2026-11-29 ranking misread as open come out done, and R1 and R52 show their merged pull requests.",
+      "verdict": "VERIFIED",
+      "check": "roadmap.py agent-kit agentfiles agent-ledger quality finances architecture --json under /usr/bin/python3, compared set by set with the hand read",
+      "commit": "06a4c21",
+      "record": ".changes/2026-11-29-roadmap-reader/live-run.txt",
+      "remaining": "The Built row stays listed as open until that roadmap says Done, so R51's Done when holds on every row but that one. The hand read flagged six items ambiguous and the author settled them, so it is not fully independent. Private repos are reported pass or fail only."
+    },
+    {
+      "claim": "The generated files are current, skills validate, and the whole suite passes with the release bump.",
+      "verdict": "VERIFIED",
+      "check": "make versions, make unit (1762 tests, 27 skipped), make check validate, with nothing else writing to the worktree",
+      "commit": "9564a25",
+      "record": ".changes/2026-11-29-roadmap-reader/make-test.txt",
+      "remaining": "CI has not run yet."
+    }
+  ],
+  "next": [
+    {
+      "item": "Change the one Built phase cell in the private quality roadmap to Done",
+      "source": "inferred from this change's live run",
+      "why_now": "It is the only row the reader lists as open that a hand read calls done.",
+      "impact": "Rankings stop seeing a finished phase as open work; a one-word docs edit."
+    },
+    {
+      "item": "R58: a repo declares the files every release rewrites as hot",
+      "source": "ROADMAP.md R58",
+      "why_now": "This pull request and the cfo release both bump bstack-wide release files at the same time.",
+      "impact": "parallel-next stops calling such pairs clear or conflict by chance."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack@0.67.0"
+  }
+}
