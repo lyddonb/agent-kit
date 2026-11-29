@@ -3,6 +3,17 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.65.1 (2026-11-28)
+
+- beau-help lists the architecture plugin's new `survey` command, which compares scheduled jobs and project branch activity with what you wrote down.
+
+## architecture 0.2.0 (2026-11-28)
+
+- `arch.py survey` now finds what the register missed, with no model, no network and no process started. It lists the launchd jobs and scheduled tasks on the machine against the `systems.yaml` inventory you write, and each project's recent local branch moves against the state in your projects file. It appends what it saw to `observations.csv`, opens one `unlisted-job` risk for each launchd or runner job no component claims, and adds a question when a project's fact changes to active but quiet or dormant but busy. A job or project that disappears gets one `gone` row. A second run on an unchanged machine adds nothing.
+- `arch.py survey --dry-run` prints the report and writes nothing. The survey reads a clone's `.git` folder as plain text and never runs `git`, so a clone's own config cannot make it run a program. It checks the books before it starts and again before it writes, replaces each file whole, refuses a books file or folder that is a symlink, and skips and names any plist, folder or clone it should not read: a label with control characters, a symlink, a `.git` pointer, a repo whose origin is not the owner's.
+- `arch.py check` now checks `observations.csv` (and, with `--base`, that past rows are unchanged) and `systems.yaml`, including an `ignore` entry whose kind contradicts its label, and `check --projects FILE` fails a component whose project does not exist. `arch.py summary` adds an `observations` block with the latest fact per job and project and counts by fact.
+- Try: `Write a `systems.yaml` with `version: 1` and `components: {}`, add an `unlisted-job` row to `rubric.csv` and an `## Open` section to `questions.md`, then run `arch.py survey BOOKS --projects FILE --owner LOGIN --launch-agents DIR --tasks-dir DIR --home DIR --dry-run` on a scratch folder.`
+
 ## bstack 0.65.0 (2026-11-28)
 
 - local-ci's tick no longer spends the machine's one slot on a pull request that conflicts with its base. It tries the merge locally with `git merge-tree` after the fetch, and a conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` instead of a run. `run --pr N` refuses it the same way; `--force` runs the head as it is.

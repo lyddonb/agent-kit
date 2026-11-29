@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "goal": "Give the Head of Architecture its first sensors: one command that compares what is scheduled on the machine and what each project's clones show with what was written down, and books the difference (the second piece of R54).",
+  "changed": [
+    "arch.py survey (architecture 0.2.0): a schedule sensor over launchd plists and scheduled-task folder names, and an activity sensor over each project's local clones.",
+    "The survey appends to observations.csv only when a fact changes, opens one unlisted-job risk per launchd or runner job no component claims, and adds a question when a project's activity contradicts its stated state.",
+    "After two adversarial reviews the survey starts no process: it reads a clone's origin and last branch move as text, refuses symlinked books files, and replaces each file whole.",
+    "check validates observations.csv and systems.yaml; summary reports the latest observation per key.",
+    "bstack 0.64.1: beau-help's generated catalog lists the new command."
+  ],
+  "claims": [
+    {
+      "claim": "A clone whose own git config would run a program (a signature program, or an ssh command through a promisor remote) runs nothing during a survey, and a job that disappears is booked as gone.",
+      "verdict": "VERIFIED",
+      "check": "the arch.py CLI run on the first reviewer's three attack fixtures, marker files counted afterwards",
+      "commit": "6bdcff3",
+      "record": ".changes/2026-11-28-arch-survey/replay.txt",
+      "remaining": "Synthetic trees. A dry run on the author's machine against a real project list also passed and wrote nothing; its output is private and not kept here."
+    },
+    {
+      "claim": "The whole test suite passes on the branch merged with main, including a test that fails if a survey starts any process and a seeded property test over random job sets.",
+      "verdict": "VERIFIED",
+      "check": "unittest discover -s tests under Python 3.12",
+      "commit": "6bdcff3",
+      "record": ".changes/2026-11-28-arch-survey/full-suite.txt",
+      "remaining": "macOS only; CI runs it on Linux."
+    },
+    {
+      "claim": "The date the activity sensor reports is when work happened on the project.",
+      "verdict": "UNCHECKED",
+      "check": "none: it is when a local branch last moved on this machine, read from ref logs that git drops after 90 days by default",
+      "commit": "6bdcff3",
+      "record": "",
+      "remaining": "Work pushed from another machine and never pulled is invisible; the docs say so."
+    },
+    {
+      "claim": "Two surveys can run at once.",
+      "verdict": "UNCHECKED",
+      "check": "none: there is no lock; a file that changed since it was read stops the run, but a short window remains",
+      "commit": "6bdcff3",
+      "record": "",
+      "remaining": "A lock belongs with the daily job, which is not built yet."
+    }
+  ],
+  "next": [
+    {
+      "item": "The private books and a first brief written from a real survey",
+      "source": "ROADMAP.md R54",
+      "why_now": "The survey has only seen fixtures and one dry run; the books are where its rows become permanent.",
+      "impact": "Beau reads what runs for each active project, the risks opened and the questions, in one brief."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml architecture@0.2.0"
+  }
+}

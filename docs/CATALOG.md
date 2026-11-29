@@ -95,11 +95,11 @@ A CFO for AI and cloud spending. Keeps a private cost ledger from receipts and p
 
 ## `architecture`
 
-A Head of Architecture for your systems. Keeps a private, append-only register of risks to their stability, folds it into states and ranks it by a written rule, and proposes fixes for you to approve. Never changes code, CI, config or infrastructure itself.
+A Head of Architecture for your systems. Keeps a private, append-only register of risks to their stability, folds it into states and ranks it by a written rule, surveys what runs and what each project's git history says against what you wrote down, and proposes fixes for you to approve. Never changes code, CI, config or infrastructure itself.
 
 | Skill | Description |
 |---|---|
-| [`arch-books`](../plugins/architecture/skills/arch-books/SKILL.md) | Check and summarize the Head of Architecture's private risk register, the append-only list of risks to your systems' stability. Checks find illegal state moves, a risk closed without a receipt, scores that differ from the rubric, spreadsheet-formula cells and edited history. Summary folds the rows into each risk's state, score and tier. Use before committing to the books, to rank the risks, to record a risk, or when asked to "check the risk register", "summarize the risks" or "what are the top risks to stability". |
+| [`arch-books`](../plugins/architecture/skills/arch-books/SKILL.md) | Check, summarize and survey the Head of Architecture's private risk register, the append-only list of risks to your systems' stability. Checks find illegal state moves, a risk closed without a receipt, scores that differ from the rubric, spreadsheet-formula cells and edited history. Summary folds the rows into each risk's state, score and tier. Survey compares what runs on the machine with the inventory you wrote and each project's recent local branch moves with its stated state, then records observations, opens risks and adds questions, with no model, no network and no process started. Use before committing to the books, to rank the risks, to record a risk, to find jobs nobody listed, or when asked to "check the risk register", "summarize the risks", "what are the top risks to stability" or "survey my systems". |
 
 ## `video`
 

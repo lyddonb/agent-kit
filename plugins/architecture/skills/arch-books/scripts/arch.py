@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Check and summarize the Head of Architecture's risk register.
+"""Check, summarize and survey the Head of Architecture's books.
 
-    uv run --python 3.12 arch.py check BOOKS [--base REF]
-    uv run --python 3.12 arch.py summary BOOKS [--json]
+    uv run --python 3.12 arch.py check BOOKS [--base REF] [--projects FILE]
+    uv run --python 3.12 arch.py summary BOOKS [--json] [--base REF]
+    uv run --python 3.12 arch.py survey BOOKS --projects FILE --owner LOGIN [--launch-agents DIR]
+        [--tasks-dir DIR] [--home DIR] [--window-days N] [--dry-run]
 
 Exit 0 when clean, 1 when the books have problems, 2 when an input is missing or unusable.
 Python 3.10 or later, standard library only, no network.
@@ -10,21 +12,52 @@ Python 3.10 or later, standard library only, no network.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
+import errno
+import hashlib
 import io
 import json
 import os
+import plistlib
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import unicodedata
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
-from typing import Iterator, NamedTuple
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any, Iterator, NamedTuple
 
 RISKS = "risks.csv"
 RUBRIC = "rubric.csv"
+OBSERVATIONS = "observations.csv"
+SYSTEMS = "systems.yaml"
+QUESTIONS = "questions.md"
+OBS_COLUMNS = ("date", "sensor", "subject", "fact", "detail")
+SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing", "gone")
+ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread", "gone")
+GONE = "gone"
+RISK_KINDS = ("launchd", "runner")
+FACTS = {"schedule": SCHEDULE_FACTS, "activity": ACTIVITY_FACTS}
+KINDS = ("launchd", "runner", "task")
+RUNNER_PREFIX = "actions.runner."
+SCHEDULE_KEYS = ("KeepAlive", "RunAtLoad", "StartCalendarInterval", "StartInterval", "WatchPaths")
+COMPONENT_STATES = ("proposed", "confirmed")
+COMPONENT_KEYS = ("project", "what", "runs_on", "state", "jobs")
+SYSTEMS_KEYS = ("version", "components", "ignore")
+PROJECT_STATES = ("active", "dormant", "proposed")
+UNLISTED = "unlisted-job"
+MAX_LABEL = 200
+MAX_PLIST_BYTES = 1_000_000
+MAX_CONFIG_BYTES = 1_000_000
+MAX_LOG_TAIL = 65_536
+MAX_LOG_ENTRIES = 2000
+MAX_LOG_DEPTH = 16
+MAX_WINDOW_DAYS = 60
+UNCOUNTED_MOVES = ("clone:", "branch:", "reset:")
 RISK_COLUMNS = ("risk_id", "date", "event", "component", "failure_mode", "consequence",
                 "likelihood", "detection", "evidence", "question", "note")
 RUBRIC_COLUMNS = ("failure_mode", "consequence", "likelihood", "detection", "why")
@@ -68,6 +101,12 @@ _DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 _QUESTION = re.compile(r"Q[1-9][0-9]*")
 _SCORE = re.compile(r"[1-4]")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+_PROGRAM = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+_REFLOG_HEAD = re.compile(r"[0-9a-f]{40,64} [0-9a-f]{40,64} .* ([0-9]{1,11}) [+-][0-9]{4}")
+_SECTION = re.compile(r'\[\s*([A-Za-z][A-Za-z0-9.-]*)(?:\s+"([^"\\]*)")?\s*\]')
+_KEYLINE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*=(.*)")
+_PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 _FORMULA_FIRST = "=+-@＝＋－＠"
 
 
@@ -334,21 +373,566 @@ def fold(rows: list[Row], rubric: dict, view: BaseView | None = None) -> tuple[d
     return risks, problems
 
 
-def read_books(books_dir: str) -> tuple[bytes, bytes]:
-    root = Path(books_dir)
-    if not root.is_dir():
-        raise Unusable(f"not a directory: {books_dir}")
-    out = []
-    for name in (RISKS, RUBRIC):
-        path = root / name
+class YamlError(Exception):
+    def __init__(self, line: int, message: str):
+        super().__init__(message)
+        self.line = line
+        self.message = message
+
+
+def _strip_comment(text: str) -> str:
+    quote = None
+    expect = True
+    i = 0
+    while i < len(text):
+        char = text[i]
+        prev = text[i - 1] if i else " "
+        after = text[i + 1:i + 2]
+        if quote:
+            if char == "\\" and quote == '"':
+                i += 2
+                continue
+            if char == quote:
+                if quote == "'" and after == "'":
+                    i += 2
+                    continue
+                quote = None
+        elif char in "\"'" and expect:
+            quote = char
+            expect = False
+        elif char == "#" and prev in " \t":
+            return text[:i]
+        elif char in " \t":
+            pass
+        elif char in "[{,":
+            expect = True
+        elif char == ":":
+            expect = after in ("", " ", "\t")
+        elif char == "-" and not text[:i].strip():
+            expect = after in ("", " ", "\t")
+        else:
+            expect = False
+        i += 1
+    return text
+
+
+_INT = re.compile(r"[-+]?(0|[1-9]\d*)\Z")
+_FLOAT = re.compile(r"[-+]?((0|[1-9]\d*)\.\d*|\.\d+|(0|[1-9]\d*))([eE][-+]?\d+)?\Z")
+
+
+def _plain(text: str, n: int) -> Any:
+    if text.startswith("- ") or text == "-" or text[:1] in "]},":
+        raise YamlError(n, "unsupported YAML: plain value starts with '" + text[:1] + "'")
+    if ": " in text or text.endswith(":"):
+        raise YamlError(n, "unsupported YAML: ': ' inside a plain value (quote it)")
+    if text in ("", "~", "null", "Null", "NULL"):
+        return None
+    if text in ("true", "True", "TRUE"):
+        return True
+    if text in ("false", "False", "FALSE"):
+        return False
+    if _INT.match(text):
+        return int(text)
+    if _FLOAT.match(text):
+        return float(text)
+    return text
+
+
+def _quoted(text: str, start: int, n: int) -> tuple[str, int]:
+    quote = text[start]
+    out: list[str] = []
+    i = start + 1
+    while i < len(text):
+        char = text[i]
+        if quote == '"' and char == "\\" and i + 1 < len(text):
+            escaped = {"n": "\n", "t": "\t", '"': '"', "\\": "\\"}.get(text[i + 1])
+            if escaped is None:
+                raise YamlError(n, "unsupported YAML: escape \\" + text[i + 1] + " (only \\n \\t \\\" \\\\ are supported)")
+            out.append(escaped)
+            i += 2
+            continue
+        if quote == "'" and char == "'" and text[i + 1:i + 2] == "'":
+            out.append("'")
+            i += 2
+            continue
+        if char == quote:
+            return "".join(out), i + 1
+        out.append(char)
+        i += 1
+    raise YamlError(n, "unterminated quoted string")
+
+
+class _Flow:
+    def __init__(self, text: str, n: int):
+        self.s, self.i, self.n = text, 0, n
+
+    def ws(self) -> None:
+        while self.i < len(self.s) and self.s[self.i] in " \t":
+            self.i += 1
+
+    def value(self) -> Any:
+        self.ws()
+        if self.i >= len(self.s):
+            raise YamlError(self.n, "unterminated flow collection")
+        char = self.s[self.i]
+        if char == "{":
+            return self.mapping()
+        if char == "[":
+            return self.sequence()
+        if char in "\"'":
+            value, self.i = _quoted(self.s, self.i, self.n)
+            return value
+        if char in "&*!|>":
+            raise YamlError(self.n, "unsupported YAML: anchors, tags and block markers inside flow collections")
+        start = self.i
+        while self.i < len(self.s) and self.s[self.i] not in ",]}":
+            self.i += 1
+        return _plain(self.s[start:self.i].strip(), self.n)
+
+    def sequence(self) -> list:
+        self.i += 1
+        out: list = []
+        while True:
+            self.ws()
+            if self.i >= len(self.s):
+                raise YamlError(self.n, "unterminated flow list")
+            if self.s[self.i] == "]":
+                self.i += 1
+                return out
+            if self.s[self.i] == ",":
+                raise YamlError(self.n, "unsupported YAML: empty element in a flow list")
+            quoted = self.s[self.i] in "\"'"
+            item = self.value()
+            if not quoted and isinstance(item, str) and re.search(r"\s", item):
+                raise YamlError(self.n, "unsupported YAML: quote flow list items that contain spaces")
+            out.append(item)
+            self.separator("]")
+
+    def separator(self, closer: str) -> None:
+        self.ws()
+        if self.i >= len(self.s):
+            raise YamlError(self.n, "unterminated flow collection")
+        if self.s[self.i] == ",":
+            self.i += 1
+        elif self.s[self.i] != closer:
+            raise YamlError(self.n, f"unsupported YAML: expected ',' or '{closer}' in a flow collection")
+
+    def mapping(self) -> dict:
+        self.i += 1
+        out: dict = {}
+        while True:
+            self.ws()
+            if self.i >= len(self.s):
+                raise YamlError(self.n, "unterminated flow mapping")
+            if self.s[self.i] == "}":
+                self.i += 1
+                return out
+            if self.s[self.i] in "\"'":
+                key, self.i = _quoted(self.s, self.i, self.n)
+            else:
+                start = self.i
+                while self.i < len(self.s) and self.s[self.i] not in ":,}":
+                    self.i += 1
+                key = self.s[start:self.i].strip()
+            self.ws()
+            if self.i >= len(self.s) or self.s[self.i] != ":" or not key:
+                raise YamlError(self.n, "unsupported YAML: flow mapping entry without 'key: value'")
+            if self.s[self.i + 1:self.i + 2] not in ("", " ", "\t"):
+                raise YamlError(self.n, "unsupported YAML: write a space after the colon in an inline map")
+            if key in out:
+                raise YamlError(self.n, f"unsupported YAML: duplicate key '{key}'")
+            self.i += 1
+            self.ws()
+            if self.i < len(self.s) and self.s[self.i] in ",}":
+                out[key] = None
+            else:
+                out[key] = self.value()
+            self.separator("}")
+
+
+def _inline(text: str, n: int) -> Any:
+    text = text.strip()
+    if text[:1] in ("{", "["):
+        flow = _Flow(text, n)
+        value = flow.value()
+        flow.ws()
+        if flow.i != len(text):
+            raise YamlError(n, "unsupported YAML: text after a flow collection")
+        return value
+    if text[:1] in ("\"", "'"):
+        value, end = _quoted(text, 0, n)
+        if text[end:].strip():
+            raise YamlError(n, "unsupported YAML: text after a quoted string")
+        return value
+    if text[:1] in ("&", "*", "!", "|", ">", "@", "`", "%"):
+        raise YamlError(n, "unsupported YAML: anchors, aliases, tags or block scalars here")
+    return _plain(text, n)
+
+
+def _split_key(text: str) -> tuple[str, str] | None:
+    if text[:1] in ("\"", "'"):
         try:
-            size = path.stat().st_size
-            if size > MAX_FILE_BYTES:
-                raise Unusable(f"{path} is {size} bytes, over the {MAX_FILE_BYTES} byte limit")
-            out.append(path.read_bytes())
+            key, end = _quoted(text, 0, 0)
+        except YamlError:
+            return None
+        after = text[end:]
+        if after.startswith(":") and (len(after) == 1 or after[1] == " "):
+            return key, after[1:].strip()
+        return None
+    found = re.search(r":(?: |\Z)", text)
+    if not found or found.start() == 0:
+        return None
+    return text[:found.start()].strip(), text[found.end():].strip()
+
+
+def _is_seq(text: str) -> bool:
+    return text == "-" or text.startswith("- ")
+
+
+class _Yaml:
+    def __init__(self, text: str):
+        self.entries: list[tuple[int, int, str]] = []
+        for n, line in enumerate(text.splitlines(), 1):
+            content = _strip_comment(line).rstrip()
+            if not content.strip():
+                continue
+            lead = content[:len(content) - len(content.lstrip())]
+            if "\t" in lead:
+                raise YamlError(n, "unsupported YAML: tab indentation")
+            self.entries.append((n, len(lead), content.strip()))
+        self.pos = 0
+
+    def parse(self) -> Any:
+        if not self.entries:
+            return None
+        n, indent, text = self.entries[0]
+        if text.startswith("---") or text.startswith("..."):
+            raise YamlError(n, "unsupported YAML: document markers")
+        value = self.node(indent)
+        if self.pos < len(self.entries):
+            raise YamlError(self.entries[self.pos][0], "unsupported YAML: unexpected indentation")
+        return value
+
+    def node(self, indent: int) -> Any:
+        return self.seq(indent) if _is_seq(self.entries[self.pos][2]) else self.map(indent)
+
+    def peek_deeper(self, indent: int) -> bool:
+        return self.pos < len(self.entries) and self.entries[self.pos][1] > indent
+
+    def map(self, indent: int) -> dict:
+        out: dict = {}
+        while self.pos < len(self.entries):
+            n, ind, text = self.entries[self.pos]
+            if ind != indent or _is_seq(text):
+                break
+            pair = _split_key(text)
+            if pair is None:
+                raise YamlError(n, "unsupported YAML: expected 'key: value'")
+            key, rest = pair
+            if key in out:
+                raise YamlError(n, f"unsupported YAML: duplicate key '{key}'")
+            self.pos += 1
+            if rest == "":
+                if self.peek_deeper(indent):
+                    out[key] = self.node(self.entries[self.pos][1])
+                elif (self.pos < len(self.entries) and self.entries[self.pos][1] == indent
+                      and _is_seq(self.entries[self.pos][2])):
+                    out[key] = self.seq(indent)
+                else:
+                    out[key] = None
+            else:
+                out[key] = _inline(rest, n)
+        self.reject_leftover(indent)
+        return out
+
+    def seq(self, indent: int) -> list:
+        out: list = []
+        while self.pos < len(self.entries):
+            n, ind, text = self.entries[self.pos]
+            if ind != indent or not _is_seq(text):
+                break
+            item = text[1:].strip()
+            self.pos += 1
+            if item == "":
+                out.append(self.node(self.entries[self.pos][1]) if self.peek_deeper(indent) else None)
+                continue
+            pair = None if item[:1] in ("{", "[", "\"", "'") else _split_key(item)
+            if pair is not None:
+                key, rest = pair
+                if rest == "" or self.peek_deeper(indent):
+                    raise YamlError(n, "unsupported YAML: multi-line mapping inside a list item")
+                out.append({key: _inline(rest, n)})
+            else:
+                out.append(_inline(item, n))
+        self.reject_leftover(indent)
+        return out
+
+    def reject_leftover(self, indent: int) -> None:
+        if self.pos < len(self.entries):
+            n, ind, _ = self.entries[self.pos]
+            if ind > indent:
+                raise YamlError(n, "unsupported YAML: unexpected indentation")
+            if ind == indent:
+                raise YamlError(n, "unsupported YAML: list item and mapping key at the same level")
+
+
+def parse_yaml(text: str) -> Any:
+    try:
+        return _Yaml(text).parse()
+    except RecursionError:
+        raise YamlError(1, "unsupported YAML: nested too deeply") from None
+
+
+def sanitize(text: str, limit: int = 80) -> str:
+    shown = "".join(char if " " <= char <= "~" else char.encode("unicode_escape").decode("ascii") for char in text)
+    return shown if len(shown) <= limit else shown[:limit - 3] + "..."
+
+
+def label_problem(label: str) -> str | None:
+    if not label:
+        return "is empty"
+    if not label.isascii():
+        return "has a non-ASCII character (a look-alike letter could pass for another label)"
+    if len(label) > MAX_LABEL:
+        return f"is longer than {MAX_LABEL} characters"
+    return text_problem(label)
+
+
+def job_key_problem(key: str) -> str | None:
+    kind, colon, label = key.partition(":")
+    if not colon or kind not in KINDS:
+        return "must look like launchd:LABEL, runner:LABEL or task:NAME"
+    why = label_problem(label)
+    if why:
+        return f"label {why}"
+    if (kind == "runner") != label.startswith(RUNNER_PREFIX) and kind != "task":
+        return f"a runner label starts with {RUNNER_PREFIX} and a launchd label does not"
+    return None
+
+
+def job_ignored(key: str, ignore: tuple) -> bool:
+    return any(key.startswith(entry[:-1]) if entry.endswith("*") else key == entry for entry in ignore)
+
+
+@dataclass
+class Systems:
+    components: dict
+    claims: dict
+    ignore: tuple
+
+
+def _line_of(text: str, name: str) -> int:
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.strip().startswith(name + ":") or line.strip().startswith(f'"{name}":'):
+            return number
+    return 1
+
+
+def read_systems(data: bytes, project_ids: set | None = None) -> tuple["Systems | None", list[Problem]]:
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        return None, [Problem(SYSTEMS, 1, f"is not valid UTF-8 ({error.reason} at byte {error.start})")]
+    try:
+        tree = parse_yaml(text)
+    except YamlError as error:
+        raise Unusable(f"{SYSTEMS}:{error.line}: {sanitize(error.message, 300)}") from error
+    problems: list[Problem] = []
+
+    def report(name: str, message: str) -> None:
+        problems.append(Problem(SYSTEMS, _line_of(text, name) if name else 1, sanitize(message, 300)))
+
+    def plain_text(name: str, field_name: str, value: Any) -> None:
+        if not isinstance(value, str) or not value:
+            report(name, f"{field_name} must be non-empty text")
+            return
+        why = text_problem(value)
+        if why:
+            report(name, f"{field_name} {why}")
+
+    if not isinstance(tree, dict):
+        return None, [Problem(SYSTEMS, 1, "must be a mapping with version, components and ignore")]
+    for key in tree:
+        if key not in SYSTEMS_KEYS:
+            report(key, f"unknown top-level key {key} (expected {', '.join(SYSTEMS_KEYS)})")
+    if type(tree.get("version")) is not int or tree.get("version") != 1:
+        report("version", "version must be 1")
+    components = tree.get("components")
+    if not isinstance(components, dict):
+        report("components", "components must be a mapping (write components: {} for none)")
+        components = {}
+    claims: dict = {}
+    for cid, body in components.items():
+        if name_problem(str(cid)):
+            report(str(cid), f"component id {cid} must be lowercase letters, digits and hyphens, starting with a letter or digit, at most {MAX_NAME} characters")
+        if not isinstance(body, dict):
+            report(str(cid), f"component {cid} must be a mapping with {', '.join(COMPONENT_KEYS)}")
+            continue
+        for key in body:
+            if key not in COMPONENT_KEYS:
+                report(str(cid), f"component {cid} has unknown key {key} (expected {', '.join(COMPONENT_KEYS)})")
+        for field_name in ("project", "what", "runs_on"):
+            plain_text(str(cid), f"component {cid} {field_name}", body.get(field_name))
+        if body.get("state") not in COMPONENT_STATES:
+            report(str(cid), f"component {cid} state must be one of {', '.join(COMPONENT_STATES)}")
+        project = body.get("project")
+        if project_ids is not None and isinstance(project, str) and project and project not in project_ids:
+            report(str(cid), f"component {cid} project {sanitize(project)} is not in the projects file")
+        jobs = body.get("jobs", [])
+        if not isinstance(jobs, list):
+            report(str(cid), f"component {cid} jobs must be a list of job keys")
+            continue
+        for job in jobs:
+            why = job_key_problem(job) if isinstance(job, str) else "must be text like launchd:LABEL"
+            if why:
+                report(str(cid), f"component {cid} job {sanitize(str(job))} {why}")
+            elif job in claims:
+                report(str(cid), f"job {job} is claimed by {claims[job]} and by {cid}")
+            else:
+                claims[job] = str(cid)
+    ignore = tree.get("ignore", [])
+    entries: list[str] = []
+    if not isinstance(ignore, list):
+        report("ignore", "ignore must be a list of job keys, each optionally ending in *")
+        ignore = []
+    for entry in ignore:
+        shown = sanitize(str(entry))
+        if not isinstance(entry, str):
+            report("ignore", f"ignore entry {shown} must be text like launchd:LABEL or launchd:PREFIX*")
+            continue
+        body = entry[:-1] if entry.endswith("*") else entry
+        kind, colon, label = body.partition(":")
+        if not colon or kind not in KINDS or (label and text_problem(label)) or len(label) > MAX_LABEL or (entry == body and not label):
+            report("ignore", f"ignore entry {shown} must look like launchd:LABEL or launchd:PREFIX*")
+            continue
+        if kind == "launchd" and label.startswith(RUNNER_PREFIX):
+            report("ignore", f"ignore entry {shown}: a label starting with {RUNNER_PREFIX} must be runner:LABEL, not launchd:")
+            continue
+        if kind == "runner" and label and not label.startswith(RUNNER_PREFIX):
+            report("ignore", f"ignore entry {shown}: a runner label starts with {RUNNER_PREFIX}")
+            continue
+        entries.append(entry)
+    if problems:
+        return None, problems
+    return Systems(components, claims, tuple(entries)), []
+
+
+def fold_observations(rows: list[Row]) -> tuple[dict, list[Problem]]:
+    problems: list[Problem] = []
+    latest: dict = {}
+    limit = (utc_today() + timedelta(days=1)).isoformat()
+    for row in rows:
+        cells = row.cells
+
+        def report(message: str) -> None:
+            problems.append(Problem(OBSERVATIONS, row.line, message))
+
+        sensor, fact, subject, when = cells["sensor"], cells["fact"], cells["subject"], cells["date"]
+        if sensor not in FACTS:
+            report(f"sensor must be one of {', '.join(FACTS)}")
+            continue
+        if fact not in FACTS[sensor]:
+            report(f"{sensor} fact must be one of {', '.join(FACTS[sensor])}")
+        if sensor == "schedule":
+            why = job_key_problem(subject)
+            if why:
+                report(f"subject {why}")
+        elif not _PROJECT.fullmatch(subject):
+            report("subject must be a project id of letters, digits, dots, underscores and hyphens, at most 64 characters")
+        dated = valid_date(when)
+        if not dated:
+            report("date must be a real date like 2026-11-27")
+        elif when > limit:
+            report(f"date {when} is in the future")
+        known = latest.get((sensor, subject))
+        if known is not None and dated and valid_date(known["date"]) and when < known["date"]:
+            report(f"date {when} is earlier than this subject's previous row ({known['date']})")
+        latest[(sensor, subject)] = cells
+    return latest, problems
+
+
+@dataclass
+class BookFiles:
+    risks: bytes
+    rubric: bytes
+    observations: bytes | None = None
+    systems: bytes | None = None
+
+
+@dataclass
+class Inspection:
+    risks: dict
+    rubric: dict
+    count: int
+    problems: list[Problem]
+    observations: dict
+    systems: "Systems | None"
+
+
+def open_regular(path: Path, flags: int = 0) -> int:
+    return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | flags)
+
+
+def read_file(root: Path, name: str, required: bool) -> bytes | None:
+    path = root / name
+    if path.is_symlink():
+        raise Unusable(f"{path} is a symlink, not followed")
+    try:
+        descriptor = open_regular(path)
+    except FileNotFoundError as error:
+        if required:
+            raise Unusable(f"cannot read {path}: {error.strerror or error}") from error
+        return None
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise Unusable(f"{path} is a symlink, not followed") from error
+        raise Unusable(f"cannot read {path}: {error.strerror or error}") from error
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise Unusable(f"{path} is not a regular file")
+        if info.st_size > MAX_FILE_BYTES:
+            raise Unusable(f"{path} is {info.st_size} bytes, over the {MAX_FILE_BYTES} byte limit")
+        try:
+            return handle.read()
         except OSError as error:
             raise Unusable(f"cannot read {path}: {error.strerror or error}") from error
-    return out[0], out[1]
+
+
+def read_books(books_dir: str) -> BookFiles:
+    root = Path(books_dir)
+    if root.is_symlink():
+        raise Unusable(f"{books_dir} is a symlink, not followed")
+    if not root.is_dir():
+        raise Unusable(f"not a directory: {books_dir}")
+    if (root / QUESTIONS).is_symlink():
+        raise Unusable(f"{root / QUESTIONS} is a symlink, not followed")
+    return BookFiles(read_file(root, RISKS, True), read_file(root, RUBRIC, True),
+                     read_file(root, OBSERVATIONS, False), read_file(root, SYSTEMS, False))
+
+
+def write_atomic(root: Path, name: str, data: bytes, expected: bytes | None) -> None:
+    path = root / name
+    if read_file(root, name, False) != expected:
+        raise Unusable(f"{path} changed since it was read; nothing more was written")
+    if len(data) > MAX_FILE_BYTES:
+        raise Unusable(f"the survey would write {path} at {len(data)} bytes, over the {MAX_FILE_BYTES} byte limit")
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode)
+    except FileNotFoundError:
+        mode = 0o644
+    handle, temporary = tempfile.mkstemp(dir=root, prefix=f".{name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary)
+        raise
 
 
 def _git(books_dir: str, *args: str) -> subprocess.CompletedProcess:
@@ -378,7 +962,7 @@ def read_base(books_dir: str, ref: str) -> tuple[list[Problem], dict]:
         top_dir = os.fsdecode(top.stdout).rstrip("\n")
         if top.returncode != 0 or os.path.realpath(top_dir) != os.path.realpath(books_dir):
             return cannot("the books folder must be the top level of its git work tree"), {}
-        for name in (RISKS, RUBRIC):
+        for name in (RISKS, RUBRIC, OBSERVATIONS):
             listed = _git(books_dir, "ls-tree", "--name-only", ref, "--", name)
             if listed.returncode != 0:
                 return cannot("git ls-tree failed"), {}
@@ -393,17 +977,33 @@ def read_base(books_dir: str, ref: str) -> tuple[list[Problem], dict]:
     return [], shown
 
 
-def append_only_problems(ref: str, base_risks: bytes | None, current: bytes) -> Iterator[Problem]:
-    old, new = _lines(base_risks or b""), _lines(current)
+def append_only_problems(ref: str, name: str, base_data: bytes | None, current: bytes) -> Iterator[Problem]:
+    old, new = _lines(base_data or b""), _lines(current)
     for index, line in enumerate(old):
         if index >= len(new) or new[index] != line:
-            yield Problem(RISKS, index + 1, f"a past row was edited or deleted (line {index + 1} differs from {ref})")
+            yield Problem(name, index + 1, f"a past row was edited or deleted (line {index + 1} differs from {ref})")
             return
 
 
-def load(books_dir: str, base: str | None = None) -> tuple[dict, int, list[Problem]]:
-    risks_data, rubric_data = read_books(books_dir)
-    rubric, problems = read_rubric(rubric_data)
+def inspect_books(files: BookFiles, view: BaseView | None = None, project_ids: set | None = None) -> Inspection:
+    rubric, problems = read_rubric(files.rubric)
+    rows, table_problems = read_table(RISKS, files.risks, RISK_COLUMNS)
+    risks, row_problems = fold(rows, rubric, view)
+    all_problems = problems + sorted(table_problems + row_problems, key=lambda p: p.line)
+    latest: dict = {}
+    if files.observations is not None:
+        obs_rows, obs_table = read_table(OBSERVATIONS, files.observations, OBS_COLUMNS)
+        latest, obs_problems = fold_observations(obs_rows)
+        all_problems += sorted(obs_table + obs_problems, key=lambda p: p.line)
+    systems = None
+    if files.systems is not None:
+        systems, system_problems = read_systems(files.systems, project_ids)
+        all_problems += system_problems
+    return Inspection(risks, rubric, len(rows), all_problems, latest, systems)
+
+
+def load(books_dir: str, base: str | None = None, project_ids: set | None = None) -> Inspection:
+    files = read_books(books_dir)
     view = BaseView()
     base_problems: list[Problem] = []
     if base is not None:
@@ -413,11 +1013,12 @@ def load(books_dir: str, base: str | None = None) -> tuple[dict, int, list[Probl
         if RUBRIC in shown:
             view.rubric = read_rubric(shown[RUBRIC])[0]
         if not base_problems:
-            base_problems = list(append_only_problems(base, shown.get(RISKS), risks_data))
-    rows, table_problems = read_table(RISKS, risks_data, RISK_COLUMNS)
-    risks, row_problems = fold(rows, rubric, view)
-    all_problems = problems + sorted(table_problems + row_problems, key=lambda p: p.line) + base_problems
-    return risks, len(rows), all_problems
+            base_problems = list(append_only_problems(base, RISKS, shown.get(RISKS), files.risks))
+            if files.observations is not None or OBSERVATIONS in shown:
+                base_problems += append_only_problems(base, OBSERVATIONS, shown.get(OBSERVATIONS), files.observations or b"")
+    inspection = inspect_books(files, view, project_ids)
+    inspection.problems += base_problems
+    return inspection
 
 
 def risk_record(risk: Risk) -> dict:
@@ -477,35 +1078,645 @@ def render_text(summary: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+class Job(NamedTuple):
+    key: str
+    program: str
+    schedule: str
+
+
+class Obs(NamedTuple):
+    sensor: str
+    subject: str
+    fact: str
+    detail: str
+
+
+@dataclass
+class Project:
+    state: str
+    paths: list
+
+
+@dataclass
+class Activity:
+    fact: str
+    last_ref_move: str
+    read: int
+    skipped: list
+
+
+def read_projects(data: bytes, name: str) -> dict:
+    def unusable(line: int, message: str) -> Unusable:
+        return Unusable(f"{name}:{line}: {message}")
+
+    try:
+        tree = parse_yaml(data.decode("utf-8"))
+    except UnicodeDecodeError as error:
+        raise unusable(1, f"is not valid UTF-8 ({error.reason} at byte {error.start})") from error
+    except YamlError as error:
+        raise unusable(error.line, sanitize(error.message, 300)) from error
+    listed = tree.get("projects") if isinstance(tree, dict) else None
+    if not isinstance(listed, dict):
+        raise unusable(1, "must be a mapping with a projects mapping")
+    projects: dict = {}
+    for pid, body in listed.items():
+        shown = sanitize(str(pid))
+        if not _PROJECT.fullmatch(str(pid)):
+            raise unusable(1, f"project id {shown} must be letters, digits, dots, underscores and hyphens, at most 64 characters")
+        if not isinstance(body, dict):
+            raise unusable(1, f"project {shown} must be a mapping with a state")
+        state = body.get("state")
+        if state not in PROJECT_STATES:
+            raise unusable(1, f"project {shown} state must be one of {', '.join(PROJECT_STATES)}")
+        paths = body.get("paths", [])
+        if paths is None:
+            paths = []
+        if not isinstance(paths, list) or not all(isinstance(path, str) and path for path in paths):
+            raise unusable(1, f"project {shown} paths must be a list of non-empty text")
+        for path in paths:
+            if text_problem(path):
+                raise unusable(1, f"project {shown} has a path with {text_problem(path)}")
+        projects[str(pid)] = Project(state, paths)
+    return projects
+
+
+def scan_launch_agents(root: Path) -> tuple[dict, list]:
+    jobs: dict = {}
+    skips: list = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError as error:
+        raise Unusable(f"cannot read {root}: {error.strerror or error}") from error
+    for name in names:
+        if not name.endswith(".plist"):
+            continue
+        shown = sanitize(name)
+        path = root / name
+        if path.is_symlink():
+            skips.append(f"launchd {shown}: is a symlink, not followed")
+            continue
+        try:
+            if not path.is_file() or path.stat().st_size > MAX_PLIST_BYTES:
+                skips.append(f"launchd {shown}: is not a regular file under {MAX_PLIST_BYTES} bytes")
+                continue
+            data = plistlib.loads(path.read_bytes())
+        except Exception:
+            skips.append(f"launchd {shown}: is not a readable property list")
+            continue
+        label = data.get("Label") if isinstance(data, dict) else None
+        if not isinstance(label, str) or label_problem(label):
+            skips.append(f"launchd {shown}: has no Label that passes the text rules")
+            continue
+        program = data.get("Program")
+        if not isinstance(program, str):
+            arguments = data.get("ProgramArguments")
+            program = arguments[0] if isinstance(arguments, list) and arguments and isinstance(arguments[0], str) else ""
+        name = PurePosixPath(program).name
+        base = "none" if not name else name if _PROGRAM.fullmatch(name) else "unreadable"
+        kind = "runner" if label.startswith(RUNNER_PREFIX) else "launchd"
+        key = f"{kind}:{label}"
+        if key in jobs:
+            skips.append(f"launchd {shown}: repeats the label of an earlier file")
+            continue
+        schedule = ",".join(item for item in SCHEDULE_KEYS if item in data) or "none"
+        jobs[key] = Job(key, base, schedule)
+    return jobs, skips
+
+
+def scan_tasks(root: Path) -> tuple[dict, list]:
+    jobs: dict = {}
+    skips: list = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError as error:
+        raise Unusable(f"cannot read {root}: {error.strerror or error}") from error
+    for name in names:
+        path = root / name
+        shown = sanitize(name)
+        if path.is_symlink():
+            skips.append(f"task {shown}: is a symlink, not followed")
+            continue
+        skill = path / "SKILL.md"
+        if not path.is_dir() or not os.path.lexists(skill):
+            continue
+        if skill.is_symlink() or not skill.is_file():
+            skips.append(f"task {shown}: SKILL.md is not a regular file")
+            continue
+        if label_problem(name):
+            skips.append(f"task {shown}: folder name fails the text rules")
+            continue
+        key = f"task:{name}"
+        jobs[key] = Job(key, "none", "unseen")
+    return jobs, skips
+
+
+def classify_jobs(found: dict, systems: Systems) -> list:
+    out = []
+    for key in sorted(found):
+        if key in systems.claims:
+            fact = "listed"
+        elif job_ignored(key, systems.ignore):
+            fact = "ignored"
+        else:
+            fact = "unlisted"
+        job = found[key]
+        out.append(Obs("schedule", key, fact, f"program={job.program}; schedule={job.schedule}"))
+    for key in sorted(systems.claims):
+        if key not in found:
+            out.append(Obs("schedule", key, "missing", f"component={systems.claims[key]}"))
+    return out
+
+
+def origin_is(url: str, owner: str) -> bool:
+    if not url.isprintable():
+        return False
+    for prefix in ("git@github.com:", "ssh://git@github.com/", "https://github.com/"):
+        if url.startswith(prefix):
+            head, slash, rest = url[len(prefix):].partition("/")
+            return head == owner and bool(slash) and bool(rest)
+    return False
+
+
+def home_relative(path: Path, home: Path, position: int) -> str:
+    try:
+        relative = path.relative_to(home).as_posix()
+    except ValueError:
+        return f"path {position}"
+    return "~" if relative == "." else "~/" + sanitize(relative)
+
+
+def expand_path(raw: str, home: Path) -> Path | None:
+    if raw == "~":
+        return home
+    if raw.startswith("~/"):
+        return Path(os.path.normpath(home / raw[2:]))
+    path = Path(raw)
+    return Path(os.path.normpath(path)) if path.is_absolute() else None
+
+
+def link_kind(path: Path) -> str | None:
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return None
+    if stat.S_ISLNK(mode):
+        return "link"
+    return "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "other"
+
+
+def read_small(path: Path, limit: int) -> bytes | None:
+    try:
+        descriptor = open_regular(path)
+    except OSError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        try:
+            return handle.read()
+        except OSError:
+            return None
+
+
+def origin_from_config(data: bytes) -> str | None:
+    url = None
+    inside = False
+    for raw in data.decode("utf-8", "replace").splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            header = _SECTION.match(line)
+            if header is None:
+                inside = False
+                continue
+            inside = header[1].lower() == "remote" and header[2] == "origin"
+            line = line[header.end():].strip()
+        if not inside or not line:
+            continue
+        found = _KEYLINE.fullmatch(line)
+        if found and found[1].lower() == "url":
+            value = re.split(r"[#;]", found[2], maxsplit=1)[0].strip()
+            url = None if not value or '"' in value or "\\" in value else value
+    return url
+
+
+def read_tail(path: Path) -> bytes | None:
+    try:
+        descriptor = open_regular(path)
+    except OSError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        start = max(0, info.st_size - MAX_LOG_TAIL)
+        try:
+            if start:
+                handle.seek(start - 1)
+            data = handle.read(MAX_LOG_TAIL + (1 if start else 0))
+        except OSError:
+            return None
+    if not start:
+        return data
+    if data[:1] == b"\n":
+        return data[1:]
+    return data.partition(b"\n")[2]
+
+
+def counted_move(line: str, limit: int) -> int | None:
+    head, _, message = line.partition("\t")
+    found = _REFLOG_HEAD.fullmatch(head)
+    if found is None or message.startswith(UNCOUNTED_MOVES):
+        return None
+    stamp = int(found[1])
+    return stamp if stamp < limit else None
+
+
+class RefLogs(NamedTuple):
+    newest: int | None
+    symlinks: int
+    others: int
+    truncated: bool
+
+
+def read_ref_logs(heads: Path, limit: int) -> RefLogs:
+    newest = None
+    symlinks = others = seen = 0
+    truncated = False
+    pending = [(heads, 0)]
+    while pending and not truncated:
+        folder, depth = pending.pop()
+        try:
+            with os.scandir(folder) as listing:
+                entries = sorted(listing, key=lambda entry: entry.name)
+        except OSError:
+            others += 1
+            continue
+        for entry in entries:
+            if seen >= MAX_LOG_ENTRIES:
+                truncated = True
+                break
+            seen += 1
+            if entry.is_symlink():
+                symlinks += 1
+            elif entry.is_dir(follow_symlinks=False):
+                if depth < MAX_LOG_DEPTH:
+                    pending.append((Path(entry.path), depth + 1))
+                else:
+                    others += 1
+            elif entry.is_file(follow_symlinks=False):
+                data = read_tail(Path(entry.path))
+                if data is None:
+                    others += 1
+                    continue
+                for line in data.decode("utf-8", "replace").split("\n"):
+                    stamp = counted_move(line, limit)
+                    if stamp is not None and (newest is None or stamp > newest):
+                        newest = stamp
+            else:
+                others += 1
+    return RefLogs(newest, symlinks, others, truncated)
+
+
+def scan_project(project: Project, home: Path, owner: str, today: date, window_days: int) -> Activity:
+    last = ""
+    read = 0
+    skips: list = []
+    limit = int(datetime.combine(today + timedelta(days=2), time.min, tzinfo=timezone.utc).timestamp())
+    for position, raw in enumerate(project.paths, 1):
+        path = expand_path(raw, home)
+        if path is None:
+            skips.append(f"path {position}: path is not absolute or ~/")
+            continue
+        shown = home_relative(path, home, position)
+        if not path.is_dir():
+            skips.append(f"{shown}: path is missing")
+            continue
+        git_dir = path / ".git"
+        kind = link_kind(git_dir)
+        if kind is None:
+            skips.append(f"{shown}: the folder itself holds no .git")
+            continue
+        if kind != "dir":
+            skips.append(f"{shown}: .git is a pointer, not followed")
+            continue
+        config = read_small(git_dir / "config", MAX_CONFIG_BYTES)
+        origin = origin_from_config(config) if config is not None else None
+        if origin is None or not origin_is(origin, owner):
+            skips.append(f"{shown}: origin is not {owner}'s")
+            continue
+        folders = [git_dir / "logs", git_dir / "logs" / "refs", git_dir / "logs" / "refs" / "heads"]
+        kinds = [link_kind(folder) for folder in folders]
+        if "link" in kinds:
+            skips.append(f"{shown}: ref logs are a symlink, not followed")
+            continue
+        if kinds != ["dir", "dir", "dir"]:
+            skips.append(f"{shown}: has no ref logs")
+            continue
+        logs = read_ref_logs(folders[-1], limit)
+        read += 1
+        if logs.symlinks:
+            skips.append(f"{shown}: {logs.symlinks} symlink{'s' * (logs.symlinks != 1)} in the ref logs, not followed")
+        if logs.others:
+            skips.append(f"{shown}: {logs.others} ref log entries that are not plain files or folders, not read")
+        if logs.truncated:
+            skips.append(f"{shown}: more than {MAX_LOG_ENTRIES} ref logs, the rest were not read")
+        if logs.newest is not None:
+            moved = datetime.fromtimestamp(logs.newest, timezone.utc).date().isoformat()
+            if moved > last:
+                last = moved
+    if not read:
+        fact = "unread"
+    elif project.state == "proposed":
+        fact = "consistent"
+    else:
+        recent = bool(last) and (today - date.fromisoformat(last)).days <= window_days
+        if project.state == "active":
+            fact = "consistent" if recent else "active-quiet"
+        else:
+            fact = "dormant-busy" if recent else "consistent"
+    return Activity(fact, last or "none", read, skips)
+
+
+def component_for(key: str) -> str:
+    kind, _, label = key.partition(":")
+    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:46].rstrip("-")
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:8]
+    return f"{kind}-{slug}-{digest}" if slug else f"{kind}-{digest}"
+
+
+def open_section(lines: list) -> tuple[int, int] | None:
+    for index, line in enumerate(lines):
+        if line.startswith("## ") and line[3:].strip().lower() == "open":
+            end = index + 1
+            while end < len(lines) and not lines[end].startswith("#"):
+                end += 1
+            return index, end
+    return None
+
+
+def add_bullets(text: str, bullets: list) -> str:
+    lines = text.split("\n")
+    heading, end = open_section(lines)
+    last = end - 1
+    while last > heading and not lines[last].strip():
+        last -= 1
+    padding = [""] if last == heading else []
+    return "\n".join(lines[:last + 1] + padding + bullets + lines[last + 1:])
+
+
+def question_bullets(text: str, today: str, flagged: list) -> list:
+    lines = text.split("\n")
+    start, end = open_section(lines)
+    open_text = "\n".join(lines[start:end])
+    number = max((int(found) for found in re.findall(r"Q([0-9]+)", text) if len(found) <= 18), default=0)
+    bullets = []
+    for pid, state, fact, detail in flagged:
+        key = f"activity:{pid}:{fact}"
+        if key in open_text:
+            continue
+        number += 1
+        guess = "dormant" if fact == "active-quiet" else "active"
+        bullets.append(f"- **Q{number} ({today}) Is {pid} still {state}?** The survey saw {detail}. "
+                       f"Best guess: {guess}. Key: `{key}`.")
+    return bullets
+
+
+def csv_bytes(columns: tuple, rows: list) -> bytes:
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    for cells in rows:
+        writer.writerow([cells[column] for column in columns])
+    return buffer.getvalue().encode("utf-8")
+
+
+def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activities: dict, projects: dict,
+                questions: str, today: str) -> dict:
+    systems = inspection.systems
+    current = classify_jobs(found, systems)
+    for pid in sorted(activities):
+        activity = activities[pid]
+        current.append(Obs("activity", pid, activity.fact,
+                           f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}"))
+    produced = {(obs.sensor, obs.subject) for obs in current}
+    for key in sorted(inspection.observations):
+        if key not in produced and inspection.observations[key]["fact"] != GONE:
+            current.append(Obs(key[0], key[1], GONE, "not found"))
+    added = [obs for obs in current
+             if (inspection.observations.get((obs.sensor, obs.subject)) or {}).get("fact") != obs.fact]
+    taken = {(risk.component, risk.failure_mode) for risk in inspection.risks.values()}
+    next_id = max((int(risk_id[1:]) for risk_id in inspection.risks), default=0) + 1
+    scores = inspection.rubric[UNLISTED]
+    risk_rows = []
+    for obs in current:
+        if obs.sensor != "schedule" or obs.fact != "unlisted" or obs.subject.partition(":")[0] not in RISK_KINDS:
+            continue
+        component = component_for(obs.subject)
+        if (component, UNLISTED) in taken:
+            continue
+        taken.add((component, UNLISTED))
+        risk_id = f"A{next_id}"
+        next_id += 1
+        blank = {column: "" for column in RISK_COLUMNS}
+        risk_rows.append({**blank, "risk_id": risk_id, "date": today, "event": "observe", "component": component,
+                          "failure_mode": UNLISTED,
+                          "evidence": f"survey {today}: {obs.subject} has no component in systems.yaml"})
+        risk_rows.append({**blank, "risk_id": risk_id, "date": today, "event": "open",
+                          "consequence": str(scores[0]), "likelihood": str(scores[1]), "detection": str(scores[2])})
+    flagged = [(obs.subject, projects[obs.subject].state, obs.fact, obs.detail) for obs in added
+               if obs.sensor == "activity" and obs.fact in ("active-quiet", "dormant-busy")]
+    bullets = question_bullets(questions, today, flagged)
+    obs_rows = [{"date": today, "sensor": o.sensor, "subject": o.subject, "fact": o.fact, "detail": o.detail}
+                for o in added]
+    observations = files.observations
+    if obs_rows:
+        header = b"" if observations is not None else (",".join(OBS_COLUMNS) + "\n").encode()
+        observations = (observations or b"") + header + csv_bytes(OBS_COLUMNS, obs_rows)
+    new = BookFiles(files.risks + csv_bytes(RISK_COLUMNS, risk_rows), files.rubric, observations, files.systems)
+    return {"current": current, "added": added, "risk_rows": risk_rows, "bullets": bullets, "files": new,
+            "questions": add_bullets(questions, bullets) if bullets else questions}
+
+
+def render_report(plan: dict, skips: list, today: str, window_days: int, dry_run: bool) -> str:
+    lines = [f"survey {today}, window {window_days} days" + (", dry run" if dry_run else "")]
+    lines.append("jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):")
+    for sensor in ("schedule", "activity"):
+        if sensor == "activity":
+            lines.append("projects by fact:")
+        for fact in FACTS[sensor]:
+            for obs in plan["current"]:
+                if obs.sensor == sensor and obs.fact == fact:
+                    lines.append(f"  {fact}: {obs.subject}  {obs.detail}")
+    lines.append("skipped:" if skips else "skipped: nothing")
+    lines += [f"  {skip}" for skip in skips]
+    verb = "would add" if dry_run else "added"
+    lines.append(f"{verb} {len(plan['added'])} observations, {len(plan['risk_rows']) // 2} risks, {len(plan['bullets'])} questions")
+    lines += [f"  observation {obs.sensor} {obs.subject} {obs.fact}" for obs in plan["added"]]
+    lines += [f"  risk {row['risk_id']} {row['component']}" for row in plan["risk_rows"] if row["event"] == "observe"]
+    lines += [f"  question {bullet.split(' ', 2)[1].strip('*')}" for bullet in plan["bullets"]]
+    return "\n".join(lines) + "\n"
+
+
+def observation_summary(latest: dict) -> dict:
+    counts = {sensor: {fact: 0 for fact in facts} for sensor, facts in FACTS.items()}
+    items = []
+    for key in sorted(latest):
+        cells = latest[key]
+        counts[cells["sensor"]][cells["fact"]] += 1
+        items.append({column: cells[column] for column in ("sensor", "subject", "date", "fact", "detail")})
+    return {"latest": items, "counts": counts}
+
+
+def render_observations(observations: dict) -> str:
+    parts = [f"{sensor} " + ", ".join(f"{fact} {n}" for fact, n in counts.items())
+             for sensor, counts in observations["counts"].items()]
+    return "observations: " + "; ".join(parts) + "\n"
+
+
+def projects_for_check(path: str | None) -> set | None:
+    if path is None:
+        return None
+    return set(read_projects(read_input(path), path))
+
+
+def read_input(path: str) -> bytes:
+    try:
+        if os.path.getsize(path) > MAX_FILE_BYTES:
+            raise Unusable(f"{path} is over the {MAX_FILE_BYTES} byte limit")
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError as error:
+        raise Unusable(f"cannot read {path}: {error.strerror or error}") from error
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     try:
-        _, count, problems = load(args.books, args.base)
+        inspection = load(args.books, args.base, projects_for_check(args.projects))
     except Unusable as error:
-        print(f"arch.py: {error}", file=sys.stderr)
+        print(f"arch.py: {tilde(str(error), home_folder(None))}", file=sys.stderr)
         return 2
-    for problem in problems:
+    for problem in inspection.problems:
         print(problem)
-    if problems:
-        print(f"{len(problems)} problems")
+    if inspection.problems:
+        print(f"{len(inspection.problems)} problems")
         return 1
-    print(f"ok, {count} rows, 0 problems")
+    print(f"ok, {inspection.count} rows, 0 problems")
     return 0
 
 
 def cmd_summary(args: argparse.Namespace) -> int:
     try:
-        risks, _, problems = load(args.books, args.base)
+        inspection = load(args.books, args.base)
     except Unusable as error:
-        print(f"arch.py: {error}", file=sys.stderr)
+        print(f"arch.py: {tilde(str(error), home_folder(None))}", file=sys.stderr)
         return 2
-    if problems:
-        for problem in problems:
+    if inspection.problems:
+        for problem in inspection.problems:
             print(problem, file=sys.stderr)
-        print(f"arch.py: refusing to summarize books with {len(problems)} problems; run check", file=sys.stderr)
+        print(f"arch.py: refusing to summarize books with {len(inspection.problems)} problems; run check", file=sys.stderr)
         return 1
-    summary = summarize(risks)
-    sys.stdout.write(render_json(summary) if args.json else render_text(summary))
+    summary = summarize(inspection.risks)
+    summary["observations"] = observation_summary(inspection.observations)
+    if args.json:
+        sys.stdout.write(render_json(summary))
+    else:
+        sys.stdout.write(render_text(summary) + render_observations(summary["observations"]))
     return 0
+
+
+def read_questions_file(books: str) -> tuple[bytes, str]:
+    data = read_file(Path(books), QUESTIONS, False)
+    if data is None:
+        raise Unusable(f"cannot read {Path(books) / QUESTIONS}: the file must exist with a '## Open' section")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Unusable(f"{QUESTIONS} is not valid UTF-8 ({error.reason} at byte {error.start})") from error
+    if open_section(text.split("\n")) is None:
+        raise Unusable(f"{QUESTIONS} has no '## Open' section")
+    return data, text
+
+
+def tilde(message: str, home: Path | None) -> str:
+    if home is None:
+        return message
+    return re.sub(re.escape(str(home)) + r"(?![A-Za-z0-9._-])", "~", message)
+
+
+def home_folder(given: str | None) -> Path | None:
+    if given:
+        return Path(os.path.normpath(given))
+    try:
+        return Path(os.path.normpath(Path.home()))
+    except RuntimeError:
+        return None
+
+
+def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
+    if not _OWNER.fullmatch(args.owner):
+        raise Unusable(f"--owner {sanitize(args.owner)} is not a GitHub login")
+    if not 1 <= args.window_days <= MAX_WINDOW_DAYS:
+        raise Unusable(f"--window-days must be from 1 to {MAX_WINDOW_DAYS}")
+    launch_agents = Path(args.launch_agents) if args.launch_agents else home / "Library" / "LaunchAgents"
+    tasks_dir = Path(args.tasks_dir) if args.tasks_dir else home / ".claude" / "scheduled-tasks"
+    today = utc_today()
+    files = read_books(args.books)
+    projects = read_projects(read_input(args.projects), args.projects)
+    if files.systems is None:
+        raise Unusable(f"cannot read {Path(args.books) / SYSTEMS}: write one with 'version: 1' and 'components: {{}}'")
+    try:
+        files.systems.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Unusable(f"{SYSTEMS} is not valid UTF-8 ({error.reason} at byte {error.start})") from error
+    questions_data, questions = read_questions_file(args.books)
+    inspection = inspect_books(files, project_ids=set(projects))
+    if inspection.problems:
+        out = "".join(f"{problem}\n" for problem in inspection.problems)
+        return 1, out + f"{len(inspection.problems)} problems; the books fail check, so the survey wrote nothing\n"
+    if UNLISTED not in inspection.rubric:
+        raise Unusable(f"{RUBRIC} has no {UNLISTED} row; add one before surveying")
+    agents, agent_skips = scan_launch_agents(launch_agents)
+    tasks, task_skips = scan_tasks(tasks_dir)
+    activities = {pid: scan_project(projects[pid], home, args.owner, today, args.window_days) for pid in sorted(projects)}
+    plan = plan_survey(files, inspection, {**agents, **tasks}, activities, projects, questions, today.isoformat())
+    after = inspect_books(plan["files"], project_ids=set(projects))
+    if after.problems:
+        out = "".join(f"{problem}\n" for problem in after.problems)
+        return 1, out + f"{len(after.problems)} problems in the books the survey would write, so it wrote nothing\n"
+    skips = agent_skips + task_skips + [f"project {pid}: {skip}" for pid in sorted(activities) for skip in activities[pid].skipped]
+    report = render_report(plan, skips, today.isoformat(), args.window_days, args.dry_run)
+    root = Path(args.books)
+    changes = [(name, before, now) for name, before, now in
+               ((QUESTIONS, questions_data, plan["questions"].encode("utf-8")),
+                (RISKS, files.risks, plan["files"].risks),
+                (OBSERVATIONS, files.observations, plan["files"].observations)) if now != before]
+    for name, _, now in changes:
+        if len(now) > MAX_FILE_BYTES:
+            raise Unusable(f"the survey would write {root / name} at {len(now)} bytes, over the {MAX_FILE_BYTES} byte limit")
+    if not args.dry_run:
+        for name, before, _ in changes:
+            if read_file(root, name, False) != before:
+                raise Unusable(f"{root / name} changed since it was read; nothing was written")
+        for name, before, now in changes:
+            try:
+                write_atomic(root, name, now, before)
+            except OSError as error:
+                raise Unusable(f"cannot write {root / name}: {error.strerror or error}; rerun the survey to finish") from error
+    return 0, report
+
+
+def cmd_survey(args: argparse.Namespace) -> int:
+    home = home_folder(args.home)
+    if home is None:
+        print("arch.py: cannot find the home folder; pass --home", file=sys.stderr)
+        return 2
+    try:
+        code, text = run_survey(args, home)
+    except Unusable as error:
+        print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
+        return 2
+    sys.stdout.write(text)
+    return code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -514,12 +1725,23 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("check", help="validate the register")
     check.add_argument("books", metavar="BOOKS")
     check.add_argument("--base", metavar="REF", help="fail if a row of risks.csv at REF was edited or deleted; rows from REF are not re-judged by the rubric")
+    check.add_argument("--projects", metavar="FILE", help="also fail a component whose project is not in this projects file")
     check.set_defaults(func=cmd_check)
     summary = sub.add_parser("summary", help="fold the register into states, scores and tiers")
     summary.add_argument("books", metavar="BOOKS")
     summary.add_argument("--json", action="store_true")
     summary.add_argument("--base", metavar="REF", help="refuse books whose rows at REF were edited or deleted; judge rows by the rubric at REF")
     summary.set_defaults(func=cmd_summary)
+    survey = sub.add_parser("survey", help="append observations, open risks and add questions from two rule-only sensors")
+    survey.add_argument("books", metavar="BOOKS")
+    survey.add_argument("--projects", metavar="FILE", required=True, help="the projects file, read only")
+    survey.add_argument("--owner", metavar="LOGIN", required=True, help="the GitHub login whose clones the activity sensor may read")
+    survey.add_argument("--launch-agents", metavar="DIR", help="folder of launchd plists; default HOME/Library/LaunchAgents")
+    survey.add_argument("--tasks-dir", metavar="DIR", help="folder of scheduled-task folders; default HOME/.claude/scheduled-tasks")
+    survey.add_argument("--home", metavar="DIR", help="home folder for ~ in project paths; default the current user's")
+    survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a branch move this recent counts as activity, 1 to 60; default 30")
+    survey.add_argument("--dry-run", action="store_true", help="print the report and write nothing")
+    survey.set_defaults(func=cmd_survey)
     args = parser.parse_args(argv)
     return args.func(args)
 

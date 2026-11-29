@@ -1,0 +1,4 @@
+uv run --no-project --quiet --python 3.12 --with pyyaml python -m unittest discover -s tests
+(on feat/arch-survey merged with origin/main; wall-clock time removed)
+Ran 1701 tests
+OK (skipped=27)
