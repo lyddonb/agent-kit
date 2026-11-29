@@ -1,10 +1,12 @@
 """End-to-end tests for local_ci.py against a local bare repo and a stub `gh` that keeps GitHub's state in a JSON file."""
+import fcntl
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -19,15 +21,17 @@ args = sys.argv[1:]
 path = os.environ["STUB_STATE"]
 lock = open(path + ".lock", "w")
 fcntl.flock(lock, fcntl.LOCK_EX)
-st = json.load(open(path))
+root = json.load(open(path))
 assert args[0] == "api", args
 url, _, query = args[1].partition("?")
 q = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
 method = args[args.index("-X") + 1] if "-X" in args else "GET"
 body = json.load(sys.stdin) if "--input" in args else None
-st.setdefault("calls", []).append([method, url, body])
+root.setdefault("calls", []).append([method, url, body])
 out = None
-R = "repos/owner/app"
+name = re.match(r"repos/owner/(\w+)", url).group(1)
+R = "repos/owner/" + name
+st = root if name == "app" else root["repos"][name]
 if method == "GET" and url == R:
     out = {"default_branch": "main"}
 elif method == "GET" and url.startswith(R + "/commits/") and url.endswith("/statuses"):
@@ -56,7 +60,7 @@ elif method == "PATCH" and url.startswith(R + "/issues/comments/"):
 else:
     sys.exit(f"stub gh: unexpected call {args}")
 with open(path + ".tmp", "w") as f:
-    json.dump(st, f)
+    json.dump(root, f)
 os.replace(path + ".tmp", path)
 if out is not None:
     print(json.dumps(out))
@@ -155,6 +159,58 @@ class Harness(unittest.TestCase):
 
     def final(self, sha):
         return [s for s in self.read_state()["statuses"].get(sha, []) if s["state"] != "pending"]
+
+    def move_main(self, ci_body):
+        sh("git", "-C", str(self.dev), "checkout", "-q", "-B", "main", "origin/main")
+        sha = self.commit(ci_body, "main")
+        st = self.read_state()
+        st["branches"]["main"] = sha
+        self.write_state(st)
+        return sha
+
+    def repush(self, number, ci_body, onto=None):
+        """Give PR `number` a new head: a fresh commit on main, or on `onto`."""
+        if onto:
+            sh("git", "-C", str(self.dev), "checkout", "-q", "-B", f"pr{number}", onto)
+            (self.dev / "scripts" / "ci").write_text("#!/bin/sh\n" + textwrap.dedent(ci_body) + "\n")
+            sh("git", "-C", str(self.dev), "commit", "-q", "-am", f"pr{number} again")
+            sha = sh("git", "-C", str(self.dev), "rev-parse", "HEAD")
+            sh("git", "-C", str(self.dev), "push", "-q", "-f", "origin", f"HEAD:refs/pull/{number}/head")
+        else:
+            sha = self.commit(ci_body, f"pr{number}", ref=f"refs/pull/{number}/head")
+        st = self.read_state()
+        next(p for p in st["pulls"] if p["number"] == number)["head"]["sha"] = sha
+        self.write_state(st)
+        return sha
+
+    def gated(self, gate):
+        """A scripts/ci body that waits (at most 30 s) for the test to create `gate`."""
+        return f'i=0; while [ ! -e "{gate}" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; echo ok'
+
+    def background(self, *args):
+        return subprocess.Popen([sys.executable, str(SCRIPT), *args, "--repo", f"{REPO}={self.checkout}"],
+                                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def wait_for(self, what, cond, seconds=20):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if cond():
+                return
+            time.sleep(0.05)
+        self.fail(f"timed out waiting for {what}")
+
+    def has_status(self, sha):
+        return bool(self.read_state()["statuses"].get(sha))
+
+    def started(self):
+        """The shas whose runs started, in order."""
+        return [url.rsplit("/", 1)[-1] for method, url, body in self.read_state().get("calls", [])
+                if method == "POST" and "/statuses/" in url and body["state"] == "pending"]
+
+    def conflicts_with_main(self, sha):
+        p = subprocess.run(["git", "-C", str(self.origin), "merge-tree", "--write-tree", "refs/heads/main", sha],
+                           capture_output=True, text=True)
+        return p.returncode == 1 and bool(p.stdout.strip())
 
 
 class LocalCITest(Harness):
@@ -293,6 +349,186 @@ class LocalCITest(Harness):
         self.assertEqual(sh("git", "-C", str(self.checkout), "status", "--porcelain"), "?? scratch.txt")
         self.assertEqual(sh("git", "-C", str(self.checkout), "worktree", "list").count("\n"), 0,
                          "the throwaway worktree is removed")
+
+
+class ConflictTest(Harness):
+    """A PR head that cannot merge into its base is not run, and its status says why."""
+
+    def conflicted_pr(self, number):
+        ran = self.tmp / f"ran-{number}"
+        sha = self.add_pr(number, f'touch "{ran}"; echo ok')
+        self.move_main("echo main moved")
+        self.assertTrue(self.conflicts_with_main(sha), "the fixture must really conflict")
+        return sha, ran
+
+    def test_tick_does_not_run_a_conflicted_pr_and_says_why_once(self):
+        sha, ran = self.conflicted_pr(20)
+        clean = self.add_pr(21, "echo ok")
+        p = self.run_ci("tick")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        statuses = self.read_state()["statuses"].get(sha, [])
+        self.assertEqual([s["state"] for s in statuses], ["error"], "no pending: the run never started")
+        self.assertIn("conflicts with main", statuses[0]["description"])
+        self.assertIn("new head", statuses[0]["description"])
+        self.assertFalse(ran.exists(), "scripts/ci of a conflicted head never runs")
+        self.assertEqual(self.read_state()["comments"], [], "a conflict opens no comment")
+        self.assertEqual(self.final(clean)[-1]["state"], "success", "a PR that merges cleanly still runs")
+        self.assertIn("conflicts with main", p.stdout)
+        self.run_ci("tick")
+        self.assertEqual(len(self.read_state()["statuses"][sha]), 1, "the same head is not examined again")
+
+    def test_a_rebased_head_runs(self):
+        old, _ = self.conflicted_pr(22)
+        self.run_ci("tick")
+        new = self.repush(22, "echo rebased")
+        self.assertFalse(self.conflicts_with_main(new))
+        self.run_ci("tick")
+        self.assertEqual(self.final(new)[-1]["state"], "success")
+
+    def test_a_conflict_edits_the_comment_an_earlier_failure_left(self):
+        self.add_pr(23, "echo broken >&2; exit 1")
+        self.run_ci("tick")
+        self.assertIn("failure", self.read_state()["comments"][0]["body"])
+        old_main = self.read_state()["branches"]["main"]
+        self.move_main("echo main moved")
+        new = self.repush(23, "echo fixed", onto=old_main)
+        self.assertTrue(self.conflicts_with_main(new), "the fixture must really conflict")
+        self.run_ci("tick")
+        comments = self.read_state()["comments"]
+        self.assertEqual(len(comments), 1)
+        self.assertIn("no verdict", comments[0]["body"])
+        self.assertIn("conflicts with main", comments[0]["body"])
+        self.assertIn(new[:7], comments[0]["body"])
+        self.assertNotIn("Last 80 lines", comments[0]["body"])
+
+    def test_run_refuses_a_conflicted_pr_and_force_runs_the_head_as_it_is(self):
+        sha, ran = self.conflicted_pr(24)
+        p = self.run_ci("run", "--pr", "24")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("conflicts with main", p.stdout)
+        self.assertEqual([s["state"] for s in self.read_state()["statuses"][sha]], ["error"])
+        self.assertFalse(ran.exists())
+        p = self.run_ci("run", "--pr", "24", "--force")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue(ran.exists(), "--force runs the head without the conflict check")
+        self.assertEqual(self.final(sha)[-1]["state"], "success")
+
+    def test_a_branch_job_is_never_checked_for_conflicts(self):
+        self.conflicted_pr(25)
+        p = self.run_ci("run", "--branch", "main")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+class QueueTest(Harness):
+    """The tick's order, and how an explicit run gets the slot between two of its jobs."""
+
+    def second_repo(self):
+        origin, dev, checkout = self.tmp / "lib.git", self.tmp / "lib-dev", self.tmp / "lib"
+        sh("git", "init", "-q", "--bare", "-b", "main", str(origin))
+        sh("git", "clone", "-q", str(origin), str(dev))
+        for k, v in (("user.email", "t@example.invalid"), ("user.name", "t")):
+            sh("git", "-C", str(dev), "config", k, v)
+        (dev / "scripts").mkdir()
+        (dev / "scripts" / "ci").write_text("#!/bin/sh\necho lib ok\n")
+        (dev / "scripts" / "ci").chmod(0o755)
+        sh("git", "-C", str(dev), "add", "-A")
+        sh("git", "-C", str(dev), "commit", "-q", "-m", "lib")
+        sh("git", "-C", str(dev), "push", "-q", "origin", "HEAD:refs/heads/main")
+        sh("git", "clone", "-q", str(origin), str(checkout))
+        sha = sh("git", "-C", str(dev), "rev-parse", "HEAD")
+        st = self.read_state()
+        st["repos"] = {"lib": {"branches": {"main": sha}, "pulls": [], "statuses": {}, "comments": []}}
+        self.write_state(st)
+        return sha, checkout
+
+    def test_tick_runs_the_default_branch_then_prs_oldest_first(self):
+        first, second, third = self.add_pr(41, "echo ok"), self.add_pr(42, "echo ok"), self.add_pr(43, "echo ok")
+        st = self.read_state()
+        st["pulls"].reverse()  # GitHub lists the newest PR first
+        self.write_state(st)
+        p = self.run_ci("tick")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started(), [self.main_sha, first, second, third])
+
+    def test_every_default_branch_runs_before_any_pr(self):
+        lib_main, lib_checkout = self.second_repo()
+        pr = self.add_pr(44, "echo ok")
+        p = subprocess.run([sys.executable, str(SCRIPT), "tick", "--repo", f"{REPO}={self.checkout}",
+                            "--repo", f"owner/lib={lib_checkout}"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started(), [self.main_sha, lib_main, pr])
+
+    def wait_until_waiting(self, seconds=5):
+        """Return once an explicit command holds its place in line (best effort: a script without
+        the line never does, and the order assertion then fails on its own)."""
+        waiting = self.tmp / "ci-state" / "waiting"
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if waiting.exists():
+                with waiting.open("r") as fh:
+                    try:
+                        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return
+            time.sleep(0.05)
+
+    def test_a_waiting_run_goes_next_and_the_tick_leaves_the_rest_to_the_next_tick(self):
+        go = self.tmp / "go"
+        slow = self.add_pr(51, self.gated(go))
+        later = self.add_pr(52, "echo ok")
+        wanted = self.add_pr(53, "echo ok")
+        tick = self.background("tick")
+        self.wait_for("the tick to start #51", lambda: self.has_status(slow))
+        run = self.background("run", "--pr", "53")
+        self.wait_until_waiting()
+        go.touch()
+        run_out, run_err = run.communicate(timeout=60)
+        tick_out, tick_err = tick.communicate(timeout=60)
+        self.assertEqual(run.returncode, 0, run_out + run_err)
+        self.assertEqual(self.started(), [self.main_sha, slow, wanted],
+                         "the run went right after the job in progress, ahead of the tick's next job")
+        self.assertEqual([s["state"] for s in self.read_state()["statuses"][wanted]], ["pending", "success"],
+                         "one run of the sha, by the explicit run")
+        self.assertIn("waiting", tick_out)
+        self.assertEqual(tick.returncode, 0, tick_err)
+        self.run_ci("tick")
+        self.assertEqual(self.final(later)[-1]["state"], "success", "the next tick goes on with the queue")
+
+    def test_run_reports_a_finished_verdict_without_waiting_for_the_slot(self):
+        done = self.add_pr(60, "echo ok")
+        self.run_ci("tick")
+        self.assertEqual(self.final(done)[-1]["state"], "success")
+        go = self.tmp / "go"
+        slow = self.add_pr(61, self.gated(go))
+        tick = self.background("tick")
+        try:
+            self.wait_for("the tick to start #61", lambda: self.has_status(slow))
+            try:
+                p = subprocess.run([sys.executable, str(SCRIPT), "run", "--pr", "60", "--repo", f"{REPO}={self.checkout}"],
+                                   env=self.env, capture_output=True, text=True, timeout=10)
+            except subprocess.TimeoutExpired:
+                self.fail("run waited for the slot to report a verdict that was already there")
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("success (existing", p.stdout)
+            self.assertEqual(self.final(slow), [], "the tick's job was still running when run answered")
+        finally:
+            go.touch()
+            tick.communicate(timeout=60)
+        self.assertEqual(self.final(slow)[-1]["state"], "success", "a run that only read a verdict does not stop the tick")
+
+    def test_a_head_pushed_during_a_tick_runs_in_that_tick(self):
+        go = self.tmp / "go"
+        slow = self.add_pr(71, self.gated(go))
+        old = self.add_pr(72, "echo old")
+        tick = self.background("tick")
+        self.wait_for("the tick to start #71", lambda: self.has_status(slow))
+        new = self.repush(72, "echo new")
+        go.touch()
+        out, err = tick.communicate(timeout=60)
+        self.assertEqual(tick.returncode, 0, err)
+        self.assertNotIn(old, self.read_state()["statuses"], "the replaced head never ran")
+        self.assertEqual(self.final(new)[-1:] and self.final(new)[-1]["state"], "success",
+                         "the tick reads the queue again before each job")
 
 
 REFUSED = {"status": "completed", "conclusion": "failure", "steps": [], "runner_name": None}

@@ -9,6 +9,15 @@
 
 - date: 2026-11-28
   plugin: bstack
+  version: 0.64.0
+  changes:
+    - "local-ci's tick no longer spends the machine's one slot on a pull request that conflicts with its base. It tries the merge locally with `git merge-tree` after the fetch, and a conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` instead of a run. `run --pr N` refuses it the same way; `--force` runs the head as it is."
+    - "The tick has a stated order and reads it from GitHub again before each job: every watched repo's default branch head, then open pull request heads, the oldest pull request first. A head pushed while the tick works runs in the same tick."
+    - "`run` and `fallback` no longer wait for the tick's whole queue. The tick gives up the slot after each job and stops when a command is waiting, so the command goes next and the next tick goes on. `run` reports a verdict that is already there without waiting at all. Sessions get this once they run the updated plugin: an older `run` still works but can lose the slot to the tick's next job."
+  try: "Why does this pull request's local-ci status say it was not run?"
+
+- date: 2026-11-28
+  plugin: bstack
   version: 0.63.4
   changes:
     - "Cursor loads bstack's agents (beau-agent and comment-sicko) and, once per update, the session-start notice of what changed. The Stop hook and the commit gate stay on Claude Code."
