@@ -3,6 +3,11 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.64.0 (2026-11-28)
+
+- An agent calls a pull request ready to merge only after `pr_ready.py` confirms it from live GitHub state: open, not a draft, merge state `CLEAN`, and every check finished green. Otherwise the script exits 1 and names each pending or red check and the merge state, and the reply quotes what it printed. Opening a PR's step 10 runs it before any ready claim.
+- Try: `Run `python3 <beau-mode skill folder>/scripts/pr_ready.py <PR number>` inside a repo with an open pull request.`
+
 ## bstack 0.63.4 (2026-11-28)
 
 - Cursor loads bstack's agents (beau-agent and comment-sicko) and, once per update, the session-start notice of what changed. The Stop hook and the commit gate stay on Claude Code.
