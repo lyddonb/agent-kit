@@ -3,11 +3,22 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## architecture 0.2.0 (2026-11-28)
+
+- `arch.py survey` now finds what the register missed, with no model and no network. It lists the launchd jobs and scheduled tasks on the machine against the `systems.yaml` inventory you write, and each project's git activity against the state in your projects file. It appends what it saw to `observations.csv`, opens one `unlisted-job` risk for each job no component claims, and adds a question when a project looks active but quiet or dormant but busy. A second run on an unchanged machine adds nothing.
+- `arch.py survey --dry-run` prints the report and writes nothing. The survey checks the books before it starts and again before it writes, and it skips and names any plist, folder or clone it should not read: a label with control characters, a symlink, a repo whose origin is not the owner's.
+- `arch.py check` now checks `observations.csv` (and, with `--base`, that past rows are unchanged) and `systems.yaml`, and `check --projects FILE` fails a component whose project does not exist. `arch.py summary` adds an `observations` block with the latest fact per job and project and counts by fact.
+- Try: `Write a `systems.yaml` with `version: 1` and `components: {}`, add an `unlisted-job` row to `rubric.csv` and an `## Open` section to `questions.md`, then run `arch.py survey BOOKS --projects FILE --owner LOGIN --launch-agents DIR --tasks-dir DIR --dry-run` on a scratch folder.`
+
 ## architecture 0.1.0 (2026-11-28)
 
 - The new architecture plugin keeps a register of risks to your systems' stability in a private books folder, one row per event in a risk's life. `arch.py check` rejects a row that makes an illegal move, a risk closed without a `receipt:`, scores that differ from the rubric, a rescore or an answer that names no question, a cell that a spreadsheet would run as a formula or that hides characters, and, with `--base`, an edited or deleted past row. With `--base`, rows already at the ref are not judged again by a rubric that changed since, and new rows are judged by the rubric as it was at the ref.
 - `arch.py summary --json` ranks the risks by a score and tier the script computes, never a model, with live risks first, and gives the same bytes every run.
 - Try: `Make a folder with `risks.csv` and `rubric.csv` as the arch-books skill describes, then run `arch.py check BOOKS` and `arch.py summary BOOKS --json`.`
+
+## bstack 0.63.4 (2026-11-28)
+
+- beau-help lists the architecture plugin's new `survey` command, which compares scheduled jobs and project git activity with what you wrote down.
 
 ## bstack 0.63.3 (2026-11-28)
 
