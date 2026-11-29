@@ -1764,16 +1764,16 @@ def books_lock(books_dir: str) -> Iterator[None]:
                        f"so nothing was written. If no writer is running, remove it by hand: rm {path}") from error
     except OSError as error:
         raise Unusable(f"cannot create {path}: {error.strerror or error}") from error
-    made = os.fstat(descriptor)
     try:
-        with os.fdopen(descriptor, "w") as handle:
-            handle.write(f"{os.getpid()} {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
+        made = os.fstat(descriptor)
+        os.write(descriptor, f"{os.getpid()} {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}\n".encode())
         yield
     finally:
         try:
             now = os.lstat(path)
         except FileNotFoundError:
             now = None
+        os.close(descriptor)
         if now is None:
             print(f"arch.py: {path} was removed while this writer ran", file=sys.stderr)
         elif (now.st_dev, now.st_ino) == (made.st_dev, made.st_ino):
