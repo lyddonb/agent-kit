@@ -5,7 +5,7 @@
     "kitgen writes .cursor-plugin/plugin.json for a plugin that has rules, agents, commands, or hooks, and points its hooks field at hooks/cursor.json when that file exists.",
     "bstack's hooks/cursor.json runs whats_new.py on sessionStart. Claude's hooks/hooks.json is unchanged, so the Stop hook and the commit gate stay on Claude Code.",
     "whats_new.py --hook prints Cursor's additional_context when CURSOR_VERSION or CURSOR_PLUGIN_ROOT is set, and Claude's session-start JSON otherwise.",
-    "bstack 0.61.0. Main had already released 0.60.0."
+    "bstack 0.63.4. Main had already released 0.63.3."
   ],
   "claims": [
     {
@@ -26,6 +26,6 @@
     }
   ],
   "release": {
-    "see": "changes.yaml bstack@0.61.0"
+    "see": "changes.yaml bstack@0.63.4"
   }
 }

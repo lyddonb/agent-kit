@@ -3,10 +3,40 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## bstack 0.61.0 (2026-11-27)
+## bstack 0.63.4 (2026-11-28)
 
 - Cursor loads bstack's agents (beau-agent and comment-sicko) and, once per update, the session-start notice of what changed. The Stop hook and the commit gate stay on Claude Code.
 - Try: `Run agentfiles sync, reload the Cursor window, and start a chat. beau-agent is available as a subagent.`
+
+## architecture 0.1.0 (2026-11-28)
+
+- The new architecture plugin keeps a register of risks to your systems' stability in a private books folder, one row per event in a risk's life. `arch.py check` rejects a row that makes an illegal move, a risk closed without a `receipt:`, scores that differ from the rubric, a rescore or an answer that names no question, a cell that a spreadsheet would run as a formula or that hides characters, and, with `--base`, an edited or deleted past row. With `--base`, rows already at the ref are not judged again by a rubric that changed since, and new rows are judged by the rubric as it was at the ref.
+- `arch.py summary --json` ranks the risks by a score and tier the script computes, never a model, with live risks first, and gives the same bytes every run.
+- Try: `Make a folder with `risks.csv` and `rubric.csv` as the arch-books skill describes, then run `arch.py check BOOKS` and `arch.py summary BOOKS --json`.`
+
+## bstack 0.63.3 (2026-11-28)
+
+- beau-help lists the new architecture plugin and its arch-books skill.
+
+## bstack 0.63.2 (2026-11-28)
+
+- parallel-next's session brief tells a started session that its pull request also updates the item's own roadmap status line, so it no longer stops to ask about that file. It calls a file fine to share only when `inflight.py` lists it as hot, and warns that in a repo that bumps a version in every pull request, the second to merge re-bumps.
+- When a started session asks to edit a file another claim also touches, parallel-next reads that claim's diff for the file before answering, and says which pull request will need a re-bump.
+
+## bstack 0.63.1 (2026-11-28)
+
+- parallel-next's `inflight.py --sessions` refuses a session list it can't read, instead of reading busy sessions as idle. Each row needs exactly `title`, `cwd`, `running`, `last_active` and `pr_state`, with `running` true or false and `last_active` in ISO 8601. A row with a key missing or unknown, or a value it can't read, stops the run with exit 1 and no report, naming the row, its title and the keys. Claude Code desktop's raw `list_sessions` output goes in as it is: rows with a `sessionId` are read through `isRunning`, `lastActivityAt` and `prState`.
+- Try: `Save Claude Code desktop's `list_sessions` output to a file and run `inflight.py PATHS --sessions FILE`: its running sessions now claim their ids.`
+
+## bstack 0.63.0 (2026-11-28)
+
+- beau-mode treats a command it hands you as part of what it ships: it runs the command first where it will run (your config, shared state) and checks what the command needs (a date, stored data, a file) against the state right now. When something isn't there yet, it says when the command will work instead of handing you one that will refuse.
+- A choice beau-mode offers you, as a button or an option, names who acts and on what ("Leave PR 42 to the other session"), never a bare "Leave it to you".
+
+## bstack 0.62.0 (2026-11-27)
+
+- The Stop hook reads the commands under `stop:` and `timeout_s` from `.agents/checks.yaml` as origin's default branch has it (`origin/HEAD`, else `origin/main` or `origin/master`, as last fetched), not from the working tree. A session can no longer switch its own check off by rewriting the file, committed or not; a new or changed list takes effect once it reaches that branch. The commands still run in the working tree. A send-back names the branch and commit its commands came from. A repo with no such branch runs nothing and says why on stderr.
+- Try: `In a repo you own with `stop-checks: enforce`, rewrite `.agents/checks.yaml` to `stop: ["true"]`, break a check its base copy runs, and finish the session: it is sent back with the base branch's command.`
 
 ## bstack 0.60.0 (2026-11-27)
 

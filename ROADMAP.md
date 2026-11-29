@@ -423,7 +423,12 @@ exits 0. A new `**Confirmed.**` line in the item clears it. Before it, a fixture
 rewrote C1's probe to `true`, took a receipt and ticked the box passed with no line at all. Unit 3 is built: verify-work's
 `scripts/test_guard.py --base REF` prints and exits 0, `verify-work` and agent-kit's checklist
 (`tests-weakened`) run it, and on 990c84f it reports the three tests that commit renamed or
-replaced. Left open: running it in CI from the base branch's copy, which edits workflow files (H13).
+replaced. Left open: running it in CI from the base branch's copy, which edits workflow files (H13). On 2026-11-27 the table gained R32's two hooks. Both answer "the session's change": the Stop hook runs
+the working tree's `.agents/checks.yaml`, uncommitted edits included, and deleting a repo's
+`.agents/policy.yaml` drops either hook to the user file's mode. Since bstack 0.62.0 the Stop hook
+reads `stop:` and `timeout_s` from origin's default branch, so the session it judges can't rewrite
+the command lines. What those commands call still comes from the working tree. The modes can still be lowered by deleting a repo's `.agents/policy.yaml`; setting them in the
+user policy closes that.
 **Prioritize when:** before any gate moves to enforce.
 
 ### R30. A reliability checklist that triggers on the diff
@@ -529,6 +534,22 @@ proves the done-when: booked rows match a prototype's per pull request numbers, 
 without `books/pulls.csv` give the same bytes. Unit 2 merged in the books repo: the pulls book
 is adopted and the brief template has the cycle time table.
 
+
+### R52. No "ready to merge" while a check is pending
+**What:** a script the Opening a PR playbook's step 10 runs before any ready claim:
+`gh pr view N --json mergeStateStatus,isDraft,statusCheckRollup`, exit 0 only when the pull
+request is not a draft, every check has finished green, and `mergeStateStatus` is `CLEAN`, and
+otherwise print what is pending or red. The reply quotes its output.
+**Where:** a script in beau-mode's `scripts/`, the playbook's step 10, tests on recorded `gh` output.
+**Depends on:** nothing.
+**Playbook:** Feature.
+**Done when:** on recorded output for a pull request with a pending check it exits 1 naming the
+check; on a clean one it exits 0.
+**Why not done:** step 10's prose rule was added 2026-11-27 after Beau twice found conflicts on
+pull requests called ready; the same day an agent called two pull requests with pending checks
+ready to merge.
+**Prioritize when:** now. The prose rule was broken within hours of being written.
+
 ## P2
 
 ### R34. Grade the checks on bugs that mattered
@@ -571,6 +592,20 @@ table to this brief.
 has run for a month.
 
 ---
+
+
+### R53. `test_cases.py` says how to rebuild a stale patch
+**What:** when a case's `rule-removed.patch` no longer applies, the failure message names
+`cases/README.md`'s "When the patch no longer applies" section, so the author of an unrelated
+skill edit knows what to do.
+**Where:** `tests/test_cases.py`.
+**Depends on:** pull request 154 (the README section), merged 2026-11-27.
+**Playbook:** Bug fix.
+**Done when:** the test's failure on a stale patch prints the section name.
+**Why not done:** the recipe section and the test landed in separate pull requests.
+**Prioritize when:** now. Pull request 154 has merged.
+**Done 2026-11-27.** A stale patch's failure names the section and `cases/README.md`, and a
+second test fails if that heading is renamed or removed.
 
 # Skill ops
 
@@ -909,6 +944,86 @@ reads the books' open questions, which is where every brief proposal is decided,
 proposals as questions. Open ledger gates are proven on fixtures only: every run on the
 workspace's default branches was sealed that day.
 
+
+### R50. `inflight.py` refuses a session list it can't read
+**Done 2026-11-27** in bstack 0.63.1. `inflight.py --sessions` checks every row before it reads
+anything. A row needs exactly `title`, `cwd`, `running`, `last_active` and `pr_state`, with
+`running` true or false and `last_active` in ISO 8601, or it is a raw Claude Code desktop
+`list_sessions` row (it has a `sessionId`) and is read through `isRunning`, `lastActivityAt` and
+`prState`. A bad row stops the run with exit 1 and no report, naming the row, its title, the
+missing or unknown keys, and the key list. parallel-next step 1.3 says to pass `list_sessions`
+output as it is.
+
+### R51. One command reads every roadmap's open items
+**What:** `parallel-next/scripts/roadmap.py PATHS` prints each open item in each repo's
+`ROADMAP.md`: its id, priority, status line, trigger line ("Prioritize when", "Opens when",
+"Starts when") and its "Depends on" text, plus each phase or milestone table's open rows. The
+ranking steps in the workspace `AGENTS.md` and parallel-next step 2.2 read its output instead of
+grepping five files.
+**Where:** a script beside `inflight.py`, tests on fixture roadmaps in each repo's format.
+**Depends on:** nothing.
+**Playbook:** Feature.
+**Done when:** on the five workspace roadmaps it lists every item a hand read finds open and
+none it finds done, across agent-kit's `**Done DATE.**`, agentfiles' `— Done` headings,
+agent-ledger's milestone table and finances' unit tables.
+The reader also lists the merged pull requests whose title or branch names each open item's id,
+so the ranking reads that evidence without a separate `gh` search.
+**Why not done:** found 2026-11-27. A one-pass awk filter for open items missed because each
+repo marks done differently, and the ranking re-read about 23 ids one by one. Seen again
+2026-11-27 in a parallel-next run: about a dozen grep and sed passes over the five roadmaps with
+guessed line ranges, and `gh pr list --search R50` returned only the pull request that added the
+item, which says nothing about whether it is done.
+**Prioritize when:** the next what's-next ranking that misreads a roadmap's status, or before
+parallel-next runs on more than five repos.
+
+### R58. A repo declares the files every release rewrites as hot
+**What:** `inflight.py`'s hot files are the union of a repo's declared always-hot files and the
+files that changed in 40% of the last 30 first-parent commits. The declared list holds what
+the repo's release step always writes (in agent-kit: `kit.yaml`, `changes.yaml`, the plugin
+manifests, `docs/CHANGELOG.md`, `.claude-plugin/marketplace.json`) and `ROADMAP.md`. Then
+parallel-next step 2.3 adds the item's roadmap file to each candidate's paths, since the
+finishing pull request edits its status line, without turning every pair of candidates in one
+repo into a `conflict`.
+**Where:** `inflight.py` (`hot_files`), its tests, parallel-next step 2.3. Where a repo
+declares the list (a key in `.agents/` or a file beside the roadmap) is settled by prototype.
+**Depends on:** nothing.
+**Playbook:** Feature.
+**Done when:** a fixture repo with a declared release file reports it hot when no commit in the
+window touched it, and two candidates that share only that file come back `rebase`.
+**Why not done:** found 2026-11-27. A parallel-next run's report listed no hot files for
+agent-kit, because docs-only merges kept `kit.yaml` and `ROADMAP.md` near the 40% line, so the
+check flaps. The brief still called version files fine, and one started pull request then
+conflicted on them after another release merged first.
+**Prioritize when:** the next parallel-next run that starts two items in one repo that bumps a
+version in every pull request.
+
+### R59. A clean worktree already merged reads as idle, not unknown
+**What:** in `inflight.py`'s `read_worktrees`, a linked worktree with no changes whose HEAD is
+an ancestor of the default branch is listed as idle, with its idle hours, and claims nothing.
+Today it gets an unknown footprint, so every candidate in that repo comes back `unknown`.
+**Where:** `inflight.py`, its tests, the `unknown` row of parallel-next step 2.5 if its wording
+changes.
+**Depends on:** nothing.
+**Playbook:** Bug fix.
+**Done when:** a fixture with one clean worktree on a merged commit and one on an unmerged
+commit marks only the second `unknown`.
+**Why not done:** found 2026-11-27. Two leftover worktrees on merged commits marked all four
+candidates `unknown`, and the ranking cleared them by hand with `git merge-base --is-ancestor`.
+**Prioritize when:** now. It costs a manual check on every run while such worktrees exist.
+
+### R60. `inflight.py` says how many session rows it read
+**What:** the report's header prints "N session rows read, M live", so a session list cut
+short (a `list_sessions` call without a high enough `limit`, or a hand copy) is visible.
+**Where:** `inflight.py`, its tests.
+**Depends on:** R50 (merged in pull request 161).
+**Playbook:** Bug fix.
+**Done when:** a report over a three-row list with one running session prints "3 session rows
+read, 1 live".
+**Why not done:** found 2026-11-27, while R50 was in flight. A hand copy dropped more than half the rows; the
+dropped ones were idle, so nothing was missed, but nothing showed it either.
+**Prioritize when:** with R59, or the next time a session list is shorter than the tool's
+listing.
+
 ## P2
 
 ### R46. Data access as pointers
@@ -938,3 +1053,127 @@ names a command or path that doesn't exist (checked with `tools/validate.py`'s
 verdict, every other use stays `unjudged`, and a second run changes nothing.
 **Why not done:** there are no flags yet.
 **Prioritize when:** R45 has two weeks of flags.
+
+# Head of Architecture
+
+A third standing role beside the CFO and the Quality Director, asked for by Beau on 2026-11-27.
+It covers every active project, not only the harness (Beau, 2026-11-27), and part of its job is
+to keep the list of what is active current with him. It keeps an inventory of every component
+of those projects and a register of the risks to their stability, ranks them by a written rule, and proposes fixes for Beau to approve. It is built as
+the other two roles are: private books, one script that does all the counting, a scheduled
+brief that arrives as a pull request, and the rule that the role proposes and never acts.
+
+Two sources shaped it, both read 2026-11-27. Ghimire and Damian's "Does the Agent's Map Match
+the Territory?" checked the architecture claims in agent context files against the code: by
+the authors' estimate about 98% of path claims point to real code, but the dependency rules are
+often goals the code does not yet meet, and the authors advise enforcing the rules that matter
+with a checker. Sam Newman's *Building Resilient Distributed Systems*, as excerpted by The
+Pragmatic Engineer ("Building resilient AI-powered software, and planning for when things go
+wrong"), orders recovery patterns from cheap to costly and says recovery must be tested,
+because disasters are too rare to measure.
+
+| Item | Entry | Other repos |
+|---|---|---|
+| Inventory, risk register, daily survey and weekly brief | R54 | The role's private books |
+| Three-option proposals inside the other roles' limits | R55 | Reads the CFO's and the Quality Director's summaries |
+| Structure sensors | R56 | None |
+| Sources loaded by id, and a monthly reading pass | R57 | The rule R42 set |
+
+**How to work these.** The role never changes code, CI, config or infrastructure. A fix is a
+question for Beau. When he accepts one, the role opens a docs-only pull request that adds an
+entry to the owning repo's roadmap, with that repo's next free id, a trigger and a link back
+to the risk. Its P0 to P3 tiers are the roadmap's, so an accepted risk is ranked like any other
+planned work. The daily run uses no model: a script surveys and rescores. The model writes
+options weekly, or the day a P0 or P1 opens. Each role owns one kind of proposal: money is the
+CFO's, tests and CI are the Quality Director's, skill and knowledge edits belong to the weekly
+pass that reads flags, and system structure is this role's. A fix in another role's lane is
+handed over, and a conflict between roles is one question for Beau. The books are private, so
+anything bound for a public repo goes through `quality.py leak-check` first.
+
+Order: R54 first. R55 after two of its briefs have merged. R56 after R55. R57 any time after
+R54.
+
+## P1
+
+### R54. An inventory, a risk register and a daily survey
+**What:** A script, `arch.py`, with `survey`, `summary` and `check`, and a skill that runs the
+role. The books hold an inventory of components (what each is, where it runs, what it depends
+on, what a failure costs), an append-only register with one row per event in a risk's life,
+append-only survey observations, briefs and questions. A risk is a state machine: observed,
+open, proposed, accepted or declined, mitigating, closed. Closing needs a receipt: a probe that
+failed before the fix and passes after. `summary` folds the rows into each risk's state and
+scores it as consequence times likelihood times detection, each 1 to 4 from a rubric file, and
+the script sets the tier, never the model. Each component sits under a project. The list of
+projects and each one's state (active, dormant, proposed) is read from the CFO's
+`projects.yaml`, never kept a second time. Four sensors come first, all rules: what runs on a
+schedule against the inventory, scheduled jobs that have gone quiet, dependency pins in
+workflows and lockfiles, and each project's activity (commits, deploys, scheduled jobs, agent
+sessions) against its state. A state the activity contradicts is a question for Beau, and his
+answer is proposed to the CFO's books. The first briefs inventory the active projects one at a
+time, most active first. A weekly brief quotes only `summary --json`. The tier thresholds are
+set (Beau, 2026-11-27): P0 is consequence 4 with likelihood 2 or more, or a score of 36 or
+more; P1 from 18; P2 from 8. No sensor makes a network call in this entry.
+**Where:** a new skill beside `qualitydirector`, or a new plugin; the charter picks, and the
+name is not `architect`, which is taken. Tests on fixture books.
+**Depends on:** the role's books existing, and Beau's answers to the design questions (a human
+task in the private books).
+**Playbook:** Large work item, then Feature per unit. Run **state-machines** on the risk
+lifecycle first.
+**Done when:** on fixture books, `survey` run twice on an unchanged system adds no row; a
+planted unlisted job opens one risk; a fixture project marked dormant with recent commits
+produces one question and no risk; a risk cannot reach closed without a receipt; `check` fails
+on a hand-edited register row; and one real weekly brief has merged.
+**Why not done:** designed 2026-11-27; the books do not exist yet. The design questions were
+answered 2026-11-27: a separate private books repo, the scope and thresholds above, and the
+name ("Head of Architecture" in prose, `arch` for branches and the script).
+**Prioritize when:** the books repo exists.
+
+## P2
+
+### R55. Proposals with three options, inside the other roles' limits
+**What:** For each ranked risk the brief gives a conservative, a recommended and a bold option,
+each with its cost (from `estimate-run`), its effect on quality (named keys from the Quality
+Director's `summary`), whether it can be undone, its blast radius and its sources, then a
+recommendation with its reason and a line saying whether it fits the CFO's headroom. At most
+three new proposals a week. Every claim is labeled measured, inferred or guess. A bold option
+that cannot be undone says so, and can be recommended only with a decision record. Approved
+choices are kept as decision records in the books. The accepted-risk pull request described
+above ships here.
+**Where:** the R54 skill and script; the brief template in the books.
+**Depends on:** R54.
+**Playbook:** Feature.
+**Done when:** on fixture books and fixture summaries from the other two roles, a brief's
+every number traces to a `summary --json` key, an option over the headroom is marked as not
+fitting, and an accepted risk produces a roadmap entry in a fixture repo with an id, a
+priority and a trigger line (R51's reader lists it as open, once R51 is built).
+**Why not done:** there is no register to propose from.
+**Prioritize when:** two R54 briefs have merged.
+
+### R56. Structure sensors
+**What:** Three more rule-based sensors: churn and size per file over time, files that most
+commits touch (what `inflight.py` calls hot files), and the architecture rules each repo's
+`AGENTS.md` states, checked against the code. A rule is recorded as a goal or a fact, and only
+a broken fact opens a risk.
+**Where:** the R54 script, tests.
+**Depends on:** R55.
+**Playbook:** Feature.
+**Done when:** on a fixture repo with one rule the code breaks and one marked as a goal, the
+survey opens exactly one risk, and a second run adds nothing.
+**Why not done:** these sensors are the noisiest, and the register has to prove useful first.
+**Prioritize when:** four weeks of R55 briefs have merged and Beau has accepted at least one
+risk.
+
+### R57. Sources loaded by id, and a monthly reading pass
+**What:** A reference file maps each failure mode to the knowledge-base notes that bear on it,
+and the run loads those notes by path: R42 found that agents do not search a knowledge base on
+their own. A proposal with no matching source says so and adds the topic to a wish list. A
+monthly pass reads the sources Beau queues for it and writes one dated note per source, saying
+only what it read.
+**Where:** the R54 skill's references; the role's books.
+**Depends on:** R54; R42's rule that a lookup needs a passing eval.
+**Playbook:** Eval, then Authoring a skill.
+**Done when:** an R42-style eval shows briefs written with the loaded sources score above
+briefs without them, outside the band between two identical runs. If it does not, the mapping
+is removed and proposals cite only the monthly notes.
+**Why not done:** no brief exists to evaluate.
+**Prioritize when:** R54 is done.
