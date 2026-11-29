@@ -958,26 +958,15 @@ missing or unknown keys, and the key list. parallel-next step 1.3 says to pass `
 output as it is.
 
 ### R51. One command reads every roadmap's open items
-**What:** `parallel-next/scripts/roadmap.py PATHS` prints each open item in each repo's
-`ROADMAP.md`: its id, priority, status line, trigger line ("Prioritize when", "Opens when",
-"Starts when") and its "Depends on" text, plus each phase or milestone table's open rows. The
-ranking steps in the workspace `AGENTS.md` and parallel-next step 2.2 read its output instead of
-grepping five files.
-**Where:** a script beside `inflight.py`, tests on fixture roadmaps in each repo's format.
-**Depends on:** nothing.
-**Playbook:** Feature.
-**Done when:** on the five workspace roadmaps it lists every item a hand read finds open and
-none it finds done, across agent-kit's `**Done DATE.**`, agentfiles' `— Done` headings,
-agent-ledger's milestone table and finances' unit tables.
-The reader also lists the merged pull requests whose title or branch names each open item's id,
-so the ranking reads that evidence without a separate `gh` search.
-**Why not done:** found 2026-11-27. A one-pass awk filter for open items missed because each
-repo marks done differently, and the ranking re-read about 23 ids one by one. Seen again
-2026-11-27 in a parallel-next run: about a dozen grep and sed passes over the five roadmaps with
-guessed line ranges, and `gh pr list --search R50` returned only the pull request that added the
-item, which says nothing about whether it is done.
-**Prioritize when:** the next what's-next ranking that misreads a roadmap's status, or before
-parallel-next runs on more than five repos.
+**Done 2026-11-29** in bstack 0.67.0. `parallel-next/scripts/roadmap.py PATHS` reads each repo's
+`ROADMAP.md` from its remote default branch and prints every open item (entries under `###`
+headings and rows of tables with a Status, Opens when or Starts when column) with its id,
+priority, status, trigger and Depends on text as written, the merged pull requests whose title or
+branch names its id, and the done ids in one line. It marks an item done only on an explicit
+marker: `**Done DATE**`, a `— Done` heading, or a status or table cell that starts with "Done".
+Parallel-next step 2.2 runs it, and the workspace `AGENTS.md` ranking reads it in a paired pull
+request. On the six workspace roadmaps it matched a hand read on every item but one: a phase row
+whose cell says "Built" where the others say "Done" is listed as open, with its text.
 
 ### R58. A repo declares the files every release rewrites as hot
 **What:** `inflight.py`'s hot files are the union of a repo's declared always-hot files and the
@@ -1124,6 +1113,38 @@ when a local branch last moved, not commits, deploys or agent sessions. The role
 with a first survey and a first brief written by hand merged there. In progress under a second
 charter: the daily job and the weekly run. Left for a third charter: the quiet-job and
 dependency-pin sensors.
+
+### R61. The CFO's weekly job runs its tools where the books cannot configure them
+**What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone
+(`cd "$B"`, `cd "$Q"`). It runs `uv run --no-project` from there, and uv still reads a `uv.toml`
+in the working directory, so a file committed to the books can set uv's cache folder or where it
+downloads Python from, or stop every run with an unknown key. Its git commands run with the
+user's own git configuration, so a `.gitattributes` in the books can select a filter driver the
+user has configured, and a user-level `core.hooksPath` that points inside a repo runs the
+clone's hook. The job runs with no one watching and pushes on the owner's `gh` login. The fix
+is the one the architecture plugin's `daily-survey.sh` ships with: uv with `--no-config`, run
+from a fixed folder outside the clone; every git command through one function that turns the
+user and system configuration off (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`),
+pins `core.hooksPath=/dev/null` and `core.fsmonitor=false`, and passes the gh credential helper
+and the commit identity explicitly; the clone itself through that function, not `gh repo
+clone`; and a check of the commit's own file list before the push.
+**Where:** `plugins/cfo/skills/cfo-books/scripts/weekly-claude-code.sh`,
+`tests/test_weekly_claude_code.py`.
+**Depends on:** nothing. `daily-survey.sh` and `tests/test_arch_daily_survey.py` hold the
+pattern and the tests to copy once they merge.
+**Playbook:** Bug fix.
+**Done when:** with the real uv, a `uv.toml` in fixture books that names a cache folder outside
+the clone leaves that folder uncreated, and one with an unknown key does not fail the run; with
+a hostile user git configuration (a clean filter the books' `.gitattributes` selects, a
+`core.hooksPath` into the books, an fsmonitor program), no marker file exists after a run that
+pushes; a commit that holds a file outside the allowed list is not pushed; and the installed
+agent still pushes one real week's rows.
+**Why not done:** found 2026-11-29 by the two reviews of `daily-survey.sh`, which was modeled
+on this script. Both books repos are private and only their owner and his own agents write to
+them, so the way in is a commit that already has write access. The risk is low and the job
+keeps running as it is.
+**Prioritize when:** the next change to `weekly-claude-code.sh`, or before a books repo takes
+commits from anyone or anything other than its owner's own sessions, whichever comes first.
 
 ## P2
 

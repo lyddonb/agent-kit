@@ -1,0 +1,14 @@
+tests/test_push_gate.py at 4736c1c on macOS /usr/bin/python3 (3.9, what runs the hook):
+Ran 12 tests in 28.884s
+
+OK
+
+Same tests with the upstream rule removed (dests.add(name) for every named branch, the 'an explicit branch name is safe' belief):
+ERROR: test_observe_logs_one_would_block_and_allows_the_push (tests.test_push_gate.PushGateTest)
+FAIL: test_every_shape_that_follows_a_main_upstream_is_stopped (tests.test_push_gate.PushGateTest) [git push origin docs/x]
+FAIL: test_every_shape_that_follows_a_main_upstream_is_stopped (tests.test_push_gate.PushGateTest) [git push -u origin docs/x]
+FAIL: test_every_shape_that_follows_a_main_upstream_is_stopped (tests.test_push_gate.PushGateTest) [git push origin refs/heads/docs/x]
+FAIL: test_every_shape_that_follows_a_main_upstream_is_stopped (tests.test_push_gate.PushGateTest) [git push --force-with-lease origin +docs/x]
+FAIL: test_the_2026_11_29_push_is_stopped (tests.test_push_gate.PushGateTest)
+Ran 12 tests in 30.210s
+FAILED (failures=5, errors=1)

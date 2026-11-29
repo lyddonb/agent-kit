@@ -1,10 +1,10 @@
 {
   "entries": [
     {
-      "id": "bstack@0.66.2",
+      "id": "bstack@0.68.1",
       "date": "2026-11-29",
       "plugin": "bstack",
-      "version": "0.66.2",
+      "version": "0.68.1",
       "changes": [
         "beau-help lists the architecture plugin's new `risk` command, which records each event in a risk's life through the script."
       ]
@@ -20,6 +20,34 @@
         "A write that succeeded exits 0 even when its result line cannot be printed, so a job that retries on failure does not add the row twice."
       ],
       "try": "On a scratch books folder, run `arch.py risk observe BOOKS --component NAME --failure-mode MODE --evidence TEXT --dry-run`, then again without `--dry-run`, then `arch.py risk open BOOKS --id A1`."
+    },
+    {
+      "id": "bstack@0.68.0",
+      "date": "2026-11-29",
+      "plugin": "bstack",
+      "version": "0.68.0",
+      "changes": [
+        "A new PreToolUse hook, `push-gate`, catches a `git push` that would update the remote's default branch. It works out the destination from git's own rules in the folder the push runs in (`cd` and `-C` included), so `git push -u origin <branch>` on a branch that tracks `origin/main` under `push.default=tracking` is caught too. That is the shape of the agent pushes that reached main by mistake, and the docs telling agents to name the branch didn't prevent them. In `enforce` it asks you, naming the branch, instead of denying, so a push to main you asked for still goes through on your click. It observes unless your policy sets `push-gate: enforce`."
+      ]
+    },
+    {
+      "id": "bstack@0.67.1",
+      "date": "2026-11-29",
+      "plugin": "bstack",
+      "version": "0.67.1",
+      "changes": [
+        "The Large work item playbook and show-me-your-work say a `spend` entry holds only the spend since the previous one, never a running total, because the ledger adds the entries up. The close records its own spend that way and compares `ledger spend`'s total with the estimate in a `decision` entry. The old wording asked for a final spend entry compared with the estimate, and a run that followed it recorded the whole run's spend again, so `ledger spend` overstated the run."
+      ]
+    },
+    {
+      "id": "bstack@0.67.0",
+      "date": "2026-11-29",
+      "plugin": "bstack",
+      "version": "0.67.0",
+      "changes": [
+        "parallel-next's new `roadmap.py` prints every open item in your repos' `ROADMAP.md` files in one pass: id, priority, status, trigger and Depends on text as written, plus the merged pull requests whose title or branch names the id. It reads each roadmap from the remote default branch and marks an item done only on an explicit marker (`**Done DATE**`, a `— Done` heading, or a status that starts with Done), so a ranking no longer greps each roadmap by hand or mistakes a done item for an open one. Step 2.2 runs it."
+      ],
+      "try": "/parallel-next"
     },
     {
       "id": "bstack@0.66.1",

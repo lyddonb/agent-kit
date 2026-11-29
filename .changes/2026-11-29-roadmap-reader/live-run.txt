@@ -1,0 +1,25 @@
+roadmap.py at 06a4c21, run 2026-11-29 from the workspace folder with the Mac's /usr/bin/python3 (3.9),
+with a gh first on PATH whose `auth status` exits 1 and whose other subcommands pass to the real gh:
+
+  python3 <worktree>/plugins/bstack/skills/parallel-next/scripts/roadmap.py agent-kit agentfiles agent-ledger quality finances architecture --json
+
+Exit 0. Every roadmap read from origin/main; every merged pull request list read; no open item
+with an id went unsearched.
+
+Compared item by item with a hand read of the same six origin/main copies, made by a separate
+agent that did not see the script. That agent marked six items ambiguous and the author settled
+them, so the comparison is not fully independent: five entries with a **Done DATE** line and a
+"Still open" follow-up paragraph were taken as done, and one phase whose row says Open while a
+section status calls it mostly done was taken as open.
+
+  agent-kit     match (open and done sets equal)
+  agentfiles    match
+  agent-ledger  match
+  private repo  match
+  private repo  match
+  private repo  one mismatch: a phase row whose cell starts "Built" is listed as open; the hand read calls it done
+
+The five items a 2026-11-29 ranking misread as open (agent-kit R30, R31, R44, R47, R49) come out done.
+agent-kit R1 lists merged PR 149, R52 lists merged PR 166, agent-ledger M1 lists PR 60; R51 lists none.
+
+The private repos' items and counts are not copied here (agent-kit is public).

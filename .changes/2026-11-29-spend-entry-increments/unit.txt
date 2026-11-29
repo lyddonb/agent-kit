@@ -1,0 +1,1 @@
+Ran 1743 tests; OK (skipped=27); Python 3.12, macOS
