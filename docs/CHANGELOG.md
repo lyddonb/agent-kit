@@ -3,6 +3,17 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.66.2 (2026-11-29)
+
+- beau-help lists the architecture plugin's new `risk` command, which records each event in a risk's life through the script.
+
+## architecture 0.3.0 (2026-11-29)
+
+- `arch.py risk EVENT BOOKS` records one event in a risk's life: `observe`, `open`, `rescore`, `propose`, `accept`, `decline`, `mitigate`, `close` or `reopen`. It builds one row, judges the whole register with the same rules `check` uses, and adds the row only if the result is legal. A refused command exits 1 and changes no file. `open` takes its scores from the rubric, `close` needs a `receipt:`, and `observe` takes the next free id and prints it. `--base REF` judges as `check --base REF` does, and `--dry-run` prints the row and writes nothing.
+- `survey` and `risk` now hold a lock file, `.arch.lock`, in the books folder while they write. A second writer exits 3, names the lock, its pid and its age, and writes nothing. The lock is never broken automatically, and a writer removes only the lock it created. Add `.arch.lock` to the books' `.gitignore`.
+- A write that succeeded exits 0 even when its result line cannot be printed, so a job that retries on failure does not add the row twice.
+- Try: `On a scratch books folder, run `arch.py risk observe BOOKS --component NAME --failure-mode MODE --evidence TEXT --dry-run`, then again without `--dry-run`, then `arch.py risk open BOOKS --id A1`.`
+
 ## bstack 0.66.1 (2026-11-28)
 
 - parallel-next's `inflight.py` no longer turns a leftover worktree into a false claim. A file whose content the default branch already holds is not claimed, so a squash-merged branch or a merge of main stopped part way claims only what main lacks. A worktree whose work all landed is listed under Idle worktrees with its idle hours and claims nothing.
