@@ -12,18 +12,22 @@ Python 3.10 or later, standard library only, no network.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
+import errno
 import hashlib
 import io
 import json
 import os
 import plistlib
 import re
+import stat
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterator, NamedTuple
 
@@ -33,8 +37,10 @@ OBSERVATIONS = "observations.csv"
 SYSTEMS = "systems.yaml"
 QUESTIONS = "questions.md"
 OBS_COLUMNS = ("date", "sensor", "subject", "fact", "detail")
-SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing")
-ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread")
+SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing", "gone")
+ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread", "gone")
+GONE = "gone"
+RISK_KINDS = ("launchd", "runner")
 FACTS = {"schedule": SCHEDULE_FACTS, "activity": ACTIVITY_FACTS}
 KINDS = ("launchd", "runner", "task")
 RUNNER_PREFIX = "actions.runner."
@@ -46,7 +52,12 @@ PROJECT_STATES = ("active", "dormant", "proposed")
 UNLISTED = "unlisted-job"
 MAX_LABEL = 200
 MAX_PLIST_BYTES = 1_000_000
-GIT_TIMEOUT_SECONDS = 20
+MAX_CONFIG_BYTES = 1_000_000
+MAX_LOG_TAIL = 65_536
+MAX_LOG_ENTRIES = 2000
+MAX_LOG_DEPTH = 16
+MAX_WINDOW_DAYS = 60
+UNCOUNTED_MOVES = ("clone:", "branch:", "reset:")
 RISK_COLUMNS = ("risk_id", "date", "event", "component", "failure_mode", "consequence",
                 "likelihood", "detection", "evidence", "question", "note")
 RUBRIC_COLUMNS = ("failure_mode", "consequence", "likelihood", "detection", "why")
@@ -90,6 +101,10 @@ _DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
 _QUESTION = re.compile(r"Q[1-9][0-9]*")
 _SCORE = re.compile(r"[1-4]")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
+_PROGRAM = re.compile(r"[A-Za-z0-9._+-]{1,64}")
+_REFLOG_HEAD = re.compile(r"[0-9a-f]{40,64} [0-9a-f]{40,64} .* ([0-9]{1,11}) [+-][0-9]{4}")
+_SECTION = re.compile(r'\[\s*([A-Za-z][A-Za-z0-9.-]*)(?:\s+"([^"\\]*)")?\s*\]')
+_KEYLINE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*=(.*)")
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 _FORMULA_FIRST = "=+-@＝＋－＠"
@@ -367,20 +382,36 @@ class YamlError(Exception):
 
 def _strip_comment(text: str) -> str:
     quote = None
+    expect = True
     i = 0
     while i < len(text):
         char = text[i]
         prev = text[i - 1] if i else " "
+        after = text[i + 1:i + 2]
         if quote:
             if char == "\\" and quote == '"':
                 i += 2
                 continue
             if char == quote:
+                if quote == "'" and after == "'":
+                    i += 2
+                    continue
                 quote = None
-        elif char in "\"'" and prev in " \t[{,":
+        elif char in "\"'" and expect:
             quote = char
+            expect = False
         elif char == "#" and prev in " \t":
             return text[:i]
+        elif char in " \t":
+            pass
+        elif char in "[{,":
+            expect = True
+        elif char == ":":
+            expect = after in ("", " ", "\t")
+        elif char == "-" and not text[:i].strip():
+            expect = after in ("", " ", "\t")
+        else:
+            expect = False
         i += 1
     return text
 
@@ -506,6 +537,8 @@ class _Flow:
             self.ws()
             if self.i >= len(self.s) or self.s[self.i] != ":" or not key:
                 raise YamlError(self.n, "unsupported YAML: flow mapping entry without 'key: value'")
+            if self.s[self.i + 1:self.i + 2] not in ("", " ", "\t"):
+                raise YamlError(self.n, "unsupported YAML: write a space after the colon in an inline map")
             if key in out:
                 raise YamlError(self.n, f"unsupported YAML: duplicate key '{key}'")
             self.i += 1
@@ -722,7 +755,7 @@ def read_systems(data: bytes, project_ids: set | None = None) -> tuple["Systems 
     for key in tree:
         if key not in SYSTEMS_KEYS:
             report(key, f"unknown top-level key {key} (expected {', '.join(SYSTEMS_KEYS)})")
-    if tree.get("version") != 1 or isinstance(tree.get("version"), bool):
+    if type(tree.get("version")) is not int or tree.get("version") != 1:
         report("version", "version must be 1")
     components = tree.get("components")
     if not isinstance(components, dict):
@@ -771,6 +804,12 @@ def read_systems(data: bytes, project_ids: set | None = None) -> tuple["Systems 
         kind, colon, label = body.partition(":")
         if not colon or kind not in KINDS or (label and text_problem(label)) or len(label) > MAX_LABEL or (entry == body and not label):
             report("ignore", f"ignore entry {shown} must look like launchd:LABEL or launchd:PREFIX*")
+            continue
+        if kind == "launchd" and label.startswith(RUNNER_PREFIX):
+            report("ignore", f"ignore entry {shown}: a label starting with {RUNNER_PREFIX} must be runner:LABEL, not launchd:")
+            continue
+        if kind == "runner" and label and not label.startswith(RUNNER_PREFIX):
+            report("ignore", f"ignore entry {shown}: a runner label starts with {RUNNER_PREFIX}")
             continue
         entries.append(entry)
     if problems:
@@ -830,27 +869,70 @@ class Inspection:
     systems: "Systems | None"
 
 
+def open_regular(path: Path, flags: int = 0) -> int:
+    return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | flags)
+
+
 def read_file(root: Path, name: str, required: bool) -> bytes | None:
     path = root / name
+    if path.is_symlink():
+        raise Unusable(f"{path} is a symlink, not followed")
     try:
-        size = path.stat().st_size
-        if size > MAX_FILE_BYTES:
-            raise Unusable(f"{path} is {size} bytes, over the {MAX_FILE_BYTES} byte limit")
-        return path.read_bytes()
+        descriptor = open_regular(path)
     except FileNotFoundError as error:
         if required:
             raise Unusable(f"cannot read {path}: {error.strerror or error}") from error
         return None
     except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise Unusable(f"{path} is a symlink, not followed") from error
         raise Unusable(f"cannot read {path}: {error.strerror or error}") from error
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise Unusable(f"{path} is not a regular file")
+        if info.st_size > MAX_FILE_BYTES:
+            raise Unusable(f"{path} is {info.st_size} bytes, over the {MAX_FILE_BYTES} byte limit")
+        try:
+            return handle.read()
+        except OSError as error:
+            raise Unusable(f"cannot read {path}: {error.strerror or error}") from error
 
 
 def read_books(books_dir: str) -> BookFiles:
     root = Path(books_dir)
+    if root.is_symlink():
+        raise Unusable(f"{books_dir} is a symlink, not followed")
     if not root.is_dir():
         raise Unusable(f"not a directory: {books_dir}")
+    if (root / QUESTIONS).is_symlink():
+        raise Unusable(f"{root / QUESTIONS} is a symlink, not followed")
     return BookFiles(read_file(root, RISKS, True), read_file(root, RUBRIC, True),
                      read_file(root, OBSERVATIONS, False), read_file(root, SYSTEMS, False))
+
+
+def write_atomic(root: Path, name: str, data: bytes, expected: bytes | None) -> None:
+    path = root / name
+    if read_file(root, name, False) != expected:
+        raise Unusable(f"{path} changed since it was read; nothing more was written")
+    if len(data) > MAX_FILE_BYTES:
+        raise Unusable(f"the survey would write {path} at {len(data)} bytes, over the {MAX_FILE_BYTES} byte limit")
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode)
+    except FileNotFoundError:
+        mode = 0o644
+    handle, temporary = tempfile.mkstemp(dir=root, prefix=f".{name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary)
+        raise
 
 
 def _git(books_dir: str, *args: str) -> subprocess.CompletedProcess:
@@ -1018,7 +1100,7 @@ class Project:
 @dataclass
 class Activity:
     fact: str
-    last_commit: str
+    last_ref_move: str
     read: int
     skipped: list
 
@@ -1089,17 +1171,15 @@ def scan_launch_agents(root: Path) -> tuple[dict, list]:
         if not isinstance(program, str):
             arguments = data.get("ProgramArguments")
             program = arguments[0] if isinstance(arguments, list) and arguments and isinstance(arguments[0], str) else ""
-        base = PurePosixPath(program).name
-        if base and label_problem(base):
-            skips.append(f"launchd {shown}: program name fails the text rules")
-            continue
+        name = PurePosixPath(program).name
+        base = "none" if not name else name if _PROGRAM.fullmatch(name) else "unreadable"
         kind = "runner" if label.startswith(RUNNER_PREFIX) else "launchd"
         key = f"{kind}:{label}"
         if key in jobs:
             skips.append(f"launchd {shown}: repeats the label of an earlier file")
             continue
         schedule = ",".join(item for item in SCHEDULE_KEYS if item in data) or "none"
-        jobs[key] = Job(key, base or "none", schedule)
+        jobs[key] = Job(key, base, schedule)
     return jobs, skips
 
 
@@ -1157,26 +1237,11 @@ def origin_is(url: str, owner: str) -> bool:
     return False
 
 
-def run_git(path: Path, *args: str) -> str | None:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_CEILING_DIRECTORIES=str(path.parent), GIT_CONFIG_GLOBAL=os.devnull,
-               GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
-    command = ["git", "-C", str(path), "-c", "core.fsmonitor=false", "-c", "diff.external=", *args]
-    try:
-        done = subprocess.run(command, capture_output=True, env=env, timeout=GIT_TIMEOUT_SECONDS,
-                              stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if done.returncode != 0:
-        return None
-    return done.stdout.decode("utf-8", "replace").rstrip("\n")
-
-
-def home_relative(path: Path, home: Path) -> str:
+def home_relative(path: Path, home: Path, position: int) -> str:
     try:
         relative = path.relative_to(home).as_posix()
     except ValueError:
-        return sanitize(str(path))
+        return f"path {position}"
     return "~" if relative == "." else "~/" + sanitize(relative)
 
 
@@ -1184,38 +1249,182 @@ def expand_path(raw: str, home: Path) -> Path | None:
     if raw == "~":
         return home
     if raw.startswith("~/"):
-        return home / raw[2:]
+        return Path(os.path.normpath(home / raw[2:]))
     path = Path(raw)
-    return path if path.is_absolute() else None
+    return Path(os.path.normpath(path)) if path.is_absolute() else None
+
+
+def link_kind(path: Path) -> str | None:
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError:
+        return None
+    if stat.S_ISLNK(mode):
+        return "link"
+    return "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "other"
+
+
+def read_small(path: Path, limit: int) -> bytes | None:
+    try:
+        descriptor = open_regular(path)
+    except OSError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        try:
+            return handle.read()
+        except OSError:
+            return None
+
+
+def origin_from_config(data: bytes) -> str | None:
+    url = None
+    inside = False
+    for raw in data.decode("utf-8", "replace").splitlines():
+        line = raw.strip()
+        if line.startswith("["):
+            header = _SECTION.match(line)
+            if header is None:
+                inside = False
+                continue
+            inside = header[1].lower() == "remote" and header[2] == "origin"
+            line = line[header.end():].strip()
+        if not inside or not line:
+            continue
+        found = _KEYLINE.fullmatch(line)
+        if found and found[1].lower() == "url":
+            value = re.split(r"[#;]", found[2], maxsplit=1)[0].strip()
+            url = None if not value or '"' in value or "\\" in value else value
+    return url
+
+
+def read_tail(path: Path) -> bytes | None:
+    try:
+        descriptor = open_regular(path)
+    except OSError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        start = max(0, info.st_size - MAX_LOG_TAIL)
+        try:
+            if start:
+                handle.seek(start - 1)
+            data = handle.read(MAX_LOG_TAIL + (1 if start else 0))
+        except OSError:
+            return None
+    if not start:
+        return data
+    if data[:1] == b"\n":
+        return data[1:]
+    return data.partition(b"\n")[2]
+
+
+def counted_move(line: str, limit: int) -> int | None:
+    head, _, message = line.partition("\t")
+    found = _REFLOG_HEAD.fullmatch(head)
+    if found is None or message.startswith(UNCOUNTED_MOVES):
+        return None
+    stamp = int(found[1])
+    return stamp if stamp < limit else None
+
+
+class RefLogs(NamedTuple):
+    newest: int | None
+    symlinks: int
+    others: int
+    truncated: bool
+
+
+def read_ref_logs(heads: Path, limit: int) -> RefLogs:
+    newest = None
+    symlinks = others = seen = 0
+    truncated = False
+    pending = [(heads, 0)]
+    while pending and not truncated:
+        folder, depth = pending.pop()
+        try:
+            with os.scandir(folder) as listing:
+                entries = sorted(listing, key=lambda entry: entry.name)
+        except OSError:
+            others += 1
+            continue
+        for entry in entries:
+            if seen >= MAX_LOG_ENTRIES:
+                truncated = True
+                break
+            seen += 1
+            if entry.is_symlink():
+                symlinks += 1
+            elif entry.is_dir(follow_symlinks=False):
+                if depth < MAX_LOG_DEPTH:
+                    pending.append((Path(entry.path), depth + 1))
+                else:
+                    others += 1
+            elif entry.is_file(follow_symlinks=False):
+                data = read_tail(Path(entry.path))
+                if data is None:
+                    others += 1
+                    continue
+                for line in data.decode("utf-8", "replace").split("\n"):
+                    stamp = counted_move(line, limit)
+                    if stamp is not None and (newest is None or stamp > newest):
+                        newest = stamp
+            else:
+                others += 1
+    return RefLogs(newest, symlinks, others, truncated)
 
 
 def scan_project(project: Project, home: Path, owner: str, today: date, window_days: int) -> Activity:
     last = ""
     read = 0
     skips: list = []
-    for raw in project.paths:
+    limit = int(datetime.combine(today + timedelta(days=2), time.min, tzinfo=timezone.utc).timestamp())
+    for position, raw in enumerate(project.paths, 1):
         path = expand_path(raw, home)
         if path is None:
-            skips.append(f"{sanitize(raw)}: path is not absolute or ~/")
+            skips.append(f"path {position}: path is not absolute or ~/")
             continue
-        shown = home_relative(path, home)
+        shown = home_relative(path, home, position)
         if not path.is_dir():
             skips.append(f"{shown}: path is missing")
             continue
-        if not os.path.lexists(path / ".git"):
+        git_dir = path / ".git"
+        kind = link_kind(git_dir)
+        if kind is None:
             skips.append(f"{shown}: the folder itself holds no .git")
             continue
-        origin = run_git(path, "remote", "get-url", "origin")
+        if kind != "dir":
+            skips.append(f"{shown}: .git is a pointer, not followed")
+            continue
+        config = read_small(git_dir / "config", MAX_CONFIG_BYTES)
+        origin = origin_from_config(config) if config is not None else None
         if origin is None or not origin_is(origin, owner):
             skips.append(f"{shown}: origin is not {owner}'s")
             continue
-        stamp = run_git(path, "log", "--all", "-1", "--format=%cI")
-        if stamp is None:
-            skips.append(f"{shown}: git log failed")
+        folders = [git_dir / "logs", git_dir / "logs" / "refs", git_dir / "logs" / "refs" / "heads"]
+        kinds = [link_kind(folder) for folder in folders]
+        if "link" in kinds:
+            skips.append(f"{shown}: ref logs are a symlink, not followed")
             continue
+        if kinds != ["dir", "dir", "dir"]:
+            skips.append(f"{shown}: has no ref logs")
+            continue
+        logs = read_ref_logs(folders[-1], limit)
         read += 1
-        if valid_date(stamp[:10]) and stamp[:10] > last:
-            last = stamp[:10]
+        if logs.symlinks:
+            skips.append(f"{shown}: {logs.symlinks} symlink{'s' * (logs.symlinks != 1)} in the ref logs, not followed")
+        if logs.others:
+            skips.append(f"{shown}: {logs.others} ref log entries that are not plain files or folders, not read")
+        if logs.truncated:
+            skips.append(f"{shown}: more than {MAX_LOG_ENTRIES} ref logs, the rest were not read")
+        if logs.newest is not None:
+            moved = datetime.fromtimestamp(logs.newest, timezone.utc).date().isoformat()
+            if moved > last:
+                last = moved
     if not read:
         fact = "unread"
     elif project.state == "proposed":
@@ -1230,12 +1439,10 @@ def scan_project(project: Project, home: Path, owner: str, today: date, window_d
 
 
 def component_for(key: str) -> str:
-    label = key.partition(":")[2]
-    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")
-    if slug == label and not name_problem(slug):
-        return slug
+    kind, _, label = key.partition(":")
+    slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:46].rstrip("-")
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:8]
-    return f"{slug[:55].rstrip('-')}-{digest}" if slug else f"job-{digest}"
+    return f"{kind}-{slug}-{digest}" if slug else f"{kind}-{digest}"
 
 
 def open_section(lines: list) -> tuple[int, int] | None:
@@ -1259,11 +1466,14 @@ def add_bullets(text: str, bullets: list) -> str:
 
 
 def question_bullets(text: str, today: str, flagged: list) -> list:
-    number = max((int(found) for found in re.findall(r"\bQ([0-9]{1,9})\b", text)), default=0)
+    lines = text.split("\n")
+    start, end = open_section(lines)
+    open_text = "\n".join(lines[start:end])
+    number = max((int(found) for found in re.findall(r"Q([0-9]+)", text) if len(found) <= 18), default=0)
     bullets = []
     for pid, state, fact, detail in flagged:
         key = f"activity:{pid}:{fact}"
-        if key in text:
+        if key in open_text:
             continue
         number += 1
         guess = "dormant" if fact == "active-quiet" else "active"
@@ -1287,7 +1497,11 @@ def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activitie
     for pid in sorted(activities):
         activity = activities[pid]
         current.append(Obs("activity", pid, activity.fact,
-                           f"last_commit={activity.last_commit}; read={activity.read}; skipped={len(activity.skipped)}"))
+                           f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}"))
+    produced = {(obs.sensor, obs.subject) for obs in current}
+    for key in sorted(inspection.observations):
+        if key not in produced and inspection.observations[key]["fact"] != GONE:
+            current.append(Obs(key[0], key[1], GONE, "not found"))
     added = [obs for obs in current
              if (inspection.observations.get((obs.sensor, obs.subject)) or {}).get("fact") != obs.fact]
     taken = {(risk.component, risk.failure_mode) for risk in inspection.risks.values()}
@@ -1295,7 +1509,7 @@ def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activitie
     scores = inspection.rubric[UNLISTED]
     risk_rows = []
     for obs in current:
-        if obs.sensor != "schedule" or obs.fact != "unlisted":
+        if obs.sensor != "schedule" or obs.fact != "unlisted" or obs.subject.partition(":")[0] not in RISK_KINDS:
             continue
         component = component_for(obs.subject)
         if (component, UNLISTED) in taken:
@@ -1309,9 +1523,8 @@ def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activitie
                           "evidence": f"survey {today}: {obs.subject} has no component in systems.yaml"})
         risk_rows.append({**blank, "risk_id": risk_id, "date": today, "event": "open",
                           "consequence": str(scores[0]), "likelihood": str(scores[1]), "detection": str(scores[2])})
-    flagged = [(pid, projects[pid].state, activities[pid].fact,
-                f"last_commit={activities[pid].last_commit}; read={activities[pid].read}; skipped={len(activities[pid].skipped)}")
-               for pid in sorted(activities) if activities[pid].fact in ("active-quiet", "dormant-busy")]
+    flagged = [(obs.subject, projects[obs.subject].state, obs.fact, obs.detail) for obs in added
+               if obs.sensor == "activity" and obs.fact in ("active-quiet", "dormant-busy")]
     bullets = question_bullets(questions, today, flagged)
     obs_rows = [{"date": today, "sensor": o.sensor, "subject": o.subject, "fact": o.fact, "detail": o.detail}
                 for o in added]
@@ -1326,7 +1539,7 @@ def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activitie
 
 def render_report(plan: dict, skips: list, today: str, window_days: int, dry_run: bool) -> str:
     lines = [f"survey {today}, window {window_days} days" + (", dry run" if dry_run else "")]
-    lines.append("jobs by fact (task jobs have no schedule the sensor can see):")
+    lines.append("jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):")
     for sensor in ("schedule", "activity"):
         if sensor == "activity":
             lines.append("projects by fact:")
@@ -1380,7 +1593,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     try:
         inspection = load(args.books, args.base, projects_for_check(args.projects))
     except Unusable as error:
-        print(f"arch.py: {error}", file=sys.stderr)
+        print(f"arch.py: {tilde(str(error), home_folder(None))}", file=sys.stderr)
         return 2
     for problem in inspection.problems:
         print(problem)
@@ -1395,7 +1608,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
     try:
         inspection = load(args.books, args.base)
     except Unusable as error:
-        print(f"arch.py: {error}", file=sys.stderr)
+        print(f"arch.py: {tilde(str(error), home_folder(None))}", file=sys.stderr)
         return 2
     if inspection.problems:
         for problem in inspection.problems:
@@ -1411,7 +1624,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
     return 0
 
 
-def read_questions_file(books: str) -> str:
+def read_questions_file(books: str) -> tuple[bytes, str]:
     data = read_file(Path(books), QUESTIONS, False)
     if data is None:
         raise Unusable(f"cannot read {Path(books) / QUESTIONS}: the file must exist with a '## Open' section")
@@ -1421,15 +1634,29 @@ def read_questions_file(books: str) -> str:
         raise Unusable(f"{QUESTIONS} is not valid UTF-8 ({error.reason} at byte {error.start})") from error
     if open_section(text.split("\n")) is None:
         raise Unusable(f"{QUESTIONS} has no '## Open' section")
-    return text
+    return data, text
 
 
-def run_survey(args: argparse.Namespace) -> tuple[int, str]:
+def tilde(message: str, home: Path | None) -> str:
+    if home is None:
+        return message
+    return re.sub(re.escape(str(home)) + r"(?![A-Za-z0-9._-])", "~", message)
+
+
+def home_folder(given: str | None) -> Path | None:
+    if given:
+        return Path(os.path.normpath(given))
+    try:
+        return Path(os.path.normpath(Path.home()))
+    except RuntimeError:
+        return None
+
+
+def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
     if not _OWNER.fullmatch(args.owner):
         raise Unusable(f"--owner {sanitize(args.owner)} is not a GitHub login")
-    if not 1 <= args.window_days <= 3650:
-        raise Unusable("--window-days must be from 1 to 3650")
-    home = Path(args.home) if args.home else Path.home()
+    if not 1 <= args.window_days <= MAX_WINDOW_DAYS:
+        raise Unusable(f"--window-days must be from 1 to {MAX_WINDOW_DAYS}")
     launch_agents = Path(args.launch_agents) if args.launch_agents else home / "Library" / "LaunchAgents"
     tasks_dir = Path(args.tasks_dir) if args.tasks_dir else home / ".claude" / "scheduled-tasks"
     today = utc_today()
@@ -1441,7 +1668,7 @@ def run_survey(args: argparse.Namespace) -> tuple[int, str]:
         files.systems.decode("utf-8")
     except UnicodeDecodeError as error:
         raise Unusable(f"{SYSTEMS} is not valid UTF-8 ({error.reason} at byte {error.start})") from error
-    questions = read_questions_file(args.books)
+    questions_data, questions = read_questions_file(args.books)
     inspection = inspect_books(files, project_ids=set(projects))
     if inspection.problems:
         out = "".join(f"{problem}\n" for problem in inspection.problems)
@@ -1458,23 +1685,35 @@ def run_survey(args: argparse.Namespace) -> tuple[int, str]:
         return 1, out + f"{len(after.problems)} problems in the books the survey would write, so it wrote nothing\n"
     skips = agent_skips + task_skips + [f"project {pid}: {skip}" for pid in sorted(activities) for skip in activities[pid].skipped]
     report = render_report(plan, skips, today.isoformat(), args.window_days, args.dry_run)
+    root = Path(args.books)
+    changes = [(name, before, now) for name, before, now in
+               ((QUESTIONS, questions_data, plan["questions"].encode("utf-8")),
+                (RISKS, files.risks, plan["files"].risks),
+                (OBSERVATIONS, files.observations, plan["files"].observations)) if now != before]
+    for name, _, now in changes:
+        if len(now) > MAX_FILE_BYTES:
+            raise Unusable(f"the survey would write {root / name} at {len(now)} bytes, over the {MAX_FILE_BYTES} byte limit")
     if not args.dry_run:
-        root = Path(args.books)
-        for name, before, now in ((OBSERVATIONS, files.observations, plan["files"].observations),
-                                  (RISKS, files.risks, plan["files"].risks)):
-            if now != before:
-                with open(root / name, "wb") as handle:
-                    handle.write(now)
-        if plan["questions"] != questions:
-            (root / QUESTIONS).write_text(plan["questions"], encoding="utf-8", newline="")
+        for name, before, _ in changes:
+            if read_file(root, name, False) != before:
+                raise Unusable(f"{root / name} changed since it was read; nothing was written")
+        for name, before, now in changes:
+            try:
+                write_atomic(root, name, now, before)
+            except OSError as error:
+                raise Unusable(f"cannot write {root / name}: {error.strerror or error}; rerun the survey to finish") from error
     return 0, report
 
 
 def cmd_survey(args: argparse.Namespace) -> int:
+    home = home_folder(args.home)
+    if home is None:
+        print("arch.py: cannot find the home folder; pass --home", file=sys.stderr)
+        return 2
     try:
-        code, text = run_survey(args)
+        code, text = run_survey(args, home)
     except Unusable as error:
-        print(f"arch.py: {error}", file=sys.stderr)
+        print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
         return 2
     sys.stdout.write(text)
     return code
@@ -1500,7 +1739,7 @@ def main(argv: list[str] | None = None) -> int:
     survey.add_argument("--launch-agents", metavar="DIR", help="folder of launchd plists; default HOME/Library/LaunchAgents")
     survey.add_argument("--tasks-dir", metavar="DIR", help="folder of scheduled-task folders; default HOME/.claude/scheduled-tasks")
     survey.add_argument("--home", metavar="DIR", help="home folder for ~ in project paths; default the current user's")
-    survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a commit this recent counts as activity; default 30")
+    survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a branch move this recent counts as activity, 1 to 60; default 30")
     survey.add_argument("--dry-run", action="store_true", help="print the report and write nothing")
     survey.set_defaults(func=cmd_survey)
     args = parser.parse_args(argv)

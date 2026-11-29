@@ -1,6 +1,7 @@
 """Tests for the Head of Architecture's survey (plugins/architecture/skills/arch-books)."""
 import contextlib
 import datetime
+import errno
 import hashlib
 import importlib.util
 import io
@@ -8,6 +9,7 @@ import os
 import plistlib
 import random
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -58,11 +60,11 @@ PLAIN_PROJECTS = "version: 1\nprojects:\n  alpha:\n    state: active\n    paths:
 BOOK_FILES = ("risks.csv", "rubric.csv", "observations.csv", "systems.yaml", "questions.md")
 
 
-def git(path, *args, **env):
+def git(path, *args, input=None, **env):
     full = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     full.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", **env)
     return subprocess.run(["git", "-C", str(path), "-c", "user.name=t", "-c", "user.email=t@example.com",
-                           "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, env=full)
+                           "-c", "commit.gpgsign=false", *args], check=True, capture_output=True, env=full, input=input)
 
 
 def make_repo(path, origin, commit_date=None):
@@ -72,6 +74,28 @@ def make_repo(path, origin, commit_date=None):
         git(path, "remote", "add", "origin", origin)
     if commit_date:
         git(path, "commit", "-q", "--allow-empty", "-m", "c", GIT_AUTHOR_DATE=commit_date, GIT_COMMITTER_DATE=commit_date)
+
+
+def reflog_line(when, message, name="t <t@example.com>", offset="+0000"):
+    stamp = int(datetime.datetime.fromisoformat(when).timestamp()) if isinstance(when, str) else when
+    return f"{'0' * 40} {'a' * 40} {name} {stamp} {offset}\t{message}\n"
+
+
+def plain_repo(path, origin, moves=None, origin_extra="", config_extra=""):
+    path = Path(path)
+    (path / ".git").mkdir(parents=True)
+    config = "[core]\n\trepositoryformatversion = 0\n"
+    if origin:
+        config += f'[remote "origin"]\n\turl = {origin}\n{origin_extra}'
+    (path / ".git" / "config").write_text(config + config_extra)
+    if moves is not None:
+        set_moves(path, moves)
+
+
+def set_moves(path, moves, branch="main"):
+    logs = Path(path) / ".git" / "logs" / "refs" / "heads"
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / branch).write_text("".join(reflog_line(when, message) for when, message in moves))
 
 
 def write_plist(folder, filename, label, binary=False, **keys):
@@ -131,8 +155,10 @@ class World:
     def read(self, name):
         return (self.books / name).read_text()
 
-    def repo(self, name, origin, commit_date=None):
-        make_repo(self.home / "code" / name, origin, commit_date)
+    def repo(self, name, origin, commit_date=None, moves=None):
+        if moves is None and commit_date:
+            moves = [(commit_date, "commit: c")]
+        plain_repo(self.home / "code" / name, origin, moves)
 
 
 class Case(unittest.TestCase):
@@ -163,16 +189,17 @@ class ScheduleTests(Case):
         write_task(world.tasks, "stray-task")
         out = self.survey_ok(world)
         rows = world.read("risks.csv").splitlines()[1:]
-        self.assertEqual(len(rows), 4, "two unlisted jobs open two risks of two rows each")
+        self.assertEqual(len(rows), 2, "one unlisted launchd job opens one risk of two rows, and the unlisted task opens none")
         evidence = [line for line in rows if ",observe," in line]
         self.assertEqual(sum("launchd:com.example.stray has no component in systems.yaml" in line for line in evidence), 1,
                          "the stray plist gets one observe row naming the job key")
-        self.assertEqual(sum("task:stray-task has no component" in line for line in evidence), 1, "the stray task gets one")
+        self.assertNotIn("task:stray-task", world.read("risks.csv"), "a task opens no risk")
         observations = world.read("observations.csv")
         for expected in ("schedule,launchd:com.example.listed,listed,program=run-listed; schedule=StartInterval",
                          "schedule,launchd:com.example.stray,unlisted,\"program=stray; schedule=KeepAlive,RunAtLoad\"",
                          "schedule,launchd:com.vendor.updater,ignored,", "schedule,launchd:com.vendor.helper,ignored,",
-                         "schedule,task:weekly-report,listed,program=none; schedule=unseen"):
+                         "schedule,task:weekly-report,listed,program=none; schedule=unseen",
+                         "schedule,task:stray-task,unlisted,program=none; schedule=unseen"):
             self.assertIn(expected, observations, f"the observation row {expected!r} is written")
         self.assertIn("task jobs have no schedule the sensor can see", out, "the report says task jobs show no schedule")
         self.assertCheckClean(world, "after a survey")
@@ -216,7 +243,7 @@ class ScheduleTests(Case):
         world = self.world()
         write_plist(world.agents, "stray.plist", "stray")
         (world.books / "risks.csv").write_text(RISKS_HEADER
-            + "A4,2026-11-01,observe,stray,unlisted-job,,,,seen,,\n"
+            + f"A4,2026-11-01,observe,{arch.component_for('launchd:stray')},unlisted-job,,,,seen,,\n"
             + "A4,2026-11-01,open,,,3,3,3,,,\n"
             + "A4,2026-11-02,propose,,,,,,,Q1,\n"
             + "A4,2026-11-03,decline,,,,,,not mine,Q1,\n")
@@ -225,15 +252,23 @@ class ScheduleTests(Case):
         self.assertEqual(world.snapshot()["risks.csv"], before["risks.csv"], "a declined risk for the component blocks a second one")
         self.assertIn(",launchd:stray,unlisted,", world.read("observations.csv"), "the job is still observed")
 
-    def test_two_labels_with_the_same_slug_get_different_components(self):
+    def test_a_job_component_is_kind_slug_and_hash_of_the_job_key(self):
         world = self.world()
         for index, label in enumerate(("A.b", "a-b", "a_b")):
             write_plist(world.agents, f"p{index}.plist", label)
+        write_plist(world.agents, "r.plist", "actions.runner.foo")
         self.survey_ok(world)
-        components = {line.split(",")[3] for line in world.read("risks.csv").splitlines()[1:] if ",observe," in line}
-        digest = lambda label: hashlib.sha256(f"launchd:{label}".encode()).hexdigest()[:8]
-        self.assertEqual(components, {"a-b", f"a-b-{digest('A.b')}", f"a-b-{digest('a_b')}"}, "the plain label keeps its name; the others get a hash")
+        components = [line.split(",")[3] for line in world.read("risks.csv").splitlines()[1:] if ",observe," in line]
+        digest = lambda key: hashlib.sha256(key.encode()).hexdigest()[:8]
+        self.assertEqual(sorted(components), sorted([f"launchd-a-b-{digest('launchd:A.b')}", f"launchd-a-b-{digest('launchd:a-b')}",
+                                                     f"launchd-a-b-{digest('launchd:a_b')}", f"runner-actions-runner-foo-{digest('runner:actions.runner.foo')}"]),
+                         "every component is the kind, the slug and 8 hex of the job key, with no bare-label case")
+        self.assertEqual(len(set(components)), 4, "labels with the same slug get different components")
         self.assertCheckClean(world, "after colliding slugs")
+
+    def test_the_same_label_under_two_kinds_gets_two_components(self):
+        self.assertNotEqual(arch.component_for("launchd:foo"), arch.component_for("task:foo"), "the kind and the hash tell them apart")
+        self.assertNotEqual(arch.component_for("launchd:foo"), arch.component_for("runner:actions.runner.foo"), "a launchd and a runner job differ")
 
     def test_an_empty_slug_and_a_long_label_get_a_valid_component(self):
         world = self.world()
@@ -242,11 +277,20 @@ class ScheduleTests(Case):
         write_plist(world.agents, "long.plist", long_label)
         self.survey_ok(world)
         risks = world.read("risks.csv")
-        self.assertIn("job-" + hashlib.sha256(b"launchd:...").hexdigest()[:8], risks, "an empty slug becomes job-<hash>")
+        self.assertIn("launchd-" + hashlib.sha256(b"launchd:...").hexdigest()[:8], risks, "an empty slug becomes kind-hash")
         slug = "a-" * 39 + "a"
-        expected = slug[:55].rstrip("-") + "-" + hashlib.sha256(f"launchd:{long_label}".encode()).hexdigest()[:8]
-        self.assertIn(expected, risks, "a long slug is cut to 55 characters before the hash")
+        expected = "launchd-" + slug[:46].rstrip("-") + "-" + hashlib.sha256(f"launchd:{long_label}".encode()).hexdigest()[:8]
+        self.assertIn(expected, risks, "a long slug is cut to 46 characters before the hash")
+        self.assertLessEqual(max(len(arch.component_for(f"launchd:{'a' * 190}")), len(arch.component_for(f"runner:{'b' * 190}"))), arch.MAX_NAME, "the longest component fits the name rule")
         self.assertCheckClean(world, "after odd labels")
+
+    def test_a_task_gets_an_observation_and_never_a_risk(self):
+        world = self.world()
+        write_task(world.tasks, "stray-task")
+        out = self.survey_ok(world)
+        self.assertIn("schedule,task:stray-task,unlisted,", world.read("observations.csv"), "the task is observed")
+        self.assertEqual(world.read("risks.csv"), RISKS_HEADER, "and no risk opens, because the sensor cannot tell a live job from a finished one")
+        self.assertIn("open no risk", out, "the report says so")
 
     def test_a_runner_label_is_a_runner_job(self):
         world = self.world(systems=(
@@ -285,6 +329,10 @@ class HostileInputTests(Case):
                     ProgramArguments=["/ignored/first", "--token=CANARY-arg"], EnvironmentVariables={"TOKEN": "CANARY-env"})
         write_plist(world.agents, "two.plist", "com.example.two", ProgramArguments=["/CANARY-home/bin/other", "--key=CANARY-arg2"],
                     EnvironmentVariables={"TOKEN": "CANARY-env2"}, WatchPaths=["/CANARY-watch"])
+        write_plist(world.agents, "three.plist", "com.example.three", ProgramArguments=["/bin/run?token=CANARY-query"])
+        write_plist(world.agents, "four.plist", "com.example.four", ProgramArguments=["run --token=CANARY-nosl"])
+        write_plist(world.agents, "five.plist", "com.example.five", Program="/bin/x; schedule=KeepAlive CANARY-forge")
+        write_plist(world.agents, "six.plist", "com.example.six", ProgramArguments=["CANARY-bare" + chr(0x20) + "word"])
         seen = []
         for extra in (("--dry-run",), ()):
             code, out, err = world.survey(*extra)
@@ -295,6 +343,21 @@ class HostileInputTests(Case):
             self.assertNotIn("CANARY", text, "no secret from a plist appears in output or in a written file")
         self.assertIn("program=other; schedule=WatchPaths", world.read("observations.csv"), "only the base name of the program is kept")
         self.assertIn("program=real-prog; schedule=none", world.read("observations.csv"), "and the base name of Program wins over the arguments")
+        observations = world.read("observations.csv")
+        for label in ("three", "four", "five", "six"):
+            self.assertIn(f"schedule,launchd:com.example.{label},unlisted,program=unreadable; schedule=none", observations,
+                          f"{label}: a base name outside [A-Za-z0-9._+-] is written as program=unreadable, whole or forged")
+
+    def test_a_bare_program_name_and_a_missing_one_are_kept_or_none(self):
+        world = self.world()
+        write_plist(world.agents, "a.plist", "com.example.a", ProgramArguments=["python3.12"])
+        write_plist(world.agents, "b.plist", "com.example.b")
+        write_plist(world.agents, "c.plist", "com.example.c", Program="/bin/" + "n" * 65)
+        self.survey_ok(world)
+        observations = world.read("observations.csv")
+        self.assertIn("launchd:com.example.a,unlisted,program=python3.12;", observations, "a plain program name with no slash is kept")
+        self.assertIn("launchd:com.example.b,unlisted,program=none;", observations, "no program is none")
+        self.assertIn("launchd:com.example.c,unlisted,program=unreadable;", observations, "a name over 64 characters is unreadable")
 
     def test_hostile_labels_are_skipped_and_named_safely(self):
         world = self.world(projects="version: 1\nprojects: {}\n")
@@ -319,13 +382,14 @@ class HostileInputTests(Case):
         write_plist(world.agents, "good.plist", "com.example.good")
         code, out, err = world.survey()
         self.assertEqual(code, 0, f"hostile plists do not crash the survey: {err}")
-        for filename in list(hostile) + ["garbage.plist", "nolabel.plist", "badprogram.plist"]:
+        for filename in list(hostile) + ["garbage.plist", "nolabel.plist"]:
             self.assertIn(f"launchd {filename}:", out, f"{filename} is skipped and named")
         self.assertIn("bad\\x1b[0mname.plist", out, "a file name with control characters is named in escaped form")
         everything = out + err + "".join((world.books / name).read_text() for name in BOOK_FILES if (world.books / name).exists())
         for char in everything:
             self.assertFalse(char != "\n" and unicodedata.category(char) in arch.BAD_CATEGORIES, f"no control or invisible character {char!r} is printed or written")
-        self.assertEqual(world.read("observations.csv").count("\n"), 2, "only the good plist is observed")
+        self.assertEqual(world.read("observations.csv").count("\n"), 3, "the good plist and the one with an unreadable program name are observed")
+        self.assertIn("launchd:com.example.ok,unlisted,program=unreadable;", world.read("observations.csv"), "a program name with an invisible character is unreadable, not skipped")
         self.assertCheckClean(world, "after hostile plists")
 
     def test_a_hostile_task_folder_name_is_skipped(self):
@@ -361,15 +425,15 @@ class ActivityTests(Case):
                          "~/code/outer/inner: the folder itself holds no .git"):
             self.assertIn(expected, out, f"{expected!r} appears in the report")
         self.assertNotIn(str(world.home), out, "paths are shown relative to home")
-        self.assertIn("activity,alpha,consistent,last_commit=2026-11-20; read=1; skipped=5", world.read("observations.csv"),
+        self.assertIn("activity,alpha,consistent,last_ref_move=2026-11-20; read=1; skipped=5", world.read("observations.csv"),
                       "only the readable clone counts, and five skips are counted")
 
     def test_a_project_with_no_readable_clone_is_unread(self):
         world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/missing]}\n  beta: {state: active}\n")
         self.survey_ok(world)
         observations = world.read("observations.csv")
-        self.assertIn("activity,alpha,unread,last_commit=none; read=0; skipped=1", observations, "all paths skipped")
-        self.assertIn("activity,beta,unread,last_commit=none; read=0; skipped=0", observations, "no paths at all")
+        self.assertIn("activity,alpha,unread,last_ref_move=none; read=0; skipped=1", observations, "all paths skipped")
+        self.assertIn("activity,beta,unread,last_ref_move=none; read=0; skipped=0", observations, "no paths at all")
         self.assertNotIn("Is alpha still", world.read("questions.md"), "unread asks no question")
 
     def test_origin_look_alikes_are_all_skipped(self):
@@ -397,60 +461,189 @@ class ActivityTests(Case):
         world.repo("delta", "https://github.com/acme/delta", "2026-10-28T12:00:00+00:00")
         self.survey_ok(world)
         observations = world.read("observations.csv")
-        self.assertIn("activity,alpha,consistent,last_commit=2026-10-29; read=2; skipped=0", observations, "30 days ago is inside the window, the newest clone counts")
-        self.assertIn("activity,beta,dormant-busy,last_commit=2026-11-20; read=1; skipped=0", observations, "a dormant project with a recent commit is busy")
-        self.assertIn("activity,delta,active-quiet,last_commit=2026-10-28; read=1; skipped=0", observations, "31 days ago is outside the window")
+        self.assertIn("activity,alpha,consistent,last_ref_move=2026-10-29; read=2; skipped=0", observations, "30 days ago is inside the window, the newest clone counts")
+        self.assertIn("activity,beta,dormant-busy,last_ref_move=2026-11-20; read=1; skipped=0", observations, "a dormant project with a recent branch move is busy")
+        self.assertIn("activity,delta,active-quiet,last_ref_move=2026-10-28; read=1; skipped=0", observations, "31 days ago is outside the window")
         self.assertIn("activity,gamma,unread,", observations, "a proposed project with no clone is unread")
         self.survey_ok(world, "--window-days", "40")
         self.assertIn("activity,delta,consistent,", world.read("observations.csv"), "the fact follows the window")
+
+    def test_the_window_is_one_to_sixty_days(self):
+        for value in ("0", "61", "-3"):
+            world = self.world()
+            before = world.snapshot()
+            code, out, err = world.survey("--window-days", value)
+            self.assertEqual((code, out), (2, ""), f"--window-days {value} exits 2")
+            self.assertIn("from 1 to 60", err, "and says the range")
+            self.assertEqual(world.snapshot(), before, "and writes nothing")
+        self.assertEqual(self.world().survey("--window-days", "60")[0], 0, "60 is allowed")
+        self.assertEqual(self.world().survey("--window-days", "1")[0], 0, "1 is allowed")
 
     def test_a_proposed_project_with_a_clone_is_consistent(self):
         world = self.world(projects="version: 1\nprojects:\n  gamma: {state: proposed, paths: [~/code/gamma]}\n")
         world.repo("gamma", "https://github.com/acme/gamma", OLD)
         self.survey_ok(world)
-        self.assertIn("activity,gamma,consistent,last_commit=2026-01-01", world.read("observations.csv"), "proposed and readable is consistent")
+        self.assertIn("activity,gamma,consistent,last_ref_move=2026-01-01", world.read("observations.csv"), "proposed and readable is consistent")
 
-    def test_a_repo_with_no_commit_is_read_with_no_last_commit(self):
+    def test_a_repo_with_no_ref_logs_is_skipped_and_named(self):
         world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/fresh]}\n")
         world.repo("fresh", "https://github.com/acme/fresh")
+        out = self.survey_ok(world)
+        self.assertIn("~/code/fresh: has no ref logs", out, "a repo with no logs/refs/heads folder is a named skip")
+        self.assertIn("activity,alpha,unread,last_ref_move=none; read=0; skipped=1", world.read("observations.csv"), "and the project is unread")
+
+    def test_a_repo_whose_logs_have_no_counted_line_is_read_with_no_date(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/cloned]}\n")
+        world.repo("cloned", "https://github.com/acme/cloned", moves=[(RECENT, "clone: from elsewhere"), (RECENT, "branch: Created from main"), (RECENT, "reset: moving to HEAD~1")])
         self.survey_ok(world)
-        self.assertIn("activity,alpha,active-quiet,last_commit=none; read=1; skipped=0", world.read("observations.csv"), "no commit is quiet")
+        self.assertIn("activity,alpha,active-quiet,last_ref_move=none; read=1; skipped=0", world.read("observations.csv"),
+                      "clone:, branch: and reset: lines are not counted, and a folder with no counted line is read with no date")
 
-    def test_git_is_run_with_the_safe_environment_and_arguments(self):
-        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/alpha]}\n")
-        world.repo("alpha", "https://github.com/acme/alpha", RECENT)
-        calls = []
-        real = subprocess.run
+    def test_only_branch_moves_that_are_not_clone_branch_or_reset_count(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/a]}\n")
+        moves = [("2026-11-10T00:00:00+00:00", "commit (initial): c"), ("2026-11-11T00:00:00+00:00", "commit (merge): m"),
+                 ("2026-11-12T00:00:00+00:00", "pull: Fast-forward"), ("2026-11-13T00:00:00+00:00", "reset: moving to x"),
+                 ("2026-11-14T00:00:00+00:00", "branch: Created from main"), ("2026-11-15T00:00:00+00:00", "clone: from y")]
+        world.repo("a", "https://github.com/acme/a", moves=moves)
+        self.survey_ok(world)
+        self.assertIn("last_ref_move=2026-11-12;", world.read("observations.csv"), "the newest counted line wins")
 
-        def spy(command, **kwargs):
-            calls.append((command, kwargs))
-            return real(command, **kwargs)
+    def test_the_date_is_the_utc_date_of_the_unix_seconds(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/a]}\n")
+        stamp = int(datetime.datetime(2026, 11, 20, 23, 30, tzinfo=datetime.timezone(datetime.timedelta(hours=-7))).timestamp())
+        world.repo("a", "https://github.com/acme/a", moves=[(stamp, "commit: late")])
+        (world.home / "code" / "a" / ".git" / "logs" / "refs" / "heads" / "main").write_text(reflog_line(stamp, "commit: late", offset="-0700"))
+        self.survey_ok(world)
+        self.assertIn("last_ref_move=2026-11-21;", world.read("observations.csv"), "23:30 at UTC-7 is the next UTC day")
 
-        with mock.patch.object(arch.subprocess, "run", spy), mock.patch.dict(os.environ, {"GIT_DIR": "/elsewhere", "GIT_SSH_COMMAND": "evil"}):
+    def test_lines_that_do_not_parse_or_lie_about_time_are_ignored(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/a]}\n")
+        good = reflog_line("2026-11-02T00:00:00+00:00", "commit: ok")
+        future = reflog_line("2030-01-01T00:00:00+00:00", "commit: later")
+        junk = ["not a line at all\n", f"{'z' * 40} {'a' * 40} t <t@e.com> 1795000000 +0000\tcommit: bad hex\n",
+                f"{'0' * 40} {'a' * 40} t <t@e.com> 99999999999999999999 +0000\tcommit: huge\n",
+                f"{'0' * 40} {'a' * 40} t <t@e.com> 17950x0000 +0000\tcommit: x\n", f"{'0' * 40} {'a' * 40} t <t@e.com> 1795000000 +00\tcommit: tz\n", "\n"]
+        world.repo("a", "https://github.com/acme/a")
+        logs = world.home / "code" / "a" / ".git" / "logs" / "refs" / "heads"
+        logs.mkdir(parents=True)
+        (logs / "main").write_bytes((good + future + "".join(junk)).encode() + b"\xff\xfe broken bytes\n")
+        self.survey_ok(world)
+        self.assertIn("last_ref_move=2026-11-02;", world.read("observations.csv"), "unparseable and future-dated lines are ignored, not fatal")
+
+    def test_only_the_last_64k_of_a_log_is_read_and_a_partial_first_line_is_dropped(self):
+        newer = reflog_line("2026-11-25T00:00:00+00:00", "commit: forged inside a longer line")
+        older = reflog_line("2026-11-05T00:00:00+00:00", "commit: real")
+        tail = older * ((65536 - len(newer)) // len(older))
+        filler = 65536 - len(newer) - len(tail)
+        window = newer + tail[:-1] + "x" * filler + "\n"
+        self.assertEqual(len(window), 65536, "the window is exactly 64 KiB")
+        for prefix, expected, step in (("j" * 40, "2026-11-05", "the first line of the window may be the tail of a longer line, so it is dropped"),
+                                       ("j" * 40 + "\n", "2026-11-25", "a window that starts exactly on a line start keeps that line")):
+            world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/a]}\n")
+            world.repo("a", "https://github.com/acme/a")
+            logs = world.home / "code" / "a" / ".git" / "logs" / "refs" / "heads"
+            logs.mkdir(parents=True)
+            (logs / "main").write_text(prefix + window)
             self.survey_ok(world)
-        self.assertEqual(len(calls), 2, "one remote lookup and one log, nothing else")
-        for command, kwargs in calls:
-            self.assertIsInstance(command, list, "no shell")
-            self.assertEqual(command[:2], ["git", "-C"], "git runs in the project folder")
-            self.assertIn("core.fsmonitor=false", command, "fsmonitor is off")
-            self.assertIn("diff.external=", command, "external diff is off")
-            env = kwargs["env"]
-            self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_CONFIG_NOSYSTEM"], env["GIT_TERMINAL_PROMPT"]), (os.devnull, "1", "0"), "config and prompts are off")
-            self.assertEqual(env["GIT_CEILING_DIRECTORIES"], str(world.home / "code"), "discovery stops at the parent")
-            self.assertNotIn("GIT_DIR", env, "inherited GIT_ variables are dropped")
-            self.assertNotIn("GIT_SSH_COMMAND", env, "all inherited GIT_ variables are dropped")
-            self.assertTrue(kwargs["timeout"] > 0, "git has a timeout")
-        self.assertEqual(calls[1][0][-4:], ["log", "--all", "-1", "--format=%cI"], "the log is read only after the origin passed")
+            self.assertIn(f"last_ref_move={expected};", world.read("observations.csv"), step)
 
-    def test_the_log_is_not_read_when_the_origin_fails(self):
-        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/alpha]}\n")
-        world.repo("alpha", "https://github.com/other/alpha", RECENT)
-        calls = []
-        real = subprocess.run
-        with mock.patch.object(arch.subprocess, "run", lambda command, **kw: (calls.append(command), real(command, **kw))[1]):
-            self.survey_ok(world)
-        self.assertEqual(len(calls), 1, "only the origin lookup runs")
-        self.assertIn("remote", calls[0], "and it is the remote lookup")
+    def test_at_most_2000_ref_logs_are_read(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/a]}\n")
+        world.repo("a", "https://github.com/acme/a")
+        logs = world.home / "code" / "a" / ".git" / "logs" / "refs" / "heads"
+        logs.mkdir(parents=True)
+        for index in range(2000):
+            (logs / f"b{index:04d}").write_text(reflog_line("2026-11-01T00:00:00+00:00", "commit: c"))
+        (logs / "z-last").write_text(reflog_line("2026-11-20T00:00:00+00:00", "commit: c"))
+        out = self.survey_ok(world)
+        self.assertIn("last_ref_move=2026-11-01;", world.read("observations.csv"), "the 2001st file is not read")
+        self.assertIn("more than 2000 ref logs", out, "and the report says so")
+
+    def test_ref_logs_in_nested_branch_folders_are_read(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/a]}\n")
+        world.repo("a", "https://github.com/acme/a")
+        nested = world.home / "code" / "a" / ".git" / "logs" / "refs" / "heads" / "feature" / "deep"
+        nested.mkdir(parents=True)
+        (nested / "x").write_text(reflog_line("2026-11-18T00:00:00+00:00", "commit: c"))
+        self.survey_ok(world)
+        self.assertIn("last_ref_move=2026-11-18;", world.read("observations.csv"), "a branch named feature/deep/x is read")
+
+    def test_a_git_pointer_a_symlinked_git_and_symlinked_logs_are_skipped_and_named(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/pointer, ~/code/linked, ~/code/logs-link, ~/code/heads-link, ~/code/mixed]}\n")
+        elsewhere = world.root / "elsewhere"
+        plain_repo(elsewhere, "https://github.com/acme/elsewhere", [(RECENT, "commit: c")])
+        pointer = world.home / "code" / "pointer"
+        pointer.mkdir(parents=True)
+        (pointer / ".git").write_text(f"gitdir: {elsewhere / '.git'}\n")
+        linked = world.home / "code" / "linked"
+        linked.mkdir()
+        (linked / ".git").symlink_to(elsewhere / ".git")
+        logs_link = world.home / "code" / "logs-link"
+        plain_repo(logs_link, "https://github.com/acme/ll")
+        (logs_link / ".git" / "logs").symlink_to(elsewhere / ".git" / "logs")
+        heads_link = world.home / "code" / "heads-link"
+        plain_repo(heads_link, "https://github.com/acme/hl")
+        (heads_link / ".git" / "logs" / "refs").mkdir(parents=True)
+        (heads_link / ".git" / "logs" / "refs" / "heads").symlink_to(elsewhere / ".git" / "logs" / "refs" / "heads")
+        mixed = world.home / "code" / "mixed"
+        world.repo("mixed", "https://github.com/acme/mixed", moves=[("2026-11-03T00:00:00+00:00", "commit: real")])
+        mixed_heads = mixed / ".git" / "logs" / "refs" / "heads"
+        (world.root / "outside-log").write_text(reflog_line("2026-11-27T00:00:00+00:00", "commit: sneaky"))
+        (mixed_heads / "linked-log").symlink_to(world.root / "outside-log")
+        (world.root / "outside-dir").mkdir()
+        (world.root / "outside-dir" / "inner").write_text(reflog_line("2026-11-27T00:00:00+00:00", "commit: sneaky"))
+        (mixed_heads / "linked-dir").symlink_to(world.root / "outside-dir")
+        out = self.survey_ok(world)
+        self.assertIn("~/code/pointer: .git is a pointer, not followed", out, "a .git file with gitdir: is named and not followed")
+        self.assertIn("~/code/linked: .git is a pointer, not followed", out, "a symlinked .git is named and not followed")
+        self.assertIn("~/code/logs-link: ref logs are a symlink, not followed", out, "a symlinked logs folder is named")
+        self.assertIn("~/code/heads-link: ref logs are a symlink, not followed", out, "a symlinked heads folder is named")
+        self.assertIn("~/code/mixed: 2 symlinks in the ref logs, not followed", out, "symlinked log files and folders are named")
+        self.assertIn("last_ref_move=2026-11-03; read=1; skipped=5", world.read("observations.csv"), "the real log is read, no symlinked one is")
+
+    def test_an_origin_that_matches_only_through_insteadof_is_skipped(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/a]}\n")
+        make_repo(world.home / "code" / "a", "gh:acme/a")
+        with open(world.home / "code" / "a" / ".git" / "config", "a") as handle:
+            handle.write('[url "https://github.com/"]\n\tinsteadOf = gh:\n')
+        self.assertEqual(git(world.home / "code" / "a", "remote", "get-url", "origin").stdout.decode().strip(), "https://github.com/acme/a", "git itself rewrites the url, so a git call would have accepted it")
+        set_moves(world.home / "code" / "a", [(RECENT, "commit: c")])
+        out = self.survey_ok(world)
+        self.assertIn("~/code/a: origin is not acme's", out, "insteadOf is not applied, so the raw url decides")
+        self.assertIn("read=0; skipped=1", world.read("observations.csv"), "and the clone is not read")
+
+    def test_the_origin_is_read_from_the_config_text_and_the_last_url_wins(self):
+        mine, theirs = "https://github.com/acme/x", "https://github.com/other/x"
+        cases = [
+            ("a plain origin", f'[remote "origin"]\n\turl = {mine}\n', True),
+            ("the last url in the section wins", f'[remote "origin"]\n\turl = {theirs}\n\turl = {mine}\n', True),
+            ("the last url wins even when it is theirs", f'[remote "origin"]\n\turl = {mine}\n\turl = {theirs}\n', False),
+            ("a later origin section wins", f'[remote "origin"]\n\turl = {theirs}\n[core]\n\tbare = false\n[remote "origin"]\n\turl = {mine}\n', True),
+            ("another remote does not count", f'[remote "upstream"]\n\turl = {mine}\n', False),
+            ("a url after another section does not count", f'[remote "origin"]\n\tfetch = x\n[branch "main"]\n\turl = {mine}\n', False),
+            ("includes are not followed", '[include]\n\tpath = other.config\n[remote "origin"]\n\tfetch = x\n', False),
+            ("no origin", "[core]\n\tbare = false\n", False),
+            ("keys and section names ignore case", f'[Remote "origin"]\n\tURL = {mine}\n', True),
+            ("the section header may carry the key", f'[remote "origin"] url = {mine}\n', True),
+            ("a trailing comment is not part of the url", f'[remote "origin"]\n\turl = {mine} # note\n', True),
+            ("a quoted value is refused", f'[remote "origin"]\n\turl = "{mine}"\n', False),
+            ("a backslash is refused", f'[remote "origin"]\n\turl = {mine}\\\n', False),
+            ("a look-alike section name", f'[remote "origin2"]\n\turl = {mine}\n', False),
+        ]
+        for step, text, expected in cases:
+            self.assertEqual(arch.origin_from_config(text.encode()) is not None and arch.origin_is(arch.origin_from_config(text.encode()), "acme"), expected, step)
+
+    def test_a_symlinked_or_oversized_config_is_not_read(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/link, ~/code/big]}\n")
+        plain_repo(world.home / "code" / "link", None, [(RECENT, "commit: c")])
+        real = world.root / "real-config"
+        real.write_text('[remote "origin"]\n\turl = https://github.com/acme/link\n')
+        (world.home / "code" / "link" / ".git" / "config").unlink()
+        (world.home / "code" / "link" / ".git" / "config").symlink_to(real)
+        plain_repo(world.home / "code" / "big", "https://github.com/acme/big", [(RECENT, "commit: c")], config_extra="#" * 1_000_001 + "\n")
+        out = self.survey_ok(world)
+        self.assertEqual(out.count("origin is not acme's"), 2, "a symlinked config and a config over 1 MB both leave the origin unproven")
+        self.assertIn("read=0; skipped=2", world.read("observations.csv"), "and neither clone is read")
 
     def test_bad_projects_files_exit_two_with_a_named_problem(self):
         for text, message in (("version: 1\nprojects:\n  alpha: {state: thriving}\n", "state must be one of active, dormant, proposed"),
@@ -466,6 +659,26 @@ class ActivityTests(Case):
             self.assertIn(message, err, "and names the problem")
             self.assertEqual(world.snapshot(), before, "and writes nothing")
 
+    def test_a_path_outside_home_is_shown_by_position_and_never_in_full(self):
+        world = self.world(projects=PLAIN_PROJECTS)
+        outside = world.root / "outside-CANARY" / "repo"
+        plain_repo(outside, "https://github.com/someone/else", [(RECENT, "commit: c")])
+        gone = world.root / "also-CANARY" / "missing"
+        world.projects.write_text(f"version: 1\nprojects:\n  alpha: {{state: active, paths: [~/code/in-home, {outside}, {gone}, relative/CANARY]}}\n")
+        out = self.survey_ok(world)
+        self.assertNotIn("CANARY", out, "no part of a path outside home is printed")
+        for expected in ("path 2: origin is not acme's", "path 3: path is missing", "path 4: path is not absolute or ~/", "~/code/in-home: path is missing"):
+            self.assertIn(expected, out, f"{expected!r} is in the report")
+        self.assertNotIn("CANARY", "".join((world.books / name).read_text() for name in BOOK_FILES if (world.books / name).exists()), "nor in any written file")
+
+    def test_an_unusable_folder_under_home_is_shown_as_tilde(self):
+        world = self.world()
+        shutil.rmtree(world.agents)
+        code, out, err = world.survey()
+        self.assertEqual(code, 2, "a missing launch-agents folder exits 2")
+        self.assertIn("~/Library/LaunchAgents", err, "the folder is shown under ~")
+        self.assertNotIn(str(world.home), err, "and the home folder is not spelled out")
+
 
 class QuestionTests(Case):
     def quiet_world(self):
@@ -478,9 +691,9 @@ class QuestionTests(Case):
         world = self.quiet_world()
         self.survey_ok(world)
         text = world.read("questions.md")
-        self.assertIn("- **Q2 (2026-11-28) Is alpha still active?** The survey saw last_commit=2026-01-01; read=1; skipped=0. Best guess: dormant. Key: `activity:alpha:active-quiet`.", text,
+        self.assertIn("- **Q2 (2026-11-28) Is alpha still active?** The survey saw last_ref_move=2026-01-01; read=1; skipped=0. Best guess: dormant. Key: `activity:alpha:active-quiet`.", text,
                       "the active-quiet question has the fixed shape and numbers after the highest Q in the file")
-        self.assertIn("- **Q3 (2026-11-28) Is beta still dormant?** The survey saw last_commit=2026-11-20; read=1; skipped=0. Best guess: active. Key: `activity:beta:dormant-busy`.", text,
+        self.assertIn("- **Q3 (2026-11-28) Is beta still dormant?** The survey saw last_ref_move=2026-11-20; read=1; skipped=0. Best guess: active. Key: `activity:beta:dormant-busy`.", text,
                       "the dormant-busy question follows")
         self.assertLess(text.index("Q3 (2026"), text.index("## Answered"), "both go at the end of the Open section")
         self.assertEqual(world.read("risks.csv"), RISKS_HEADER, "a contradiction opens no risk")
@@ -488,13 +701,38 @@ class QuestionTests(Case):
         self.survey_ok(world)
         self.assertEqual(world.snapshot(), before, "a rerun adds nothing")
 
-    def test_a_key_already_in_the_file_adds_nothing_even_when_answered(self):
+    def test_a_key_already_open_adds_nothing(self):
         world = self.quiet_world()
-        (world.books / "questions.md").write_text(QUESTIONS + "\n- **Q9 (2026-02-02) Is alpha still active?** Answer: yes. Key: `activity:alpha:active-quiet`.\n")
+        (world.books / "questions.md").write_text("# Questions\n\n## Open\n\n- **Q9 (2026-02-02) Is alpha still active?** x. Key: `activity:alpha:active-quiet`.\n\n## Answered\n\n- **Q1 (2026-01-01) Old?** Answer: yes.\n")
         self.survey_ok(world)
         text = world.read("questions.md")
-        self.assertEqual(text.count("activity:alpha:active-quiet"), 1, "one question per key string, ever")
+        self.assertEqual(text.count("activity:alpha:active-quiet"), 1, "an open question for the key blocks a second")
         self.assertIn("**Q10 (2026-11-28) Is beta still dormant?**", text, "numbering follows the highest Q anywhere in the file")
+
+    def test_an_answered_question_no_longer_blocks_a_new_one_when_the_fact_returns(self):
+        world = self.quiet_world()
+        self.survey_ok(world)
+        answered = world.read("questions.md")
+        bullet = [line for line in answered.splitlines() if "activity:alpha:active-quiet" in line][0]
+        answered = answered.replace(bullet + "\n", "").rstrip("\n") + "\n" + bullet.replace("Best guess", "Answer: still active. Best guess") + "\n"
+        (world.books / "questions.md").write_text(answered)
+        self.assertEqual(world.survey()[0], 0, "a rerun with the fact unchanged is fine")
+        self.assertEqual(world.read("questions.md"), answered, "an unchanged fact asks nothing, answered or not")
+        set_moves(world.home / "code" / "alpha", [(RECENT, "commit: back")])
+        self.survey_ok(world)
+        self.assertIn("activity,alpha,consistent,", world.read("observations.csv"), "alpha is consistent again")
+        self.assertEqual(world.read("questions.md"), answered, "consistent asks nothing")
+        set_moves(world.home / "code" / "alpha", [(OLD, "commit: old")])
+        self.survey_ok(world)
+        text = world.read("questions.md")
+        self.assertEqual(text.count("activity:alpha:active-quiet"), 2, "quiet again, with the first key only under Answered, asks a new question")
+        self.assertLess(text.index("Q4 (2026-11-28) Is alpha still active?"), text.index("## Answered"), "and it goes under Open")
+
+    def test_the_question_number_scan_is_q_digits(self):
+        world = self.quiet_world()
+        (world.books / "questions.md").write_text("## Open\n\n- **Q41 (2026-01-01) Old?** x.\n- see Q77x and (Q55)\n")
+        self.survey_ok(world)
+        self.assertIn("**Q78 (2026-11-28) Is alpha still active?**", world.read("questions.md"), "Q77 counts even when a letter follows it, and the highest wins")
 
     def test_the_waiting_parser_lists_the_new_bullet(self):
         world = self.quiet_world()
@@ -597,13 +835,13 @@ class RunRuleTests(Case):
         self.assertEqual(first, again, "summary --json twice gives the same bytes")
         import json
         block = json.loads(first)["observations"]
-        self.assertEqual(block["counts"]["schedule"], {"listed": 0, "ignored": 0, "unlisted": 1, "missing": 0}, "counts by sensor and fact")
+        self.assertEqual(block["counts"]["schedule"], {"listed": 0, "ignored": 0, "unlisted": 1, "missing": 0, "gone": 0}, "counts by sensor and fact")
         self.assertEqual(block["counts"]["activity"]["active-quiet"], 1, "activity counts too")
         self.assertEqual([(item["sensor"], item["subject"], item["fact"]) for item in block["latest"]],
                          [("activity", "alpha", "active-quiet"), ("activity", "beta", "unread"), ("schedule", "launchd:com.example.stray", "unlisted")],
                          "the latest row per key, sorted")
         code, text, _ = world.summary()
-        self.assertIn("observations: schedule listed 0, ignored 0, unlisted 1, missing 0; activity consistent 0, active-quiet 1, dormant-busy 0, unread 1\n", text,
+        self.assertIn("observations: schedule listed 0, ignored 0, unlisted 1, missing 0, gone 0; activity consistent 0, active-quiet 1, dormant-busy 0, unread 1, gone 0\n", text,
                       "text output gets one line of counts")
         self.assertEqual(world.summary()[1], text, "and is stable")
 
@@ -612,6 +850,266 @@ class RunRuleTests(Case):
         import json
         block = json.loads(world.summary("--json")[1])["observations"]
         self.assertEqual((block["latest"], block["counts"]["schedule"]["listed"]), ([], 0), "an empty block, not a missing one")
+
+
+class NoProcessTests(Case):
+    ACTIVE_ALPHA = "version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/alpha]}\n"
+
+    def marker_script(self, world):
+        folder = world.root / "tools"
+        folder.mkdir()
+        marker = world.root / "marker-was-written"
+        script = folder / "run.sh"
+        script.write_text(f"#!/bin/sh\necho hit >> '{marker}'\nexit 1\n")
+        script.chmod(0o755)
+        return script, marker
+
+    def test_a_full_survey_starts_no_process(self):
+        world = self.world(projects=PROJECTS)
+        write_plist(world.agents, "stray.plist", "com.example.stray", Program="/bin/stray", RunAtLoad=True)
+        write_task(world.tasks, "a-task")
+        world.repo("alpha", "https://github.com/acme/alpha", RECENT)
+        world.repo("beta", "https://github.com/acme/beta", RECENT)
+        world.repo("delta", "https://github.com/acme/delta", OLD)
+
+        def refuse(*args, **kwargs):
+            raise AssertionError(f"the survey started a process: {args!r}")
+
+        with mock.patch("subprocess.run", refuse), mock.patch("subprocess.Popen", refuse), \
+                mock.patch("os.system", refuse), mock.patch("os.popen", refuse):
+            code, out, err = world.survey()
+        self.assertEqual(code, 0, f"a full survey succeeds with every way to start a process refused\n{out}{err}")
+        observations = world.read("observations.csv")
+        self.assertIn("activity,alpha,consistent,last_ref_move=2026-11-20; read=1", observations, "a clone was really read, with a date")
+        self.assertIn("activity,delta,active-quiet,last_ref_move=2026-01-01", observations, "and another")
+        self.assertIn("schedule,launchd:com.example.stray,unlisted,", observations, "and the schedule sensor ran")
+
+    def test_the_reader_agrees_with_git_on_a_real_repository(self):
+        world = self.world(projects=self.ACTIVE_ALPHA)
+        source = world.root / "source"
+        make_repo(source, None, "2026-11-20T12:00:00+00:00")
+        target = world.home / "code" / "alpha"
+        target.parent.mkdir(parents=True)
+        git(world.root, "clone", "-q", str(source), str(target), GIT_COMMITTER_DATE="2026-11-28T00:00:00+00:00")
+        git(target, "remote", "set-url", "origin", "https://github.com/acme/alpha")
+        git(target, "commit", "-q", "--allow-empty", "-m", "two", GIT_AUTHOR_DATE="2026-11-25T12:00:00+00:00", GIT_COMMITTER_DATE="2026-11-25T12:00:00+00:00")
+        git(target, "branch", "feat", GIT_COMMITTER_DATE="2026-11-26T12:00:00+00:00")
+        git(target, "reset", "-q", "--hard", "HEAD~1", GIT_COMMITTER_DATE="2026-11-27T12:00:00+00:00")
+        entries = []
+        for ref in git(target, "for-each-ref", "--format=%(refname)", "refs/heads").stdout.decode().split():
+            shown = git(target, "reflog", "show", "--date=unix", "--format=%gd%x09%gs", ref).stdout.decode().splitlines()
+            entries += [(int(line.split("\t")[0].rsplit("@{", 1)[1].rstrip("}")), line.split("\t", 1)[1]) for line in shown]
+        counted = [stamp for stamp, message in entries if not message.startswith(("clone:", "branch:", "reset:"))]
+        day = lambda stamp: datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc).date().isoformat()
+        self.assertEqual(day(max(counted)), "2026-11-25", "git's own reflog says the last counted move was the commit")
+        self.assertEqual(day(max(stamp for stamp, _ in entries)), "2026-11-28", "and the clone, branch and reset lines are all later, so skipping them matters")
+        self.survey_ok(world)
+        self.assertIn(f"activity,alpha,consistent,last_ref_move={day(max(counted))}; read=1; skipped=0", world.read("observations.csv"),
+                      "the reader gives the date git's reflog gives")
+
+    def test_a_clone_config_that_would_run_a_program_runs_nothing(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha: {state: active, paths: [~/code/signed, ~/code/promisor]}\n")
+        script, marker = self.marker_script(world)
+        signed = world.home / "code" / "signed"
+        make_repo(signed, "https://github.com/acme/signed", RECENT)
+        raw = git(signed, "cat-file", "commit", "HEAD").stdout.decode()
+        forged = raw.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\n", 1)
+        sha = git(signed, "hash-object", "-t", "commit", "-w", "--stdin", input=forged.encode()).stdout.decode().strip()
+        git(signed, "update-ref", "refs/heads/" + git(signed, "symbolic-ref", "--short", "HEAD").stdout.decode().strip(), sha)
+        with open(signed / ".git" / "config", "a") as handle:
+            handle.write(f"[log]\n\tshowSignature = true\n[gpg]\n\tprogram = {script}\n")
+        promisor = world.home / "code" / "promisor"
+        make_repo(promisor, "ssh://git@github.com/acme/promisor")
+        with open(promisor / ".git" / "config", "a") as handle:
+            handle.write(f'[core]\n\trepositoryformatversion = 1\n\tsshCommand = {script}\n[extensions]\n\tpartialclone = origin\n[remote "origin"]\n\tpromisor = true\n\tpartialclonefilter = blob:none\n')
+        (promisor / ".git" / "refs" / "heads" / "ghost").write_text("1" * 40 + "\n")
+        set_moves(promisor, [(RECENT, "commit: c")])
+        out = self.survey_ok(world)
+        self.assertFalse(marker.exists(), "no program named in a clone's config ran")
+        self.assertIn("read=2; skipped=0", world.read("observations.csv"), "both hostile clones were read as text\n" + out)
+
+
+class BooksFileTests(Case):
+    def run_command(self, world, command):
+        return {"survey": world.survey, "check": world.check, "summary": world.summary}[command]()
+
+    def test_a_symlinked_books_file_is_exit_two_for_every_command_and_is_not_modified(self):
+        for name in BOOK_FILES:
+            for command in ("survey", "check", "summary"):
+                world = self.world()
+                write_plist(world.agents, "stray.plist", "com.example.stray")
+                path = world.books / name
+                if not path.exists():
+                    path.write_text(",".join(arch.OBS_COLUMNS) + "\n")
+                outside = world.root / "outside.txt"
+                outside.write_bytes(path.read_bytes())
+                path.unlink()
+                path.symlink_to(outside)
+                before, listing = outside.read_bytes(), sorted(os.listdir(world.books))
+                code, out, err = self.run_command(world, command)
+                self.assertEqual((code, out), (2, ""), f"{command} with a symlinked {name} exits 2 with no report")
+                self.assertIn("symlink", err, f"{command} with a symlinked {name} says why")
+                self.assertEqual(outside.read_bytes(), before, f"{command} with a symlinked {name} leaves the target alone")
+                self.assertEqual(sorted(os.listdir(world.books)), listing, f"{command} with a symlinked {name} writes nothing in the books")
+
+    def test_a_symlinked_books_folder_is_exit_two_for_every_command(self):
+        for command in ("survey", "check", "summary"):
+            world = self.world()
+            link = world.root / "books-link"
+            link.symlink_to(world.books)
+            world.books = link
+            code, out, err = self.run_command(world, command)
+            self.assertEqual((code, out), (2, ""), f"{command} with a symlinked books folder exits 2")
+            self.assertIn("symlink", err, f"{command} says why")
+
+    def test_files_are_replaced_whole_in_the_order_questions_risks_observations_and_keep_their_mode(self):
+        world = self.world(projects=PLAIN_PROJECTS)
+        write_plist(world.agents, "stray.plist", "com.example.stray")
+        world.repo("alpha", "https://github.com/acme/alpha", OLD)
+        (world.books / "risks.csv").chmod(0o640)
+        replaced = []
+        real = os.replace
+
+        def spy(source, target, *args, **kwargs):
+            replaced.append(Path(target).name)
+            return real(source, target, *args, **kwargs)
+
+        with mock.patch.object(arch.os, "replace", spy):
+            self.survey_ok(world)
+        self.assertEqual(replaced, ["questions.md", "risks.csv", "observations.csv"], "each file is replaced, never opened for writing in place, observations last")
+        self.assertEqual(stat.S_IMODE((world.books / "risks.csv").stat().st_mode), 0o640, "a replaced file keeps its mode")
+        self.assertEqual(sorted(os.listdir(world.books)), sorted(BOOK_FILES), "no temporary file is left behind")
+
+    def test_a_file_that_changed_after_it_was_read_stops_the_survey_before_any_write(self):
+        world = self.world(projects=PLAIN_PROJECTS)
+        write_plist(world.agents, "stray.plist", "com.example.stray")
+        world.repo("alpha", "https://github.com/acme/alpha", OLD)
+        before = world.snapshot()
+        real = arch.plan_survey
+
+        def meddle(*args, **kwargs):
+            with open(world.books / "risks.csv", "a") as handle:
+                handle.write("# a person edited this\n")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(arch, "plan_survey", meddle):
+            code, out, err = world.survey()
+        self.assertEqual((code, out), (2, ""), "a changed file exits 2")
+        self.assertIn("changed since", err, "and says so")
+        after = world.snapshot()
+        self.assertEqual(after["risks.csv"], before["risks.csv"] + b"# a person edited this\n", "the person's edit is kept")
+        self.assertEqual((after["questions.md"], after["observations.csv"]), (before["questions.md"], before["observations.csv"]), "and nothing else was written")
+
+    def test_write_atomic_refuses_a_file_that_changed_and_leaves_no_temporary_file(self):
+        world = self.world()
+        path = world.books / "questions.md"
+        with self.assertRaises(arch.Unusable, msg="a changed file is refused"):
+            arch.write_atomic(world.books, "questions.md", b"new", b"not what is on disk")
+        self.assertEqual(path.read_text(), QUESTIONS, "the file is untouched")
+        arch.write_atomic(world.books, "questions.md", b"new", path.read_bytes())
+        self.assertEqual(path.read_bytes(), b"new", "a file that matches what was read is replaced")
+        with self.assertRaises(arch.Unusable, msg="a file that appeared after it was read as absent is refused"):
+            arch.write_atomic(world.books, "questions.md", b"newer", None)
+        self.assertEqual(sorted(os.listdir(world.books)), sorted(name for name in BOOK_FILES if (world.books / name).exists()), "no temporary file is left behind")
+
+    def test_a_planned_file_over_the_size_cap_exits_two_before_any_write(self):
+        world = self.world(projects=PLAIN_PROJECTS)
+        write_plist(world.agents, "stray.plist", "com.example.stray")
+        world.repo("alpha", "https://github.com/acme/alpha", OLD)
+        before = world.snapshot()
+        cap = max(len(data) for data in before.values() if data) + 40
+        with mock.patch.object(arch, "MAX_FILE_BYTES", cap):
+            code, out, err = world.survey()
+        self.assertEqual((code, out), (2, ""), "a planned file over the cap exits 2")
+        self.assertIn(f"over the {cap} byte limit", err, "and names the limit")
+        self.assertEqual(world.snapshot(), before, "and nothing is written, not even the smaller files")
+        with mock.patch.object(arch, "MAX_FILE_BYTES", cap):
+            code, out, err = world.survey("--dry-run")
+        self.assertEqual((code, out), (2, ""), "a dry run exits 2 too, so it predicts the real run")
+
+    def test_a_write_that_fails_leaves_books_a_rerun_completes_without_a_duplicate(self):
+        def populated():
+            world = self.world(projects=PLAIN_PROJECTS)
+            write_plist(world.agents, "stray.plist", "com.example.stray")
+            world.repo("alpha", "https://github.com/acme/alpha", OLD)
+            return world
+
+        clean = populated()
+        self.survey_ok(clean)
+        for failing in ("observations.csv", "risks.csv"):
+            world = populated()
+            real = arch.write_atomic
+
+            def flaky(root, name, data, expected, failing=failing, real=real):
+                if name == failing:
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return real(root, name, data, expected)
+
+            with mock.patch.object(arch, "write_atomic", flaky):
+                code, out, err = world.survey()
+            self.assertEqual((code, out), (2, ""), f"a failed write of {failing} exits 2")
+            self.assertIn(failing, err, "and names the file")
+            self.assertEqual(world.survey()[0], 0, f"the rerun after a failed {failing} succeeds")
+            self.assertEqual(world.snapshot(), clean.snapshot(), f"and ends in the books of a clean run, with no duplicate question or risk ({failing})")
+            self.assertCheckClean(world, f"after the rerun following a failed {failing}")
+
+
+class GoneTests(Case):
+    def test_a_job_that_disappears_gets_one_gone_row_and_a_return_gets_a_new_row(self):
+        world = self.world()
+        write_plist(world.agents, "stray.plist", "com.example.stray")
+        write_task(world.tasks, "a-task")
+        self.survey_ok(world)
+        (world.agents / "stray.plist").unlink()
+        shutil.rmtree(world.tasks / "a-task")
+        self.survey_ok(world)
+        gone = [line for line in world.read("observations.csv").splitlines() if ",gone," in line]
+        self.assertEqual(sorted(line.split(",")[2] for line in gone), ["launchd:com.example.stray", "task:a-task"], "one gone row per vanished job")
+        self.assertTrue(all(line.endswith(",not found") for line in gone), "with the plain detail")
+        settled = world.snapshot()
+        self.survey_ok(world)
+        self.assertEqual(world.snapshot(), settled, "a third unchanged run adds nothing")
+        self.assertEqual(world.read("risks.csv").count(",open,"), 1, "gone opens no risk and closes none")
+        write_plist(world.agents, "stray.plist", "com.example.stray")
+        self.survey_ok(world)
+        rows = [line for line in world.read("observations.csv").splitlines() if "launchd:com.example.stray" in line]
+        self.assertEqual([line.split(",")[3] for line in rows], ["unlisted", "gone", "unlisted"], "a job that comes back gets its normal fact as a new row")
+        self.assertEqual(world.read("risks.csv").count(",open,"), 1, "and opens no second risk")
+        self.assertCheckClean(world, "after gone and back")
+
+    def test_a_claimed_job_that_vanishes_is_missing_and_a_dropped_claim_makes_it_gone(self):
+        world = self.world(systems=("version: 1\ncomponents:\n  one:\n    project: alpha\n    what: a\n    runs_on: mac\n    state: proposed\n    jobs: [launchd:com.example.one]\n"))
+        write_plist(world.agents, "one.plist", "com.example.one")
+        self.survey_ok(world)
+        (world.agents / "one.plist").unlink()
+        self.survey_ok(world)
+        self.assertIn("schedule,launchd:com.example.one,missing,component=one", world.read("observations.csv"), "a claimed job that vanished is missing")
+        (world.books / "systems.yaml").write_text(SYSTEMS_EMPTY)
+        self.survey_ok(world)
+        self.assertEqual(world.read("observations.csv").splitlines()[-1], "2026-11-28,schedule,launchd:com.example.one,gone,not found", "once nobody claims it, it is gone")
+
+    def test_a_project_dropped_from_the_projects_file_is_gone_and_asks_nothing(self):
+        world = self.world(projects=PLAIN_PROJECTS)
+        world.repo("alpha", "https://github.com/acme/alpha", OLD)
+        self.survey_ok(world)
+        world.projects.write_text("version: 1\nprojects:\n  beta:\n    state: dormant\n    paths: [~/code/beta]\n")
+        self.survey_ok(world)
+        rows = [line for line in world.read("observations.csv").splitlines() if ",activity,alpha," in line]
+        self.assertEqual([line.split(",")[3] for line in rows], ["active-quiet", "gone"], "the dropped project gets one gone row")
+        self.assertEqual(world.read("questions.md").count("Is alpha still"), 1, "gone asks no new question")
+        settled = world.snapshot()
+        self.survey_ok(world)
+        self.assertEqual(world.snapshot(), settled, "and a rerun adds nothing")
+
+    def test_summary_counts_the_gone_facts(self):
+        import json
+        world = self.world()
+        write_plist(world.agents, "stray.plist", "com.example.stray")
+        self.survey_ok(world)
+        (world.agents / "stray.plist").unlink()
+        self.survey_ok(world)
+        counts = json.loads(world.summary("--json")[1])["observations"]["counts"]
+        self.assertEqual((counts["schedule"]["gone"], counts["schedule"]["unlisted"]), (1, 0), "the latest row per key decides the count")
 
 
 class PropertyTests(Case):
@@ -643,10 +1141,23 @@ class PropertyTests(Case):
             first = world.snapshot()
             self.assertEqual(world.survey()[0], 0, f"seed {seed}: the second survey succeeds")
             self.assertEqual(world.snapshot(), first, f"seed {seed}: the second survey is a no-op")
+            removed = []
             for path in list(world.agents.glob("*.plist"))[::2]:
+                removed.append("launchd:" + plistlib.loads(path.read_bytes())["Label"])
                 path.unlink()
             self.assertEqual(world.survey()[0], 0, f"seed {seed}: a changed tree surveys")
             self.assertCheckClean(world, f"seed {seed} after the tree changed")
+            for key in removed:
+                expected = "missing" if key in claimed else "gone"
+                self.assertIn(f",schedule,{key},{expected},", world.read("observations.csv"), f"seed {seed}: {key} is {expected}")
+            changed = world.snapshot()
+            self.assertEqual(world.survey()[0], 0, f"seed {seed}: the third survey succeeds")
+            self.assertEqual(world.snapshot(), changed, f"seed {seed}: gone rows are written once")
+            for index, label in enumerate(self.LABELS):
+                if index % 2 == 0 and not (world.agents / f"back{index}.plist").exists():
+                    write_plist(world.agents, f"back{index}.plist", label)
+            self.assertEqual(world.survey()[0], 0, f"seed {seed}: jobs that return survey")
+            self.assertCheckClean(world, f"seed {seed} after jobs returned")
             self.assertEqual(world.summary("--json")[0], 0, f"seed {seed}: summary accepts the books")
 
 
@@ -669,6 +1180,7 @@ class CheckTests(Case):
         for rows, message, step in (
                 ("2026-11-28,radar,launchd:x,listed,d\n", "sensor must be one of schedule, activity", "an unknown sensor"),
                 ("2026-11-28,schedule,launchd:x,consistent,d\n", "schedule fact must be one of", "an activity fact on the schedule sensor"),
+                ("2026-11-28,schedule,task:x,missing,d\n2026-11-28,schedule,task:x,vanished,d\n", "schedule fact must be one of listed, ignored, unlisted, missing, gone", "an unknown fact"),
                 ("2026-11-28,activity,alpha,listed,d\n", "activity fact must be one of", "a schedule fact on the activity sensor"),
                 ("2026-11-28,schedule,cron:x,listed,d\n", "subject must look like", "an unknown job kind"),
                 ("2026-11-28,schedule,runner:other,listed,d\n", "a runner label starts with", "a runner key without the prefix"),
@@ -680,6 +1192,8 @@ class CheckTests(Case):
                 ("2026-11-28,activity,alpha,consistent,a\n2026-11-01,activity,alpha,unread,b\n", "earlier than this subject's previous row", "dates going back")):
             (world.books / "observations.csv").write_text(header + rows)
             self.assertProblem(world, message, step)
+        (world.books / "observations.csv").write_text(header + "2026-11-28,schedule,launchd:x,gone,not found\n2026-11-28,activity,alpha,gone,not found\n")
+        self.assertEqual(world.check()[0], 0, "gone is a fact of both sensors")
         (world.books / "observations.csv").write_text("when,sensor\n")
         self.assertProblem(world, "header must be exactly date,sensor,subject,fact,detail", "a wrong header")
         (world.books / "observations.csv").write_bytes(b"x" * 5_000_001)
@@ -728,6 +1242,12 @@ class CheckTests(Case):
                 (broken("    state: proposed\n", "    state: proposed\n    owner: me\n"), "unknown key owner", "an unknown component key"),
                 (broken("ignore:", "extra: 1\nignore:"), "unknown top-level key extra", "an unknown top-level key"),
                 (broken("version: 1", "version: 2"), "version must be 1", "a wrong version"),
+                (broken("version: 1", "version: 1.0"), "version must be 1", "a float version"),
+                (broken("version: 1", "version: true"), "version must be 1", "a boolean version"),
+                (broken('ignore: ["launchd:x*"]', 'ignore: ["launchd:actions.runner.*"]'), "must be runner:", "a launchd ignore entry with a runner label"),
+                (broken('ignore: ["launchd:x*"]', 'ignore: ["launchd:actions.runner.acme.host"]'), "must be runner:", "an exact launchd ignore entry with a runner label"),
+                (broken('ignore: ["launchd:x*"]', 'ignore: ["runner:com.example.x"]'), "runner label starts with", "a runner ignore entry without the prefix"),
+                (broken('ignore: ["launchd:x*"]', 'ignore: ["runner:com.example.*"]'), "runner label starts with", "a runner ignore prefix that cannot match a runner"),
                 (broken("version: 1\n", ""), "version must be 1", "a missing version"),
                 (broken("nightly-sync:", "bad" + chr(0x1B) + "[31mid:"), "component id bad\\x1b[31mid must be lowercase", "an escape character in a component id"),
                 (broken("components:", "components: 5\nold:"), "components must be a mapping", "components not a mapping"),
@@ -750,6 +1270,8 @@ class CheckTests(Case):
         self.assertProblem(world, "project ghost is not in the projects file", "a project that does not exist", "--projects", str(world.projects))
         (world.books / "systems.yaml").write_text("version: 1\ncomponents: {}\n")
         self.assertEqual(world.check("--projects", str(world.projects))[0], 0, "an empty components mapping is fine, and ignore may be absent")
+        (world.books / "systems.yaml").write_text('version: 1\ncomponents: {}\nignore: ["runner:*", "runner:actions.runner.acme.*", "launchd:*", "task:*"]\n')
+        self.assertEqual(world.check()[0], 0, "ignore entries that agree with their kind pass")
 
     def test_check_with_an_unreadable_projects_file_exits_two(self):
         world = self.world()
@@ -774,6 +1296,26 @@ class ParserTests(Case):
         self.assertEqual(tree["projects"]["beta"], {"state": "dormant", "paths": ["~/code/beta"]}, "a block map with a trailing comment")
         self.assertEqual(tree["projects"]["delta"], {"state": "active", "note": "it's: quoted", "paths": ["~/code/delta"]}, "quoted scalars and a block list")
         self.assertEqual(arch.parse_yaml('a: "x # not a comment"  # comment\nb: ~\n')["a"], "x # not a comment", "a hash inside quotes is kept")
+
+    def test_a_doubled_single_quote_is_an_escape_and_does_not_end_the_string(self):
+        self.assertEqual(arch.parse_yaml("note: 'it''s #1'\n"), {"note": "it's #1"}, "'' inside single quotes is one quote and the # stays")
+        self.assertEqual(arch.parse_yaml("note: 'it''s #1'  # real comment\n"), {"note": "it's #1"}, "a comment after the string is stripped")
+        self.assertEqual(arch.parse_yaml("a: ['x''y', 'z # w']\n"), {"a": ["x'y", "z # w"]}, "and in flow lists")
+
+    def test_a_quote_that_does_not_start_the_scalar_does_not_hide_a_comment(self):
+        self.assertEqual(arch.parse_yaml('what: a "b # c\n'), {"what": 'a "b'}, "a quote in the middle of a plain scalar is text")
+        self.assertEqual(arch.parse_yaml("what: it's fine # c\n"), {"what": "it's fine"}, "so is an apostrophe")
+        self.assertEqual(arch.parse_yaml('what: "a # b" # c\n'), {"what": "a # b"}, "a quote that starts the scalar still hides its #")
+        self.assertEqual(arch.parse_yaml('- "a # b" # c\n'), ["a # b"], "also after a list dash")
+        self.assertEqual(arch.parse_yaml('"k # 1": 2 # c\n'), {"k # 1": 2}, "and a quoted key")
+
+    def test_an_inline_map_entry_needs_a_space_after_the_colon(self):
+        for text in ("a: {a:b}\n", "a: {a:1, b: 2}\n", "a: {b: 1, a:b}\n"):
+            with self.assertRaises(arch.YamlError, msg=f"{text!r} is refused") as caught:
+                arch.parse_yaml(text)
+            self.assertEqual(caught.exception.line, 1, "and names the line")
+        self.assertEqual(arch.parse_yaml("a: {a: b, c: https://x.example/y}\n"), {"a": {"a": "b", "c": "https://x.example/y"}}, "a colon inside a value is still fine")
+        self.assertEqual(arch.parse_yaml("a: {a: , b: }\n"), {"a": {"a": None, "b": None}}, "an empty value after a spaced colon is null")
 
     def test_unsupported_yaml_names_the_line(self):
         for text, line in (("a: 1\nb: [1,\n", 2), ("a: &x 1\n", 1), ("a: 1\na: 2\n", 2), ("a:\n\t- 1\n", 2), ("a: b: c\n", 1), ("- 1\nb: 2\n", 2),
