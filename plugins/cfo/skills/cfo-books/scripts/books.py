@@ -6,6 +6,7 @@ Usage:
     uv run --python 3.12 books.py append BOOKS_DIR ROWS_CSV
     uv run --python 3.12 books.py summary BOOKS_DIR --month YYYY-MM [--as-of YYYY-MM-DD] [--json]
     uv run --python 3.12 books.py vercel BOOKS_DIR FOCUS_JSONL [--through YYYY-MM-DD] [--dry-run] [--json]
+    uv run --python 3.12 books.py runs BOOKS_DIR REPO_DIR [--run RUN_ID] [--source NAME] [--dry-run] [--json]
 
 `check` prints one `path:line: message` line per problem (path relative to BOOKS_DIR), then
 `ok, N rows, 0 problems` or `N problems`. Exit 0 when clean, 1 when there are problems,
@@ -49,6 +50,13 @@ STATUSES = frozenset({"verified", "unknown"})
 CURRENCIES = frozenset({"USD"})
 
 LEDGER = "ledger/charges.csv"
+RUNS = "ledger/runs.csv"
+RUNS_SCHEMA = ("sealed_date", "source", "run_id", "row_type", "tier", "staffing",
+               "estimate_usd", "estimate_tokens", "estimate_wall_clock", "budget_usd", "budget_tokens",
+               "actual_usd", "actual_tokens", "actual_wall_s", "spend_entries", "estimated_entries", "evidence")
+RUN_TYPES = frozenset({"run", "adjustment"})
+RUN_ID = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*\Z")
+SOURCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 YAML_KEYS = {
     "projects.yaml": ("version", "projects"),
     "budgets.yaml": ("version", "monthly_envelope", "alerts"),
@@ -81,6 +89,10 @@ class Books:
     rows: list[Row] = field(default_factory=list)
     yaml: dict[str, Any] = field(default_factory=dict)  # file name -> parsed value; absent if load reported it
     ledger_bytes: bytes = b""
+    runs_header: list[str] | None = None
+    run_rows: list[Row] = field(default_factory=list)
+    runs_bytes: bytes = b""
+    runs_present: bool = False
     texts: dict[str, str] = field(default_factory=dict)  # relative path -> text of each text file
     load_problems: list[Problem] = field(default_factory=list)
 
@@ -466,9 +478,37 @@ def _read(books_dir: Path, rel: str) -> tuple[str | None, bytes, Problem | None]
     return text, data, None
 
 
-def load(books_dir: Path, base: str | None = None, ledger_override: bytes | None = None) -> Books:
-    """Load the books. `ledger_override` replaces the ledger's bytes, so a candidate ledger can be
-    checked in memory before anything is written."""
+def _read_table(books: Books, rel: str, schema: tuple[str, ...], text: str) -> tuple[list[str] | None, list[Row]]:
+    header: list[str] | None = None
+    rows: list[Row] = []
+    reader = csv.reader(io.StringIO(text, newline=""))
+    while True:
+        before = reader.line_num
+        try:
+            record = next(reader)
+        except StopIteration:
+            break
+        except csv.Error as e:
+            books.load_problems.append(Problem(rel, before + 1, f"unreadable CSV: {e}"))
+            break
+        start, end = before + 1, reader.line_num
+        if header is None:
+            header = record
+        elif end != start:
+            books.load_problems.append(
+                Problem(rel, start, "row spans more than one line (embedded newline or unclosed quote)"))
+        elif len(record) != len(schema):
+            books.load_problems.append(
+                Problem(rel, start, f"row has {len(record)} columns, expected {len(schema)}"))
+        else:
+            rows.append(Row(start, end, dict(zip(schema, record))))
+    return header, rows
+
+
+def load(books_dir: Path, base: str | None = None, ledger_override: bytes | None = None,
+         runs_override: bytes | None = None) -> Books:
+    """Load the books. `ledger_override` and `runs_override` replace a book's bytes, so a candidate
+    can be checked in memory before anything is written."""
     books = Books(dir=books_dir, base=base)
     rels, problems = _text_files(books_dir)
     books.load_problems.extend(problems)
@@ -492,27 +532,24 @@ def load(books_dir: Path, base: str | None = None, ledger_override: bytes | None
     if problem:
         books.load_problems.append(problem)
     else:
-        reader = csv.reader(io.StringIO(ledger, newline=""))
-        while True:
-            before = reader.line_num
-            try:
-                record = next(reader)
-            except StopIteration:
-                break
-            except csv.Error as e:
-                books.load_problems.append(Problem(LEDGER, before + 1, f"unreadable CSV: {e}"))
-                break
-            start, end = before + 1, reader.line_num
-            if books.header is None:
-                books.header = record
-            elif end != start:
-                books.load_problems.append(
-                    Problem(LEDGER, start, "row spans more than one line (embedded newline or unclosed quote)"))
-            elif len(record) != len(SCHEMA):
-                books.load_problems.append(
-                    Problem(LEDGER, start, f"row has {len(record)} columns, expected {len(SCHEMA)}"))
-            else:
-                books.rows.append(Row(start, end, dict(zip(SCHEMA, record))))
+        books.header, books.rows = _read_table(books, LEDGER, SCHEMA, ledger)
+
+    if runs_override is None:
+        if (books_dir / RUNS).exists():
+            runs, books.runs_bytes, problem = _read(books_dir, RUNS)
+            books.runs_present = True
+        else:
+            runs, problem = None, None
+    else:
+        books.runs_bytes, books.runs_present = runs_override, True
+        runs = _decode(runs_override)
+        problem = Problem(RUNS, 1, "binary file; the books hold text only") if runs is None else None
+        if runs is not None:
+            books.texts[RUNS] = runs
+    if problem:
+        books.load_problems.append(problem)
+    elif runs is not None:
+        books.runs_header, books.run_rows = _read_table(books, RUNS, RUNS_SCHEMA, runs)
 
     for name in YAML_KEYS:
         text, _, problem = _read(books_dir, name)
@@ -546,6 +583,10 @@ def check_load(books: Books) -> Iterator[Problem]:
 def check_header(books: Books) -> Iterator[Problem]:
     if books.header is not None and tuple(books.header) != SCHEMA:
         yield Problem(LEDGER, 1, "header does not match the schema: expected " + ",".join(SCHEMA))
+    if books.runs_present and books.runs_header is None and RUNS in books.texts:
+        yield Problem(RUNS, 1, "empty file; it needs the header " + ",".join(RUNS_SCHEMA))
+    if books.runs_header is not None and tuple(books.runs_header) != RUNS_SCHEMA:
+        yield Problem(RUNS, 1, "header does not match the schema: expected " + ",".join(RUNS_SCHEMA))
 
 
 def _is_date(s: str) -> bool:
@@ -606,6 +647,64 @@ def check_rows(books: Books) -> Iterator[Problem]:
             yield bad("evidence is empty")
         if c["project"] != "unassigned" and c["project"] not in projects:
             yield bad(f"project '{c['project']}' is not a key in projects.yaml and not 'unassigned'")
+
+
+_COUNT = re.compile(r"(0|[1-9]\d*)\Z")
+_SIGNED_COUNT = re.compile(r"-?(0|[1-9]\d*)\Z")
+RUN_ONLY = ("tier", "staffing", "estimate_usd", "estimate_tokens", "estimate_wall_clock", "budget_usd",
+            "budget_tokens", "actual_wall_s", "spend_entries", "estimated_entries")
+
+
+def check_runs(books: Books) -> Iterator[Problem]:
+    """ledger/runs.csv: one `run` row per sealed agent-ledger run, and `adjustment` rows that correct one."""
+    if books.runs_header is None or tuple(books.runs_header) != RUNS_SCHEMA:
+        return
+    runs: set[tuple[str, str]] = set()
+    for row in books.run_rows:
+        c, n = row.cells, row.line
+
+        def bad(msg: str) -> Problem:
+            return Problem(RUNS, n, msg)
+
+        if not _is_date(c["sealed_date"]):
+            yield bad("sealed_date is not a YYYY-MM-DD date")
+        if not SOURCE.match(c["source"]):
+            yield bad("source must be a repo name (letters, digits, '.', '_', '-')")
+        if not RUN_ID.match(c["run_id"]):
+            yield bad("run_id is not an agent-ledger run id like 2026-01-05-demo")
+        if not c["evidence"].strip():
+            yield bad("evidence is empty")
+        key = (c["source"], c["run_id"])
+        if c["row_type"] == "run":
+            if key in runs:
+                yield bad(f"run {c['source']}:{c['run_id']} is already booked; correct it with an adjustment row")
+            runs.add(key)
+            if c["tier"] not in ("", "1", "2", "3"):
+                yield bad("tier is not empty, 1, 2 or 3")
+            for col in ("estimate_usd", "budget_usd", "actual_usd"):
+                if c[col] != "" and not (_decimal(c[col]) and not c[col].startswith("-")):
+                    yield bad(f"{col} is not empty and not a non-negative decimal number")
+            for col in ("estimate_tokens", "budget_tokens", "actual_tokens", "actual_wall_s"):
+                if c[col] != "" and not _COUNT.match(c[col]):
+                    yield bad(f"{col} is not empty and not a whole number")
+            for col in ("spend_entries", "estimated_entries"):
+                if not _COUNT.match(c[col]):
+                    yield bad(f"{col} is not a whole number")
+            if (_COUNT.match(c["spend_entries"]) and _COUNT.match(c["estimated_entries"])
+                    and int(c["estimated_entries"]) > int(c["spend_entries"])):
+                yield bad("estimated_entries is more than spend_entries")
+        elif c["row_type"] == "adjustment":
+            if key not in runs:
+                yield bad(f"adjustment for {c['source']}:{c['run_id']}, which has no run row above it")
+            if not _decimal(c["actual_usd"]):
+                yield bad("an adjustment needs actual_usd, the change in dollars (negative lowers the run)")
+            if c["actual_tokens"] != "" and not _SIGNED_COUNT.match(c["actual_tokens"]):
+                yield bad("actual_tokens is not empty and not a whole number")
+            filled = [col for col in RUN_ONLY if c[col] != ""]
+            if filled:
+                yield bad("an adjustment changes only actual_usd and actual_tokens; empty " + ", ".join(filled))
+        else:
+            yield bad(f"row_type '{c['row_type']}' is not one of: {', '.join(sorted(RUN_TYPES))}")
 
 
 def check_yaml(books: Books) -> Iterator[Problem]:
@@ -763,22 +862,23 @@ def check_append_only(books: Books) -> Iterator[Problem]:
     if problem:
         yield problem
         return
-    listed = _git(books.dir, "ls-tree", "--name-only", ref, "--", LEDGER)
-    if listed.returncode != 0:
-        yield Problem(LEDGER, 1, f"cannot check against {ref}: git ls-tree failed")
-        return
-    if not listed.stdout.strip():
-        return  # the ledger did not exist at the base
-    shown = _git(books.dir, "show", f"{ref}:./{LEDGER}")
-    if shown.returncode != 0:
-        yield Problem(LEDGER, 1, f"cannot check against {ref}: git show failed")
-        return
-    old, new = _lines(shown.stdout), _lines(books.ledger_bytes)
-    for i, line in enumerate(old):
-        if i >= len(new):
-            yield Problem(LEDGER, i + 1, f"removed since {ref}")
-        elif new[i] != line:
-            yield Problem(LEDGER, i + 1, f"changed since {ref}")
+    for rel, data in ((LEDGER, books.ledger_bytes), (RUNS, books.runs_bytes)):
+        listed = _git(books.dir, "ls-tree", "--name-only", ref, "--", rel)
+        if listed.returncode != 0:
+            yield Problem(rel, 1, f"cannot check against {ref}: git ls-tree failed")
+            continue
+        if not listed.stdout.strip():
+            continue
+        shown = _git(books.dir, "show", f"{ref}:./{rel}")
+        if shown.returncode != 0:
+            yield Problem(rel, 1, f"cannot check against {ref}: git show failed")
+            continue
+        old, new = _lines(shown.stdout), _lines(data)
+        for i, line in enumerate(old):
+            if i >= len(new):
+                yield Problem(rel, i + 1, f"removed since {ref}")
+            elif new[i] != line:
+                yield Problem(rel, i + 1, f"changed since {ref}")
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -889,6 +989,7 @@ CHECKS: tuple[tuple[str, Check], ...] = (
     ("load", check_load),
     ("header", check_header),
     ("rows", check_rows),
+    ("runs", check_runs),
     ("yaml", check_yaml),
     ("forbidden", check_forbidden),
     ("append-only", check_append_only),
@@ -951,8 +1052,8 @@ class UsageError(Exception):
     pass
 
 
-def _read_new_rows(path: Path) -> list[dict[str, str]]:
-    """Rows of ROWS_CSV as full SCHEMA dicts; columns not in the file stay empty."""
+def _read_new_rows(path: Path, schema: tuple[str, ...] = SCHEMA) -> list[dict[str, str]]:
+    """Rows of ROWS_CSV as full `schema` dicts; columns not in the file stay empty."""
     try:
         text = path.read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError) as e:
@@ -963,10 +1064,10 @@ def _read_new_rows(path: Path) -> list[dict[str, str]]:
         if header is None:
             raise UsageError(f"{path} is empty; it needs a header row with at least 'evidence'")
         header = [h.strip() for h in header]
-        unknown = [h for h in header if h not in SCHEMA]
+        unknown = [h for h in header if h not in schema]
         if unknown:
             raise UsageError("unknown column(s) in the rows file: " + ", ".join(repr(h) for h in unknown)
-                             + "; allowed: " + ", ".join(SCHEMA))
+                             + "; allowed: " + ", ".join(schema))
         if len(set(header)) != len(header):
             raise UsageError("duplicate column in the rows file header")
         if "evidence" not in header:
@@ -977,7 +1078,7 @@ def _read_new_rows(path: Path) -> list[dict[str, str]]:
                 continue
             if len(record) != len(header):
                 raise UsageError(f"{path} line {reader.line_num}: {len(record)} values, header has {len(header)}")
-            cells = {k: "" for k in SCHEMA}
+            cells = {k: "" for k in schema}
             cells.update(zip(header, record))
             cells["evidence"] = cells["evidence"].strip()
             out.append(cells)
@@ -993,7 +1094,8 @@ def _write_atomic(path: Path, data: bytes) -> None:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        shutil.copymode(str(path), tmp)
+        if path.exists():
+            shutil.copymode(str(path), tmp)
         os.replace(tmp, str(path))
     except BaseException:
         if os.path.exists(tmp):
@@ -1002,11 +1104,13 @@ def _write_atomic(path: Path, data: bytes) -> None:
 
 
 def append_cells(books_dir: Path, incoming: list[dict[str, str]],
-                 write: bool = True) -> tuple[int, list[dict[str, str]], int]:
-    """The one path that adds rows to the ledger: skip evidence already there, run the full check on
-    the ledger as it would be after the append, then write atomically. Returns (exit code, rows
-    added or that would be added, rows skipped). Prints the problems and "refused" itself.
-    `write=False` runs every step except the write."""
+                 write: bool = True, book: str = LEDGER) -> tuple[int, list[dict[str, str]], int]:
+    """The one path that adds rows to a book (ledger/charges.csv, or ledger/runs.csv with
+    `book=RUNS`): skip evidence already there, run the full check on the books as they would be
+    after the append, then write atomically. Returns (exit code, rows added or that would be added,
+    rows skipped). Prints the problems and "refused" itself. `write=False` runs every step except
+    the write."""
+    schema = RUNS_SCHEMA if book == RUNS else SCHEMA
     books = load(books_dir)
     before = run_checks(books)  # the books must be clean before and after
     if before:
@@ -1015,7 +1119,7 @@ def append_cells(books_dir: Path, incoming: list[dict[str, str]],
         print("refused, ledger unchanged")
         return 1, [], 0
 
-    seen = {r.cells["evidence"].strip() for r in books.rows}
+    seen = {r.cells["evidence"].strip() for r in (books.run_rows if book == RUNS else books.rows)}
     fresh: list[dict[str, str]] = []
     skipped = 0
     for cells in incoming:
@@ -1029,19 +1133,22 @@ def append_cells(books_dir: Path, incoming: list[dict[str, str]],
 
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
+    if book == RUNS and not books.runs_bytes:
+        writer.writerow(RUNS_SCHEMA)
     for cells in fresh:
-        writer.writerow([cells[k] for k in SCHEMA])
-    old = books.ledger_bytes
+        writer.writerow([cells[k] for k in schema])
+    old = books.runs_bytes if book == RUNS else books.ledger_bytes
     candidate = old + (b"" if not old or old.endswith(b"\n") else b"\n") + buf.getvalue().encode("utf-8")
 
-    problems = run_checks(load(books_dir, ledger_override=candidate))
+    override = {"runs_override": candidate} if book == RUNS else {"ledger_override": candidate}
+    problems = run_checks(load(books_dir, **override))
     if problems:
         for p in problems:
             print(p)
         print("refused, ledger unchanged")
         return 1, [], skipped
     if write:
-        _write_atomic(books_dir / LEDGER, candidate)
+        _write_atomic(books_dir / book, candidate)
     return 0, fresh, skipped
 
 
@@ -1050,14 +1157,15 @@ def cmd_append(args: argparse.Namespace) -> int:
     if not books_dir.is_dir():
         print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
         return 2
+    book = RUNS if args.book == "runs" else LEDGER
     try:
-        incoming = _read_new_rows(Path(args.rows_csv))
+        incoming = _read_new_rows(Path(args.rows_csv), RUNS_SCHEMA if book == RUNS else SCHEMA)
     except UsageError as e:
         print(f"books.py: {e}", file=sys.stderr)
         return 2
-    code, fresh, skipped = append_cells(books_dir, incoming)
+    code, fresh, skipped = append_cells(books_dir, incoming, book=book)
     if code == 0:
-        print(f"added {len(fresh)}, skipped {skipped} (evidence already in the ledger)")
+        print(f"added {len(fresh)}, skipped {skipped} (evidence already in {'ledger/runs.csv' if book == RUNS else 'the ledger'})")
     return code
 
 
@@ -1224,7 +1332,42 @@ def summarize(books: Books, month: str, as_of: date) -> dict[str, Any]:
         "unknown": unknown,
         "api_equivalent": {"total": _m(api_total), "by_project": _money_map(api_by_project),
                            "claude_code_latest_week": latest_cc_week},
+        "runs": _runs_summary(books, month),
     }
+
+
+def _runs_summary(books: Books, month: str) -> dict[str, Any]:
+    """Runs sealed in the month, each actual with its adjustments applied. API-equivalent, never cash."""
+    adjust: dict[tuple[str, str], list[Row]] = {}
+    for r in books.run_rows:
+        if r.cells["row_type"] == "adjustment":
+            adjust.setdefault((r.cells["source"], r.cells["run_id"]), []).append(r)
+    rows: list[dict[str, Any]] = []
+    actual_total, cmp_est, cmp_act, compared = Decimal(0), Decimal(0), Decimal(0), 0
+    for r in books.run_rows:
+        c = r.cells
+        if c["row_type"] != "run" or not c["sealed_date"].startswith(month):
+            continue
+        adj = adjust.get((c["source"], c["run_id"]), [])
+        actual = None if c["actual_usd"] == "" and not adj else (
+            Decimal(c["actual_usd"] or 0) + sum((Decimal(a.cells["actual_usd"]) for a in adj), Decimal(0)))
+        tokens = None if c["actual_tokens"] == "" and not any(a.cells["actual_tokens"] for a in adj) else (
+            int(c["actual_tokens"] or 0) + sum(int(a.cells["actual_tokens"] or 0) for a in adj))
+        if actual is not None:
+            actual_total += actual
+            if c["estimate_usd"]:
+                compared += 1
+                cmp_est += Decimal(c["estimate_usd"])
+                cmp_act += actual
+        rows.append({"source": c["source"], "run_id": c["run_id"], "sealed_date": c["sealed_date"],
+                     "tier": int(c["tier"]) if c["tier"] else None,
+                     "estimate_usd": c["estimate_usd"] or None,
+                     "actual_usd": None if actual is None else _m(actual),
+                     "estimate_tokens": int(c["estimate_tokens"]) if c["estimate_tokens"] else None,
+                     "actual_tokens": tokens, "spend_entries": int(c["spend_entries"]),
+                     "estimated_entries": int(c["estimated_entries"]), "adjustments": len(adj), "line": r.line})
+    return {"count": len(rows), "actual_total": _m(actual_total),
+            "compared": {"runs": compared, "estimate": _m(cmp_est), "actual": _m(cmp_act)}, "rows": rows}
 
 
 def render_summary(s: dict[str, Any]) -> str:
@@ -1270,6 +1413,19 @@ def render_summary(s: dict[str, Any]) -> str:
     out.append(f"API-equivalent for {s['month']} (not cash): ${api['total']}")
     out.extend(f"  {k}: ${v}" for k, v in api["by_project"].items())
     out.append(f"  latest Claude Code week in the ledger: {api['claude_code_latest_week'] or 'none'}")
+    out.append("")
+    runs = s["runs"]
+    out.append(f"Agent runs sealed in {s['month']} (API-equivalent, not cash, not in the totals above):"
+               f" {runs['count']} runs, ${runs['actual_total']} actual")
+    cmp = runs["compared"]
+    if cmp["runs"]:
+        out.append(f"  runs with an estimate: {cmp['runs']}, estimated ${cmp['estimate']}, actual ${cmp['actual']}")
+    for r in runs["rows"]:
+        est = f"${r['estimate_usd']}" if r["estimate_usd"] else "no estimate"
+        act = f"${r['actual_usd']}" if r["actual_usd"] else "no actual"
+        adj = f", {r['adjustments']} adjustment{'s' * (r['adjustments'] != 1)}" if r["adjustments"] else ""
+        out.append(f"  {r['source']} {r['run_id']}: estimate {est}, actual {act}"
+                   f" ({r['spend_entries']} spend entries, {r['estimated_entries']} estimated{adj})")
     return "\n".join(out)
 
 
@@ -1819,6 +1975,239 @@ def render_vercel(s: dict[str, Any]) -> str:
 # CLI
 # ---------------------------------------------------------------------------
 
+RUN_EVIDENCE = "ledger-run:{source}:{run_id}"
+MICROS = Decimal(1000000)
+
+
+@dataclass
+class SealedRun:
+    run_id: str
+    sealed_date: str
+    spend: list[dict[str, Any]]
+    charter: dict[str, Any] | None
+
+
+class RunRefused(Exception):
+    pass
+
+
+def _whole(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+def _run_entries(path: Path) -> list[dict[str, Any]]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as e:
+        raise RunRefused(f"cannot read {path.name} ({getattr(e, 'strerror', None) or type(e).__name__})")
+    entries = []
+    for n, line in enumerate(lines, 1):
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            raise RunRefused(f"ledger.jsonl line {n} is not JSON")
+        if not isinstance(entry, dict):
+            raise RunRefused(f"ledger.jsonl line {n} is not an entry")
+        entries.append(entry)
+    return entries
+
+
+def _charter(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8")
+    parts = text.split("---\n")
+    if not text.startswith("---\n") or len(parts) < 3:
+        raise RunRefused("charter.md has no front matter")
+    try:
+        doc = parse_yaml(parts[1])
+    except YamlError as e:
+        raise RunRefused(f"charter.md front matter line {e.line + 1}: {e.message}")
+    if not isinstance(doc, dict):
+        raise RunRefused("charter.md front matter is not a map")
+    return doc
+
+
+def read_sealed_run(repo: Path, run_id: str, indexed: set[str]) -> SealedRun:
+    if not RUN_ID.match(run_id):
+        raise RunRefused("not an agent-ledger run id like 2026-01-05-demo")
+    folder = repo / ".audit" / "runs" / run_id
+    if not (folder / "ledger.jsonl").is_file():
+        raise RunRefused("no such run (no .audit/runs/<run>/ledger.jsonl)")
+    entries = _run_entries(folder / "ledger.jsonl")
+    if not entries or entries[-1].get("type") != "seal" or run_id not in indexed:
+        raise RunRefused("not sealed: a run is booked only after `ledger seal` closes it")
+    return SealedRun(run_id, str(entries[-1].get("ts", ""))[:10],
+                     [e for e in entries if e.get("type") == "spend"], _charter(folder / "charter.md"))
+
+
+def _usd(v: Any) -> str:
+    if isinstance(v, bool) or not isinstance(v, (int, float, str)):
+        return ""
+    try:
+        d = Decimal(str(v))
+    except InvalidOperation:
+        return ""
+    return _m(d) if d.is_finite() and d >= 0 else ""
+
+
+def _count(v: Any) -> str:
+    return str(v) if _whole(v) else ""
+
+
+def _staffing(charter: dict[str, Any]) -> str:
+    staff = charter.get("staffing")
+    if not isinstance(staff, list):
+        return ""
+    parts = []
+    for s in staff:
+        if isinstance(s, dict):
+            parts.append(f"{s.get('role', '?')} {s.get('tool', '?')}/{s.get('model', '?')} x{s.get('count', '?')}")
+    return "; ".join(parts)
+
+
+def run_cells(source: str, run: SealedRun) -> tuple[dict[str, str], list[int]]:
+    """One `run` row, and the seqs of spend entries left out of the actual because their usd_micros
+    is missing or not a whole number (the same rule as `ledger spend`)."""
+    micros = [e["data"]["usd_micros"] for e in run.spend
+              if isinstance(e.get("data"), dict) and _whole(e["data"].get("usd_micros"))]
+    uncounted = [e.get("seq") for e in run.spend
+                 if not (isinstance(e.get("data"), dict) and _whole(e["data"].get("usd_micros")))]
+
+    def total(key: str) -> str:
+        vals = [e["data"][key] for e in run.spend if isinstance(e.get("data"), dict) and _whole(e["data"].get(key))]
+        return str(sum(vals)) if vals else ""
+
+    c = run.charter or {}
+    est = c.get("estimate") if isinstance(c.get("estimate"), dict) else {}
+    bud = c.get("budget") if isinstance(c.get("budget"), dict) else {}
+    tier = c.get("tier")
+    wall = est.get("wall_clock")
+    cells = {
+        "sealed_date": run.sealed_date, "source": source, "run_id": run.run_id, "row_type": "run",
+        "tier": str(tier) if tier in (1, 2, 3) and not isinstance(tier, bool) else "",
+        "staffing": _staffing(c),
+        "estimate_usd": _usd(est.get("usd")), "estimate_tokens": _count(est.get("tokens")),
+        "estimate_wall_clock": wall if isinstance(wall, str) else "",
+        "budget_usd": _usd(bud.get("usd")), "budget_tokens": _count(bud.get("tokens")),
+        "actual_usd": _m(Decimal(sum(micros)) / MICROS) if micros else "",
+        "actual_tokens": total("tokens"), "actual_wall_s": total("wall_s"),
+        "spend_entries": str(len(run.spend)),
+        "estimated_entries": str(sum(1 for e in run.spend
+                                     if isinstance(e.get("data"), dict) and e["data"].get("estimate") is True)),
+        "evidence": RUN_EVIDENCE.format(source=source, run_id=run.run_id),
+    }
+    return cells, [s for s in uncounted if isinstance(s, int)]
+
+
+def _source_name(repo: Path) -> str:
+    try:
+        url = _git(repo, "remote", "get-url", "origin")
+    except OSError:
+        url = None
+    if url is not None and url.returncode == 0:
+        name = url.stdout.decode("utf-8", "replace").strip().rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+        name = name[:-4] if name.endswith(".git") else name
+        if SOURCE.match(name):
+            return name
+    return repo.resolve().name
+
+
+def _indexed(repo: Path) -> set[str]:
+    path = repo / ".audit" / "INDEX.jsonl"
+    if not path.is_file():
+        return set()
+    out = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("run_id"), str):
+            out.add(entry["run_id"])
+    return out
+
+
+def cmd_runs(args: argparse.Namespace) -> int:
+    books_dir, repo = Path(args.books_dir), Path(args.repo_dir)
+    for given, path in ((args.books_dir, books_dir), (args.repo_dir, repo)):
+        if not path.is_dir():
+            print(f"books.py: not a directory: {given}", file=sys.stderr)
+            return 2
+    source = args.source or _source_name(repo)
+    if not SOURCE.match(source):
+        print(f"books.py: --source must be a repo name (letters, digits, '.', '_', '-'), got {source!r}", file=sys.stderr)
+        return 2
+    try:
+        verify = subprocess.run([args.ledger, "verify", "--root", str(repo)], capture_output=True, text=True)
+    except OSError as e:
+        print(f"books.py: cannot run `{args.ledger} verify` ({e.strerror or type(e).__name__}); "
+              "install agent-ledger or pass --ledger PATH", file=sys.stderr)
+        return 2
+    if verify.returncode != 0:
+        for line in (verify.stdout + verify.stderr).strip().splitlines()[-20:]:
+            print(f"  {line}")
+        print(f"refused: `ledger verify` failed on {source} (exit {verify.returncode}), so no run there is booked")
+        return 1
+
+    indexed = _indexed(repo)
+    runs_dir = repo / ".audit" / "runs"
+    named = list(dict.fromkeys(args.run or []))
+    if named:
+        run_ids = named
+    elif runs_dir.is_dir():
+        run_ids = sorted(p.name for p in runs_dir.iterdir() if p.is_dir())
+    else:
+        run_ids = []
+    rows: list[dict[str, str]] = []
+    refused: list[dict[str, str]] = []
+    no_spend: list[str] = []
+    uncounted: dict[str, list[int]] = {}
+    for run_id in run_ids:
+        try:
+            run = read_sealed_run(repo, run_id, indexed)
+        except RunRefused as e:
+            refused.append({"run_id": run_id, "reason": str(e)})
+            continue
+        cells, left_out = run_cells(source, run)
+        if left_out:
+            uncounted[run_id] = left_out
+        if not run.spend and cells["estimate_usd"] == "":
+            no_spend.append(run_id)
+        else:
+            rows.append(cells)
+
+    code, fresh, skipped = append_cells(books_dir, rows, write=not args.dry_run, book=RUNS)
+    if code != 0:
+        return code
+    report = {"source": source, "dry_run": args.dry_run, "runs_read": len(run_ids),
+              "rows_added": len(fresh), "rows_skipped": skipped, "refused": refused,
+              "no_spend": no_spend, "uncounted_entries": uncounted, "rows": fresh}
+    print(json.dumps(report, indent=2) if args.json else render_runs(report))
+    refused_named = named and refused
+    unreadable = any(not r["reason"].startswith("not sealed") for r in refused)
+    return 1 if refused_named or unreadable else 0
+
+
+def render_runs(s: dict[str, Any]) -> str:
+    verb = "that would be added" if s["dry_run"] else "added"
+    out = [f"Runs read in {s['source']}: {s['runs_read']}",
+           f"Rows {verb}: {s['rows_added']}, skipped: {s['rows_skipped']} (run already in ledger/runs.csv)"]
+    for r in s["refused"]:
+        out.append(f"  refused {r['run_id']}: {r['reason']}")
+    if s["no_spend"]:
+        out.append(f"  no spend entry and no charter estimate, not booked: {len(s['no_spend'])} runs")
+    for run_id, seqs in s["uncounted_entries"].items():
+        out.append(f"  {run_id}: spend entries without a whole usd_micros, left out of the actual: seq "
+                   + ", ".join(str(n) for n in seqs))
+    for r in s["rows"]:
+        est = f"${r['estimate_usd']}" if r["estimate_usd"] else "no estimate"
+        act = f"${r['actual_usd']}" if r["actual_usd"] else "no actual"
+        out.append(f"  {r['run_id']} (sealed {r['sealed_date']}): estimate {est}, actual {act}"
+                   f" ({r['spend_entries']} spend entries, {r['estimated_entries']} estimated)")
+    return "\n".join(out)
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     books_dir = Path(args.books_dir)
     if not books_dir.is_dir():
@@ -1857,6 +2246,8 @@ def main(argv: list[str] | None = None) -> int:
     append = sub.add_parser("append", help="add ledger rows that are not already there, if the result passes check")
     append.add_argument("books_dir", metavar="BOOKS_DIR")
     append.add_argument("rows_csv", metavar="ROWS_CSV")
+    append.add_argument("--book", choices=("charges", "runs"), default="charges",
+                        help="ledger/charges.csv (default) or ledger/runs.csv, for an adjustment row")
     append.set_defaults(func=cmd_append)
     summary = sub.add_parser("summary", help="report one month: cash, envelope, run-rate, renewals, unknowns")
     summary.add_argument("books_dir", metavar="BOOKS_DIR")
@@ -1879,6 +2270,15 @@ def main(argv: list[str] | None = None) -> int:
     vc.add_argument("--dry-run", action="store_true", help="print the report and the rows, write nothing")
     vc.add_argument("--json", action="store_true")
     vc.set_defaults(func=cmd_vercel)
+    rn = sub.add_parser("runs", help="book sealed agent-ledger runs from a repo: estimate beside actual, one row per run")
+    rn.add_argument("books_dir", metavar="BOOKS_DIR")
+    rn.add_argument("repo_dir", metavar="REPO_DIR", help="a repo whose .audit/ holds agent-ledger runs")
+    rn.add_argument("--run", action="append", metavar="RUN_ID", help="book only this run (repeatable); every sealed run by default")
+    rn.add_argument("--source", metavar="NAME", help="the repo's name in the books; its origin remote's name by default")
+    rn.add_argument("--ledger", default="ledger", metavar="PATH", help="the agent-ledger CLI (default: ledger on PATH)")
+    rn.add_argument("--dry-run", action="store_true", help="print the report and the rows, write nothing")
+    rn.add_argument("--json", action="store_true")
+    rn.set_defaults(func=cmd_runs)
     args = parser.parse_args(argv)
     return args.func(args)
 

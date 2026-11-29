@@ -17,6 +17,7 @@ Do the bookkeeping so the user only makes decisions. Be proactive: anything you 
 | File | Holds |
 |---|---|
 | `ledger/charges.csv` | One row per charge: `charge_date, period_start, period_end, provider, service, charge_type, billed_cost, currency, api_equivalent_cost, project, status, source, evidence` (FOCUS-style) |
+| `ledger/runs.csv` | One row per sealed agent-ledger run, written by `books.py runs`: the charter's estimate and budget beside the run's recorded spend. API-equivalent, never cash. Created on the first import |
 | `projects.yaml` | Which project each provider resource belongs to; new ones are `state: proposed` until confirmed |
 | `budgets.yaml` | The monthly envelope and alert rules; `status: proposed` until the user confirms |
 | `renewals.yaml` | Upcoming renewals and vendor changes to watch |
@@ -47,6 +48,7 @@ Rules that always apply:
    - Metered lines seen for the first time, and price or terms notices.
    - Renewals in the next 30 days (`renewals`), yearly ones especially.
    - Waste: projects or resources with cost but no deploys, commits or traffic in 60 days; overlapping tools; usage growing faster than the project's activity. Each with a recommendation (keep, shrink, pause, retire), the monthly saving, and what retiring would break. Cost figures come from summary's `by_project` and `monthly_equivalent` lines.
+   - Agent runs: summary's `runs` lists the governed runs sealed this month, each with its charter estimate beside its recorded spend. They are API-equivalent and never add to cash. Name a run whose actual is more than its estimate, as summary prints both.
    - Whether the envelope still fits: if summary shows `over_envelope`, or its run-rate (`monthly_equivalent.total`) is above the envelope, say so in the brief and ask whether to change the envelope. Don't propose a new figure from your own arithmetic.
 4. **Write** `briefs/YYYY-MM-DD.md` from `briefs/TEMPLATE.md` in the books. If the template is missing, use these sections in this order:
    - **Headline**: one line, month-to-date cash against the envelope with its percentage, as summary prints them.
