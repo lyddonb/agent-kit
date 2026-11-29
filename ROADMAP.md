@@ -1113,6 +1113,38 @@ first survey and a first brief written by hand are in review there. Left: the qu
 dependency-pin sensors, a way to open a risk by hand through the script, a lock for two surveys
 at once, the daily job and the weekly run. They need a second charter.
 
+### R61. The CFO's weekly job runs its tools where the books cannot configure them
+**What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone
+(`cd "$B"`, `cd "$Q"`). It runs `uv run --no-project` from there, and uv still reads a `uv.toml`
+in the working directory, so a file committed to the books can set uv's cache folder or where it
+downloads Python from, or stop every run with an unknown key. Its git commands run with the
+user's own git configuration, so a `.gitattributes` in the books can select a filter driver the
+user has configured, and a user-level `core.hooksPath` that points inside a repo runs the
+clone's hook. The job runs with no one watching and pushes on the owner's `gh` login. The fix
+is the one the architecture plugin's `daily-survey.sh` ships with: uv with `--no-config`, run
+from a fixed folder outside the clone; every git command through one function that turns the
+user and system configuration off (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`),
+pins `core.hooksPath=/dev/null` and `core.fsmonitor=false`, and passes the gh credential helper
+and the commit identity explicitly; the clone itself through that function, not `gh repo
+clone`; and a check of the commit's own file list before the push.
+**Where:** `plugins/cfo/skills/cfo-books/scripts/weekly-claude-code.sh`,
+`tests/test_weekly_claude_code.py`.
+**Depends on:** nothing. `daily-survey.sh` and `tests/test_arch_daily_survey.py` hold the
+pattern and the tests to copy once they merge.
+**Playbook:** Bug fix.
+**Done when:** with the real uv, a `uv.toml` in fixture books that names a cache folder outside
+the clone leaves that folder uncreated, and one with an unknown key does not fail the run; with
+a hostile user git configuration (a clean filter the books' `.gitattributes` selects, a
+`core.hooksPath` into the books, an fsmonitor program), no marker file exists after a run that
+pushes; a commit that holds a file outside the allowed list is not pushed; and the installed
+agent still pushes one real week's rows.
+**Why not done:** found 2026-11-29 by the two reviews of `daily-survey.sh`, which was modeled
+on this script. Both books repos are private and only their owner and his own agents write to
+them, so the way in is a commit that already has write access. The risk is low and the job
+keeps running as it is.
+**Prioritize when:** the next change to `weekly-claude-code.sh`, or before a books repo takes
+commits from anyone or anything other than its owner's own sessions, whichever comes first.
+
 ## P2
 
 ### R55. Proposals with three options, inside the other roles' limits
