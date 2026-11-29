@@ -10,6 +10,13 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels that pull request's run still in progress: nobody waits
+# for the old commit's result. A run on main or on the schedule gets a group of its own, so it is
+# never cancelled and never waits behind another.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     runs-on: ubuntu-latest

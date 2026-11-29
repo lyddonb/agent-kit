@@ -1,0 +1,15 @@
+$ git show origin/main:.github/workflows/validate.yml | audit-ci (before), watched workflow validate
+.github/workflows/validate.yml (validate)
+  triggers: pull_request, push, schedule; pull requests: yes
+  concurrency: none
+  job validate: timeout none; concurrency none; matrix none; caching none; steps 11
+summary: workflows 1, unreadable 0, jobs 1, jobs without timeout 1, pull request workflows without cancel 1, jobs with matrix 0, jobs with caching 0, path filters 0
+
+$ quality.py audit-ci . (after, commit 91a18f1)
+  concurrency: none
+  job change-record: timeout 5; concurrency none; matrix none; caching none; steps 4
+.github/workflows/validate.yml (validate)
+  triggers: pull_request, push, schedule; pull requests: yes
+  concurrency: cancel-in-progress pull_requests_only (${{ github.event_name == 'pull_request' }})
+  job validate: timeout none; concurrency none; matrix none; caching none; steps 11
+summary: workflows 2, unreadable 0, jobs 2, jobs without timeout 1, pull request workflows without cancel 1, jobs with matrix 0, jobs with caching 0, path filters 0
