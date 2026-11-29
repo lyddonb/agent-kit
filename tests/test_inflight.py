@@ -473,8 +473,9 @@ class InflightTest(unittest.TestCase):
 
     def test_raw_list_sessions_reads_the_same_as_a_hand_mapped_list(self):
         self.ws.repo("alpha")
-        recent = (NOW - timedelta(hours=2)).isoformat().replace("+00:00", "Z")
-        old = (NOW - timedelta(hours=100)).isoformat().replace("+00:00", "Z")
+        today = datetime.now(timezone.utc)  # the command reads the real clock, so a fixed date goes stale
+        recent = (today - timedelta(hours=2)).isoformat().replace("+00:00", "Z")
+        old = (today - timedelta(hours=100)).isoformat().replace("+00:00", "Z")
         alpha = self.tmp / "alpha"
         cases = [("R1 recent, no pull", False, recent, None), ("R2 merged", False, recent, "MERGED"),
                  ("R3 long ago", False, old, "OPEN"), ("R4 running", True, old, "MERGED"),
