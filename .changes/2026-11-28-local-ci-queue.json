@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "goal": "local-ci's tick should stop spending the machine's one slot on pull request heads that cannot merge, run its queue in a stated order, and let an explicit run go next instead of after the whole queue.",
+  "changed": [
+    "local_ci.py: a PR head that conflicts with its base (git merge-tree after the fetch) gets an error status that says so and is not run; run refuses it the same way and --force runs the head as it is.",
+    "local_ci.py: the tick's order is every repo's default branch head, then PR heads oldest first, read from GitHub again before each job.",
+    "local_ci.py: locked becomes slot. run and fallback take a place in line before waiting; the tick holds the lock for one job and stops when a command waits. run reports an existing verdict without the slot.",
+    "local_ci.py: a PR run whose PR gets a new head is stopped and its pending becomes error; the tick runs the new head after the PRs it has not run yet; a branch run always finishes.",
+    "SKILL.md: a new section, The queue, and the meaning of error, run and --force brought up to date. bstack 0.64.0."
+  ],
+  "claims": [
+    {
+      "claim": "The tick does not run a conflicted PR head, posts one error status that says why, does not look at that head again, and runs the rebased head. run refuses the same head and --force runs it.",
+      "verdict": "VERIFIED",
+      "check": "ConflictTest, end to end against a bare origin and a stub gh: red on the old script, green here; two mutants caught.",
+      "commit": "316f7e83b7c5",
+      "record": ".changes/2026-11-28-local-ci-queue/checks.txt",
+      "remaining": "Not run against GitHub. A git older than 2.38 cannot try the merge; that path prints a line and runs the head, and has no test."
+    },
+    {
+      "claim": "The tick runs every default branch head first, then PRs oldest first, and a head pushed during a tick runs in that tick.",
+      "verdict": "VERIFIED",
+      "check": "QueueTest order tests with two repos and a reversed PR list: red before, green here; three mutants caught.",
+      "commit": "316f7e83b7c5",
+      "record": ".changes/2026-11-28-local-ci-queue/checks.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "A run that is waiting goes right after the job in progress, the tick stops, and the next tick goes on with the queue. A run that only reads a finished verdict neither waits nor stops the tick.",
+      "verdict": "VERIFIED",
+      "check": "QueueTest handoff tests, asserting the order in which runs started: red before, green here, ten of ten in a loop; two mutants caught.",
+      "commit": "316f7e83b7c5",
+      "record": ".changes/2026-11-28-local-ci-queue/checks.txt",
+      "remaining": "Both sides must run this version. A run from an older copy takes no place in line and can lose the lock to the tick's next job."
+    },
+    {
+      "claim": "A PR run whose PR gets a new head is stopped, its pending becomes error with no new comment, and the tick runs the new head in the same tick, after the PRs it has not run yet. A branch run goes on when the branch moves.",
+      "verdict": "VERIFIED",
+      "check": "SupersededTest with a 0.2 s watch: red before, green here; two mutants caught, and the fairness test failed before its rule.",
+      "commit": "316f7e83b7c5",
+      "record": ".changes/2026-11-28-local-ci-queue/checks.txt",
+      "remaining": "The 30 s default and a remote that cannot be reached are not exercised."
+    },
+    {
+      "claim": "The live launchd agent picks the change up from a pull of the checkout it runs from, with no reinstall.",
+      "verdict": "UNCHECKED",
+      "check": "Read only: the plist names a script path in a checkout that is on main and clean, and each tick is a new process. The pull was not run.",
+      "commit": "316f7e83b7c5",
+      "record": "",
+      "remaining": "After merge, pull that checkout and update the bstack plugin, then watch one tick."
+    }
+  ],
+  "next": [
+    {
+      "item": "After merge, pull the checkout the agent runs from and update the bstack plugin, then confirm on the next conflicted pull request that it shows the not-run status.",
+      "source": "this change's After merge section",
+      "why_now": "Until both copies are updated the tick and run are on different versions and the handoff can still lose the lock.",
+      "impact": "Whoever pushes to a watched repo: a rebased pull request stops waiting behind runs that cannot merge."
+    },
+    {
+      "item": "Have the tick wait for a waiting command and resume, instead of stopping until the next tick.",
+      "source": "inferred from the stop-on-waiter trade-off",
+      "why_now": "Not now: the cost is an idle slot for at most one interval per explicit run. Do it if the log shows that idle time adding up.",
+      "impact": "The queue would drain sooner on evenings with many explicit runs."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack@0.64.0"
+  }
+}
