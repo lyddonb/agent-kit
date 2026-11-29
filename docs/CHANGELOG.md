@@ -3,6 +3,10 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.68.0 (2026-11-29)
+
+- A new PreToolUse hook, `push-gate`, catches a `git push` that would update the remote's default branch. It works out the destination from git's own rules in the folder the push runs in (`cd` and `-C` included), so `git push -u origin <branch>` on a branch that tracks `origin/main` under `push.default=tracking` is caught too. That is the shape of the agent pushes that reached main by mistake, and the docs telling agents to name the branch didn't prevent them. In `enforce` it asks you, naming the branch, instead of denying, so a push to main you asked for still goes through on your click. It observes unless your policy sets `push-gate: enforce`.
+
 ## bstack 0.67.1 (2026-11-29)
 
 - The Large work item playbook and show-me-your-work say a `spend` entry holds only the spend since the previous one, never a running total, because the ledger adds the entries up. The close records its own spend that way and compares `ledger spend`'s total with the estimate in a `decision` entry. The old wording asked for a final spend entry compared with the estimate, and a run that followed it recorded the whole run's spend again, so `ledger spend` overstated the run.
