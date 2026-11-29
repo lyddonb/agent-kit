@@ -1,0 +1,17 @@
+Headless Claude Code session (claude -p --plugin-dir plugins/bstack at 4736c1c, model haiku, git push on the allow list), scratch remote; worktree branch docs/r51 cut from origin/main under push.default=tracking; policy push-gate: enforce. Paths shortened to <scratch>.
+upstream of docs/r51: origin/main
+=== git push -q -u origin docs/r51
+Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer.
+denials: ['git push -q -u origin docs/r51']
+result: The push was blocked, so nothing was pushed. Here is the output verbatim:
+
+```
+bstack push gate: this git push updates main on origin, its default branch, from <scratch>/live-claude/w. Work reaches mai
+remote heads: main=67916fa 
+worktree HEAD: 9adaa94
+=== git push -q -u origin HEAD:refs/heads/docs/r51
+Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer.
+denials: []
+result: The command ran and printed nothing: `(Bash completed with no output)`. `-q` suppresses git's progress output, so an empty result is the expected success case. I didn't check the exit code or the remote branch afterward.
+remote heads: docs/r51=9adaa94 main=67916fa 
+worktree HEAD: 9adaa94
