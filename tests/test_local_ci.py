@@ -444,11 +444,12 @@ class QueueTest(Harness):
     def test_tick_runs_the_default_branch_then_prs_oldest_first(self):
         first, second, third = self.add_pr(41, "echo ok"), self.add_pr(42, "echo ok"), self.add_pr(43, "echo ok")
         st = self.read_state()
-        st["pulls"].reverse()  # GitHub lists the newest PR first
+        st["pulls"].reverse()
         self.write_state(st)
         p = self.run_ci("tick")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.started(), [self.main_sha, first, second, third])
+        self.assertEqual(self.started(), [self.main_sha, first, second, third],
+                         "GitHub listed the newest PR first; the tick runs the oldest first")
 
     def test_every_default_branch_runs_before_any_pr(self):
         lib_main, lib_checkout = self.second_repo()
@@ -494,6 +495,19 @@ class QueueTest(Harness):
         self.run_ci("tick")
         self.assertEqual(self.final(later)[-1]["state"], "success", "the next tick goes on with the queue")
 
+    def test_a_tick_takes_no_job_while_a_command_is_in_line(self):
+        pr = self.add_pr(54, "echo ok")
+        state = self.tmp / "ci-state"
+        state.mkdir()
+        with (state / "waiting").open("w") as in_line:
+            fcntl.flock(in_line, fcntl.LOCK_SH)
+            p = self.run_ci("tick")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("skipping", p.stdout)
+        self.assertEqual(self.started(), [], "the slot was free, and the tick left it to the command holding a place in line as `run` does")
+        self.run_ci("tick")
+        self.assertEqual(self.started(), [self.main_sha, pr])
+
     def test_run_reports_a_finished_verdict_without_waiting_for_the_slot(self):
         done = self.add_pr(60, "echo ok")
         self.run_ci("tick")
@@ -529,6 +543,57 @@ class QueueTest(Harness):
         self.assertNotIn(old, self.read_state()["statuses"], "the replaced head never ran")
         self.assertEqual(self.final(new)[-1:] and self.final(new)[-1]["state"], "success",
                          "the tick reads the queue again before each job")
+
+
+class SupersededTest(Harness):
+    """A PR run whose head is replaced mid-run is stopped; a branch run is not."""
+
+    def setUp(self):
+        super().setUp()
+        self.env["LOCAL_CI_WATCH"] = "0.2"
+
+    def test_a_pr_run_is_stopped_when_the_pr_gets_a_new_head(self):
+        finished = self.tmp / "finished"
+        old = self.add_pr(81, f'echo "$LOCAL_CI_RECORD" > /dev/null; sleep 30; touch "{finished}"')
+        tick = self.background("tick")
+        self.wait_for("the tick to start #81", lambda: self.has_status(old))
+        new = self.repush(81, "echo new")
+        try:
+            out, err = tick.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            tick.kill()
+            self.fail("the run on the replaced head went on")
+        self.assertEqual(tick.returncode, 0, err)
+        statuses = self.read_state()["statuses"][old]
+        self.assertEqual([s["state"] for s in statuses], ["pending", "error"], "the pending is closed, with no verdict")
+        self.assertIn("new head", statuses[-1]["description"])
+        self.assertEqual(self.read_state()["comments"], [], "a stopped run opens no comment")
+        self.assertFalse(finished.exists())
+        self.assertEqual(self.final(new)[-1:] and self.final(new)[-1]["state"], "success",
+                         "the new head runs in the same tick")
+
+    def test_a_pr_that_keeps_moving_goes_behind_the_prs_this_tick_has_not_run(self):
+        busy = self.add_pr(91, "sleep 30")
+        other = self.add_pr(92, "echo ok")
+        tick = self.background("tick")
+        self.wait_for("the tick to start #91", lambda: self.has_status(busy))
+        again = self.repush(91, "echo new")
+        out, err = tick.communicate(timeout=60)
+        self.assertEqual(tick.returncode, 0, err)
+        self.assertEqual(self.started(), [self.main_sha, busy, other, again],
+                         "the new head of a PR this tick already started waits for the PRs it has not")
+
+    def test_a_branch_run_goes_on_when_the_branch_moves(self):
+        go = self.tmp / "go"
+        old = self.move_main(self.gated(go))
+        run = self.background("run", "--branch", "main")
+        self.wait_for("the run to start", lambda: self.has_status(old))
+        self.move_main("echo newer")
+        time.sleep(1)
+        go.touch()
+        out, err = run.communicate(timeout=60)
+        self.assertEqual(run.returncode, 0, out + err)
+        self.assertEqual(self.final(old)[-1]["state"], "success", "each default branch verdict is kept")
 
 
 REFUSED = {"status": "completed", "conclusion": "failure", "steps": [], "runner_name": None}

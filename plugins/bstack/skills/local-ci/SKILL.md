@@ -64,13 +64,14 @@ One job runs at a time on the machine. A tick reads the queue from GitHub again 
 
 - **A PR head that conflicts with its base is not run.** After the fetch, local_ci.py tries the merge with `git merge-tree` (git 2.38 or newer), not GitHub's `mergeable`, which is unknown for minutes after a push. A conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` and no run. That head is not looked at again; the rebased head runs. If git cannot try the merge, the head runs and a line says why.
 - **The tick gives up the slot after each job.** A `run` or `fallback` that is waiting goes next, after the job in progress. The tick then stops and the next tick goes on with the queue, so the slot can sit idle until that tick starts (at most one interval).
+- **A PR run whose PR gets a new head is stopped.** The remote is asked every 30 seconds. The old head's `pending` becomes the `error` status `stopped: the PR got a new head, which runs instead`, with no comment and no test record. In a tick, the new head runs in the same tick, after the PRs that tick has not run yet, so a PR that keeps moving cannot keep the slot from the others. A `run --pr N` that is stopped exits 1 and leaves the new head to the tick. A run on a branch (`run --branch`, the default branch head) always finishes: each of its verdicts says which commit broke the branch.
 
 ## On a PR in a local-CI repo
 
 - After pushing, run it now rather than waiting for the tick: `local_ci.py run --repo OWNER/NAME=CHECKOUT --pr N`. It exits 0 only when the head's verdict is `success`, whether it ran it or found it. A verdict that is already there is reported at once. Otherwise it waits for the job in progress on this machine and runs next, ahead of the rest of the tick's queue.
 - A PR is green only when its head sha has a `success` `local-ci` status. No status means the machine was off or asleep: run it yourself. Never read a missing status as passing.
 - It tests the PR head, not the merge with the base. Rebase a PR that sits behind a base change before trusting a green.
-- `error` means the commit has no verdict: the run never started (no `scripts/ci` at that commit, a failed checkout, a PR head that conflicts with its base). It stays until a new commit or `--force`.
+- `error` means the commit has no verdict: the run never started (no `scripts/ci` at that commit, a failed checkout, a PR head that conflicts with its base) or was stopped because the PR got a new head. It stays until a new commit or `--force`.
 - A conflicted PR: rebase it or merge the base in, and push. `run --pr N` refuses a conflicted head the same way the tick does and exits 1. `run --pr N --force` skips the conflict check and runs the head as it is; that is also how to rerun a head whose conflict went away because the base changed.
 - Red: read the PR comment or the run's log, reproduce with `./scripts/ci`, and fix the cause. `--force` reruns a sha that already has a verdict; use it only after fixing something outside the repo (a tool, the machine) or to run a conflicted head on purpose, never to fish for green.
 
