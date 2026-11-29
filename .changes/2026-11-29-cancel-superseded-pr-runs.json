@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "goal": "Stop spending CI time on a pull request commit that a newer push has replaced: cancel the superseded run of the validate workflow, for pull requests only (quality books question Q7, answered yes on 2026-11-29).",
+  "changed": [
+    ".github/workflows/validate.yml sets a concurrency group per pull request with cancel-in-progress true for pull_request events only. A run on main or on a schedule gets a group of its own (its run id), so it is never cancelled and never waits."
+  ],
+  "claims": [
+    {
+      "claim": "The quality books' audit-ci reads the validate workflow as cancel-in-progress pull_requests_only, where main reads none.",
+      "verdict": "VERIFIED",
+      "check": "quality.py audit-ci on main's copy of the file and on this commit",
+      "commit": "91a18f1",
+      "record": ".changes/2026-11-29-cancel-superseded-pr-runs/audit-ci.txt",
+      "remaining": "audit-ci reads the file; it does not run GitHub."
+    },
+    {
+      "claim": "A second push to a pull request cancels the first push's run, and a run on main is never cancelled.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "Nothing ran it: it needs two pushes to a pull request while a run is in progress, and a push to main. Watch the first pull request with two quick pushes after this merges, and the first two merges to main close together."
+    }
+  ],
+  "next": [
+    {
+      "item": "Compare lifecycle.billed_ms and lifecycle.runs for agent-kit in the weekly quality briefs before and after this merges",
+      "source": "quality books question Q7",
+      "why_now": "The brief for 2026-W48 has lifecycle.runs 201 and lifecycle.billed_ms 29482000 ms for agent-kit; the next briefs show whether billed time drops.",
+      "impact": "Shows whether cancelling saved anything. No credit for a drop in a week when the number of runs also changed."
+    }
+  ],
+  "release": {
+    "note": "A new push to a pull request now cancels the validate run of the commit it replaced. Runs on main are never cancelled."
+  }
+}
