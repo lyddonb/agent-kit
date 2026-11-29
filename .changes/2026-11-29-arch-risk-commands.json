@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "goal": "Let the Head of Architecture record every event in a risk's life through the script, so an unattended job and a weekly run never type a register row, and stop two writers from corrupting one books folder (agent-kit R54, second charter, first unit).",
+  "changed": [
+    "arch.py risk EVENT BOOKS (architecture 0.3.0): one subcommand per lifecycle event. It builds one row, judges the whole register with the same fold check uses, and appends only if the result is legal. --base REF judges as check --base does; --dry-run writes nothing.",
+    "survey and risk hold a lock file in the books folder while they write. A second writer exits 3 and writes nothing; a writer removes only the lock it created.",
+    "After two adversarial reviews: risk and check --base share one rubric lookup, a write that succeeded exits 0 even when its result line cannot be printed, and flags an event cannot use are refused.",
+    "bstack 0.68.1: beau-help's generated catalog lists the new command. ROADMAP.md: R54's status line."
+  ],
+  "claims": [
+    {
+      "claim": "Every risk command either is refused and leaves every books file byte-identical, or leaves books that pass check, and no sequence reaches closed without a receipt on that close row.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_arch_risk.py: a case per event, legal and illegal with the reason asserted, and a seeded property test over random command sequences",
+      "commit": "da66c75",
+      "record": ".changes/2026-11-29-arch-risk-commands/full-suite.txt",
+      "remaining": "Synthetic books. A dry run of observe and of a receiptless close against real private books also behaved; its output is private and not kept here."
+    },
+    {
+      "claim": "If risk --base REF exits 0 then check --base REF exits 0, including after a rubric row is edited or removed.",
+      "verdict": "VERIFIED",
+      "check": "BaseTests in tests/test_arch_risk.py, in real temporary git repositories; each failed before the fix",
+      "commit": "da66c75",
+      "record": ".changes/2026-11-29-arch-risk-commands/full-suite.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "While the lock is held, survey and risk write nothing and exit 3; the lock is removed after success and after a failure inside the write; a writer never removes a lock another writer created.",
+      "verdict": "VERIFIED",
+      "check": "LockTests in tests/test_arch_risk.py",
+      "commit": "da66c75",
+      "record": ".changes/2026-11-29-arch-risk-commands/full-suite.txt",
+      "remaining": "A killed writer leaves its lock, by design: the message says how to remove it. Two real processes racing for the lock were not run; the lock is an exclusive create."
+    },
+    {
+      "claim": "The whole suite passes on the branch.",
+      "verdict": "VERIFIED",
+      "check": "make unit under Python 3.12 with stdin closed",
+      "commit": "da66c75",
+      "record": ".changes/2026-11-29-arch-risk-commands/full-suite.txt",
+      "remaining": "Run before the last merge of main, which changed no file this branch tests; the three arch modules were rerun after it. With stdin left open and never closed, the suite stalls in a test that reads stdin; that is not from this change and is not found yet."
+    },
+    {
+      "claim": "A cell cannot carry a spreadsheet formula or a blank-looking receipt.",
+      "verdict": "UNCHECKED",
+      "check": "none: a reviewer showed three Unicode sign characters pass the first-character rule, and a receipt made of an invisible filler character closes a risk. Both rules predate this change and are left as they are.",
+      "commit": "da66c75",
+      "record": "",
+      "remaining": "Tighten text_problem and receipt() in their own change."
+    }
+  ],
+  "next": [
+    {
+      "item": "The daily survey job and the weekly run's steps",
+      "source": "ROADMAP.md R54, second charter",
+      "why_now": "The job needs the lock, and the weekly run needs these commands to record answers.",
+      "impact": "The role surveys every day and writes a weekly brief without a session being started for it."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml architecture@0.3.0"
+  }
+}
