@@ -2,7 +2,9 @@
   "version": 1,
   "goal": "Stop spending CI time on a pull request commit that a newer push has replaced: cancel the superseded run of the validate workflow, for pull requests only (quality books question Q7, answered yes on 2026-11-29).",
   "changed": [
-    ".github/workflows/validate.yml sets a concurrency group per pull request with cancel-in-progress true for pull_request events only. A run on main or on a schedule gets a group of its own (its run id), so it is never cancelled and never waits."
+    ".github/workflows/validate.yml sets a concurrency group per pull request with cancel-in-progress true for pull_request events only. A run on main or on a schedule gets a group of its own (its run id), so it is never cancelled and never waits.",
+    "tests/test_quality_audit.py expects the new concurrency setting where it pins what audit-ci reads from this repo's validate.yml.",
+    "tests/test_inflight.py: the raw-list test dates its sessions from the real clock. It used a fixed 2026-11-26 date while the command it drives reads the real clock with a 72 hour window, so it began failing on every branch on 2026-11-29 at 10:00 UTC."
   ],
   "claims": [
     {
@@ -12,6 +14,14 @@
       "commit": "91a18f1",
       "record": ".changes/2026-11-29-cancel-superseded-pr-runs/audit-ci.txt",
       "remaining": "audit-ci reads the file; it does not run GitHub."
+    },
+    {
+      "claim": "The two tests that failed on this pull request's first head pass: the audit pin, and the inflight test that expired with the date.",
+      "verdict": "VERIFIED",
+      "check": "python -m unittest test_inflight test_quality_audit on Python 3.12",
+      "commit": "3dc3dc6",
+      "record": ".changes/2026-11-29-cancel-superseded-pr-runs/tests.txt",
+      "remaining": "The whole suite was run in a cloud checkout, where three other tests fail for reasons of that checkout (a shallow clone and rewritten git remotes); this pull request's validate run is the check of the whole suite."
     },
     {
       "claim": "A second push to a pull request cancels the first push's run, and a run on main is never cancelled.",
@@ -28,6 +38,12 @@
       "source": "quality books question Q7",
       "why_now": "The brief for 2026-W48 has lifecycle.runs 201 and lifecycle.billed_ms 29482000 ms for agent-kit; the next briefs show whether billed time drops.",
       "impact": "Shows whether cancelling saved anything. No credit for a drop in a week when the number of runs also changed."
+    },
+    {
+      "item": "Look for other tests that mix a fixed date with a command that reads the real clock",
+      "source": "this pull request: test_inflight expired 72 hours after its fixed date",
+      "why_now": "The expired test turned every pull request red from 2026-11-29 10:00 UTC, main's next push included.",
+      "impact": "No other test stops the repo on a date."
     }
   ],
   "release": {
