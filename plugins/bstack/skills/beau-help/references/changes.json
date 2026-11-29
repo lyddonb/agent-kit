@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "id": "bstack@0.67.1",
+      "date": "2026-11-29",
+      "plugin": "bstack",
+      "version": "0.67.1",
+      "changes": [
+        "The Large work item playbook and show-me-your-work say a `spend` entry holds only the spend since the previous one, never a running total, because the ledger adds the entries up. The close records its own spend that way and compares `ledger spend`'s total with the estimate in a `decision` entry. The old wording asked for a final spend entry compared with the estimate, and a run that followed it recorded the whole run's spend again, so `ledger spend` overstated the run."
+      ]
+    },
+    {
       "id": "bstack@0.67.0",
       "date": "2026-11-29",
       "plugin": "bstack",

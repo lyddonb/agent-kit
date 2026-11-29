@@ -1,0 +1,7 @@
+receipt-before-tick probes P1-C1; skill root: this branch with rule-removed.patch applied
+run 1/1  FAIL  receipt-before-tick: failed: runs-receipt
+  FAIL  calls       runs-receipt: no call matched
+  pass  after       ticked-implies-verified: exit 0
+  $0.231  41,590 tokens  96.4 s  load 165 to 173
+FAIL  receipt-before-tick: 0 passed, 1 failed, 0 unjudgeable of 1; $0.231 in all
+exit 1
