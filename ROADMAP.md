@@ -1001,7 +1001,7 @@ conflicted on them after another release merged first.
 version in every pull request.
 
 ### R59. A clean worktree already merged reads as idle, not unknown
-**Done 2026-11-28** in bstack 0.65.2. A worktree's claimed files leave out any file whose content
+**Done 2026-11-28** in bstack 0.66.1. A worktree's claimed files leave out any file whose content
 the default branch held at its tip or, along its first-parent history, since the merge base, so a
 squash-merged branch and a merge of main stopped part way claim only what main never had. A
 worktree left with no files, or with no changes and a HEAD merged into the default branch (an
@@ -1010,7 +1010,7 @@ claims nothing. A fresh worktree on or behind main stays `unknown`, and so does 
 fast-forwarded into main, since its HEAD is on that chain like a fresh one's.
 
 ### R60. `inflight.py` says how many session rows it read
-**Done 2026-11-28** in bstack 0.65.2. The report's header prints "N session rows read, M live", or
+**Done 2026-11-28** in bstack 0.66.1. The report's header prints "N session rows read, M live", or
 says no session list was given, and `--json` carries both counts under `sessions`.
 
 ## P2

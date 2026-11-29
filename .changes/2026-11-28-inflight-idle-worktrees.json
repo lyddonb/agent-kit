@@ -4,7 +4,7 @@
   "changed": [
     "inflight.py leaves a file out of a worktree's claim when the default branch held that file's content at its tip or, along its first-parent history, since the merge base. A squash-merged branch and a merge of main stopped part way claim only what main never had.",
     "A worktree left with no files, or one with no changes whose HEAD was merged into the default branch (an ancestor off its first-parent chain), is listed under Idle worktrees with its idle hours and claims nothing. A fresh worktree on or behind main stays unknown.",
-    "The report's header prints \"N session rows read, M live\", or says no session list was given; --json gains idle and sessions. parallel-next's SKILL.md and ROADMAP.md (R59, R60) say so. bstack 0.65.2."
+    "The report's header prints \"N session rows read, M live\", or says no session list was given; --json gains idle and sessions. parallel-next's SKILL.md and ROADMAP.md (R59, R60) say so. bstack 0.66.1."
   ],
   "claims": [
     {
@@ -41,6 +41,6 @@
     }
   ],
   "release": {
-    "see": "changes.yaml bstack@0.65.2"
+    "see": "changes.yaml bstack@0.66.1"
   }
 }

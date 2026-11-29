@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "goal": "Local CI should stop being the thing a commit waits on: cut the time from commit to verdict on a machine whose one slot is busy most of the day, and show the cut on a replayed day of arrivals.",
+  "changed": [
+    "local_ci.py: a branch head whose tree already has a success status as another commit gets success without a run. A local note names the earlier commit; git confirms the trees are one and GitHub confirms the verdict. PR heads and --force always run.",
+    "local_ci.py: install writes a 120 s StartInterval (was 300) and ProcessType Standard (was Background with LowPriorityIO). --priority background and --interval keep the old behavior. An installed agent changes only on a reinstall.",
+    "local_ci.py: the tick's order is one function, turn, with the order unchanged.",
+    "replay.py (new): collect builds a day of arrivals from results.jsonl and the checkouts; replay runs them through v1, v2 and current (which calls local_ci.turn) and prints commit-to-verdict time over the commits every scheduler judged; sample prints a made-up day.",
+    "SKILL.md: the same-files rule, the install flags, and a section on measuring before changing the queue. bstack 0.66.0."
+  ],
+  "claims": [
+    {
+      "claim": "On the sample day, median commit to verdict falls from 10.2 minutes under the previous scheduler to 6.0 under this one, over the same commits, and run time falls from 449 to 373 minutes.",
+      "verdict": "VERIFIED",
+      "check": "replay.py replay on replay.py sample, four schedulers; SchedulerTest holds the comparison and SimulateTest checks the simulated queue against cases worked out by hand.",
+      "commit": "ddfb36f",
+      "record": ".changes/2026-11-28-local-ci-throughput/checks.txt",
+      "remaining": "The sample day is made up. The replay keeps recorded run times, leaves out commits that never ran, and treats a run typed by hand as a tick's. On a real day its v1 row came out shorter than the day measured, so rows compare with each other, not with the clock."
+    },
+    {
+      "claim": "A default branch head whose files already passed is not run again and gets success naming the earlier commit. Files that failed, a note with no success status behind it, a note naming a commit with other files, a PR head, and --force all run.",
+      "verdict": "VERIFIED",
+      "check": "SameFilesTest, end to end against a bare origin and a stub gh; five mutants caught. Read-only on a real day of a private repo's runs with real git and real GitHub statuses: reuse for every default-branch head whose tree had passed and for no other.",
+      "commit": "ddfb36f",
+      "record": ".changes/2026-11-28-local-ci-throughput/checks.txt",
+      "remaining": "No status was posted to GitHub by this code. A repo whose scripts/ci gives different answers for identical files (it reads the commit message or the clock) loses the second look on its default branch."
+    },
+    {
+      "claim": "install writes a 120 s tick at standard priority, and --priority background with --interval 300 writes the old plist.",
+      "verdict": "VERIFIED",
+      "check": "AgentPlistTest reads print-plist; one mutant caught.",
+      "commit": "ddfb36f",
+      "record": ".changes/2026-11-28-local-ci-throughput/checks.txt",
+      "remaining": "install itself was not run: it replaces a running agent."
+    },
+    {
+      "claim": "Standard priority makes runs under the agent markedly shorter on a machine busy with other work.",
+      "verdict": "INCONCLUSIVE",
+      "check": "Stand-ins only: one real CI run took several times longer under the installed agent than from a shell, and a fixed CPU job took over ten times longer under taskpolicy -b, three interleaved pairs on a loaded machine.",
+      "commit": "ddfb36f",
+      "record": ".changes/2026-11-28-local-ci-throughput/checks.txt",
+      "remaining": "launchd's Background type was not timed in isolation, and the two real runs were at different loads. After a reinstall, compare run times in results.jsonl before and after for the same suite."
+    },
+    {
+      "claim": "The quality books keep working when a default-branch head has a success status and no test record.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "Read from quality.py only: the week's push is the newest local run of a push, so a week whose merges all reused a verdict has none. Run the books' fetch after a week with reused heads."
+    }
+  ],
+  "next": [
+    {
+      "item": "Pull the checkout the agent runs from, then rerun install with the same --repo arguments to get the 120 s tick and standard priority, and compare a day of run times before and after.",
+      "source": "this change's After merge section",
+      "why_now": "Same-files reuse needs only the pull. The tick and the priority do nothing until the agent is reinstalled, and the priority claim is unproven until run times are compared.",
+      "impact": "Whoever pushes to a watched repo: verdicts arrive sooner. Whoever uses the machine: CI competes with their other work instead of yielding to it."
+    },
+    {
+      "item": "Time two runs at once on a quiet machine and replay with that --pair-rate before building more than one slot.",
+      "source": "inferred",
+      "why_now": "Not now: it was not measured, because the machine was too loaded for a clean pair, and a suite that already runs tests in parallel may gain nothing.",
+      "impact": "If two at once beat two in turn, a second slot shortens the wait on busy days. If not, the work is saved."
+    },
+    {
+      "item": "Take PRs from watched repos in turn instead of all of the first repo's before any of the second's.",
+      "source": "inferred",
+      "why_now": "Not now: on the sample day a second repo's PRs waited behind the first's, but on the real day replayed it changed nothing.",
+      "impact": "A lightly used repo next to a busy one would stop waiting behind it."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack@0.66.0"
+  }
+}

@@ -4,12 +4,12 @@ description: Run a repo's CI on this machine instead of GitHub-hosted runners an
 license: MIT
 metadata:
   author: lyddonb
-  version: "0.2.0"
+  version: "0.3.0"
 ---
 
 # Local CI
 
-`scripts/local_ci.py` runs a repo's `scripts/ci` at a commit in a throwaway worktree and posts the result to GitHub as the commit status `local-ci`, which the PR's checks list shows. A red run on a PR also writes one PR comment with the end of the log, edited in place on later runs. A launchd agent ticks every five minutes and runs the default branch head and every open PR head that has no finished `local-ci` status yet, one at a time, in the order under **The queue**.
+`scripts/local_ci.py` runs a repo's `scripts/ci` at a commit in a throwaway worktree and posts the result to GitHub as the commit status `local-ci`, which the PR's checks list shows. A red run on a PR also writes one PR comment with the end of the log, edited in place on later runs. A launchd agent ticks every two minutes and runs the default branch head and every open PR head that has no finished `local-ci` status yet, one at a time, in the order under **The queue**.
 
 ## Move a repo to local CI
 
@@ -55,6 +55,10 @@ python3 <this skill's folder>/scripts/local_ci.py uninstall
 
 Install from a checkout that stays put (the plist records the script's path and the current PATH). Logs: `~/Library/Logs/local-ci.log`, and one log per run under `~/Library/Caches/local-ci/logs/`.
 
+- `--interval SECONDS` (default 120) is how often the agent looks for work. A tick with nothing to run costs a few GitHub API calls per watched repo and one per open PR.
+- `--priority standard` (the default) runs CI like any command you start yourself. `--priority background` makes it yield the CPU and disk to everything else on the machine: on a machine that is busy with other work, a run can then take several times as long, and every commit behind it waits. Choose it only when CI must never slow down what you are doing.
+- An agent that is already installed keeps the interval and priority it was installed with. Rerun `install` to change them, and ask before you do: it replaces the running agent.
+
 ## The queue
 
 One job runs at a time on the machine. A tick reads the queue from GitHub again before each job, so a head pushed while it works takes its place in the same tick:
@@ -63,8 +67,25 @@ One job runs at a time on the machine. A tick reads the queue from GitHub again 
 2. Open PR heads, the oldest PR first (lowest number), repo by repo. A PR keeps its place when it is rebased, and no PR waits behind every PR opened after it. To run one PR now, use `run --pr N`: it goes next, whatever its number.
 
 - **A PR head that conflicts with its base is not run.** After the fetch, local_ci.py tries the merge with `git merge-tree` (git 2.38 or newer), not GitHub's `mergeable`, which is unknown for minutes after a push. A conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` and no run. That head is not looked at again; the rebased head runs. If git cannot try the merge, the head runs and a line says why.
+- **A default branch head whose files already passed is not run again.** When a PR that is up to date with its base merges, the merge commit has exactly the files of the PR head that just passed. local_ci.py remembers which commit passed for each tree. For a branch head it checks with git that the two commits have one tree, and with GitHub that the earlier commit's `local-ci` status is `success`. Then it posts `success` on the branch head with the description `same files as <sha>, which passed on <host>; not run again`, with no run and no test record. A merge whose base had moved has new files and runs. A PR head always runs, since a check can depend on the PR's commits. `run --branch NAME --force` runs the head whatever passed before.
 - **The tick gives up the slot after each job.** A `run` or `fallback` that is waiting goes next, after the job in progress. The tick then stops and the next tick goes on with the queue, so the slot can sit idle until that tick starts (at most one interval).
 - **A PR run whose PR gets a new head is stopped.** The remote is asked every 30 seconds. The old head's `pending` becomes the `error` status `stopped: the PR got a new head, which runs instead`, with no comment and no test record. In a tick, the new head runs in the same tick, after the PRs that tick has not run yet, so a PR that keeps moving cannot keep the slot from the others. A `run --pr N` that is stopped exits 1 and leaves the new head to the tick. A run on a branch (`run --branch`, the default branch head) always finishes: each of its verdicts says which commit broke the branch.
+
+## When commits wait too long
+
+Measure before changing anything. `replay.py`, next to `local_ci.py`, replays a day of this machine's runs through the queue and prints the time from commit to verdict under each scheduler, with the same arrivals and the same run times. It runs nothing and posts nothing.
+
+```bash
+python3 <this skill's folder>/scripts/replay.py collect --repo OWNER/NAME=CHECKOUT [--repo ...] --day YYYY-MM-DD > day.json
+python3 <this skill's folder>/scripts/replay.py replay day.json
+python3 <this skill's folder>/scripts/replay.py replay day.json --scheduler current --scheduler current+interval=60 --scheduler current+run_time_pct=50
+```
+
+- `v1` and `v2` are the queues of earlier versions and `current` is this version, using `local_ci.py`'s own ordering function. `+key=value` changes one thing: `interval`, `reuse_trees`, `workers`, `per_repo`, `run_time_pct`.
+- Read the run time first. If `scripts/ci` takes far longer under the agent than when you run it yourself, the agent's priority or other load on the machine is the limit, and no queue order fixes that.
+- More than one run at once helps only when two runs together finish sooner than one after the other. A test suite that already uses every core does not. Time two at once on the machine and pass the result as `--pair-rate` before you believe a `workers=2` row.
+- The replay leaves out commits that were replaced before they ran, and treats a `run` typed by hand as if the tick had found the commit, so its `v1` row comes out shorter than the day really was. Compare rows with each other, not with the clock.
+- `replay.py sample` prints a made-up day to try it on.
 
 ## On a PR in a local-CI repo
 
