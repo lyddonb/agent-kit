@@ -1,6 +1,15 @@
 {
   "entries": [
     {
+      "id": "bstack@0.68.0",
+      "date": "2026-11-29",
+      "plugin": "bstack",
+      "version": "0.68.0",
+      "changes": [
+        "A new PreToolUse hook, `push-gate`, catches a `git push` that would update the remote's default branch. It works out the destination from git's own rules in the folder the push runs in (`cd` and `-C` included), so `git push -u origin <branch>` on a branch that tracks `origin/main` under `push.default=tracking` is caught too. That is the shape of the agent pushes that reached main by mistake, and the docs telling agents to name the branch didn't prevent them. In `enforce` it asks you, naming the branch, instead of denying, so a push to main you asked for still goes through on your click. It observes unless your policy sets `push-gate: enforce`."
+      ]
+    },
+    {
       "id": "bstack@0.67.1",
       "date": "2026-11-29",
       "plugin": "bstack",
