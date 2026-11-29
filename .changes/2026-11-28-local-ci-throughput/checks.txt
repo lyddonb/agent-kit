@@ -1,0 +1,39 @@
+The sample day (replay.py sample: made up, the same every time) through each scheduler:
+
+  $ python3 plugins/bstack/skills/local-ci/scripts/replay.py sample > day.json
+  $ python3 plugins/bstack/skills/local-ci/scripts/replay.py replay day.json --scheduler v1 --scheduler v2 --scheduler v2+reuse_trees=1 --scheduler current
+
+  108 arrivals, 78 with a verdict under every scheduler shown; commit to verdict for those, in minutes, median / p90 / max
+  scheduler                                    all          PR heads    default branch   ran stopped reused never ran
+  v1                             11.9 / 36.9 / 69.9 13.2 / 46.3 / 69.9 10.2 / 24.1 / 36.9  426m       0      0        21
+  v2                             10.2 / 33.3 / 154.2 10.5 / 68.0 / 154.2 6.8 / 14.6 / 19.9  449m       3      0        13
+  v2+reuse_trees=1               7.1 / 26.3 / 137.2 10.4 / 66.9 / 137.2 4.2 / 11.7 / 14.5  382m       1     15        11
+  current                        6.0 / 25.0 / 137.2 8.0 / 56.5 / 137.2 2.5 / 11.8 / 14.5  373m       2     16        12
+
+  v1 is the first scheduler, v2 the one before this change, current this change (reuse and a 120 s tick).
+  Median commit to verdict, v2 to current: 10.2 to 6.0 minutes. Run time: 449 to 373 minutes.
+  The priority change is not in these rows: the replay keeps every run's recorded time.
+
+Tests, each driving the real local_ci.py against a bare origin and a stub gh (tests/test_local_ci.py),
+or the replay against cases worked out by hand (tests/test_local_ci_replay.py):
+
+  python3 -m unittest tests.test_local_ci tests.test_local_ci_replay on Python 3.9: OK
+  make test (check, validate, unit): OK
+  make versions: OK
+
+Mutants of local_ci.py, each run against SameFilesTest and AgentPlistTest:
+  caught: never reuse (the script as it was) -> SameFilesTest.test_a_merged_pr_that_passed_is_not_run_again_on_the_default_branch
+  caught: trust the note without the status on GitHub -> SameFilesTest.test_a_note_proves_nothing_without_a_success_status_on_github
+  caught: trust the note without comparing trees -> SameFilesTest.test_a_note_that_names_a_commit_with_other_files_proves_nothing
+  caught: reuse for PR heads too -> SameFilesTest.test_a_pr_head_always_runs
+  caught: reuse under --force -> SameFilesTest.test_force_runs_the_head_whatever_passed_before
+  caught: background priority as the default -> AgentPlistTest.test_the_agent_ticks_every_two_minutes_at_standard_priority
+
+Read-only on a real machine's day of runs (a private repo; nothing posted): passed_with_same_tree, with real git
+and real GitHub statuses, returned an earlier commit for every default-branch head whose tree had already
+passed, and for no other: pass.
+
+Priority, by stand-in only: one CI run of a real suite took several times longer under the installed agent
+than run directly from a shell, and a fixed 10-process CPU job took over ten times longer under
+`taskpolicy -b` than without it, three interleaved pairs on a loaded machine. launchd's Background
+type itself was not timed in isolation.

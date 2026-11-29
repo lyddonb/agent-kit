@@ -22,10 +22,15 @@ seconds) and the old head's `pending` becomes `error`; its new head runs after t
 has not yet run. A branch run always finishes. The tick gives up the machine's one slot after each job, and stops when a `run`
 or `fallback` is waiting for it, so that command goes next and the next tick goes on with the queue.
 
+Same files. A branch head whose tree is the tree of a commit that already has a `success` status
+(a merge of a PR that was up to date with its base) is not run again: it gets `success` with a
+description naming that commit. A PR head always runs, and so does everything under --force.
+replay.py, next to this file, replays a day of results.jsonl through the queue.
+
 Usage:
   local_ci.py tick    --repo OWNER/NAME=CHECKOUT [--repo ...]   # every open PR head and the default branch head
   local_ci.py run     --repo OWNER/NAME=CHECKOUT (--pr N | --branch NAME) [--force]
-  local_ci.py install --repo OWNER/NAME=CHECKOUT [--repo ...] [--interval SECONDS]   # launchd agent, macOS
+  local_ci.py install --repo OWNER/NAME=CHECKOUT [--repo ...] [--interval SECONDS] [--priority standard|background]   # launchd agent, macOS
   local_ci.py uninstall | status | print-plist --repo ...
   local_ci.py fallback --repo OWNER/NAME=CHECKOUT (--pr N | --branch NAME) [--job NAME ...] [--dry-run]
 
@@ -74,7 +79,7 @@ import stat
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -87,6 +92,9 @@ LABEL = "dev.agent-kit.local-ci"
 LOG_TAIL_LINES = 80
 COMMENT_LIMIT = 60000
 DESCRIPTION_LIMIT = 140
+DEFAULT_INTERVAL = 120
+PRIORITIES = {"standard": {"ProcessType": "Standard"},
+              "background": {"ProcessType": "Background", "LowPriorityIO": True}}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -170,8 +178,8 @@ def discover(repo: Repo) -> List[Job]:
 
 
 def queue(repos: List[Repo], unreadable: set) -> List[Job]:
-    """The tick's order: every repo's default branch head, then every PR head. A repo GitHub
-    would not list is named once, added to `unreadable`, and left out for the rest of the tick."""
+    """Every watched repo's jobs, repo by repo. A repo GitHub would not list is named once, added
+    to `unreadable`, and left out for the rest of the tick."""
     jobs: List[Job] = []
     for repo in repos:
         if repo.github in unreadable:
@@ -181,7 +189,14 @@ def queue(repos: List[Repo], unreadable: set) -> List[Job]:
         except GhError as e:
             print(f"{repo.github}: {e}", file=sys.stderr)
             unreadable.add(repo.github)
-    return sorted(jobs, key=lambda job: job.pr is not None)
+    return jobs
+
+
+def turn(jobs: list, started: dict) -> list:
+    """The order a tick takes `jobs` in: default branch heads, then PR heads, a PR this tick has
+    run fewer times before one it has run more. Otherwise the order given is kept. `started`
+    counts this tick's runs per (repo, PR). replay.py replays a day's arrivals through this."""
+    return sorted(jobs, key=lambda job: (job.pr is not None, started.get((job.repo.github, job.pr), 0)))
 
 
 def conflicts(job: Job) -> bool:
@@ -279,6 +294,37 @@ def utc_stamp() -> str:
 def records_dir(repo: Repo) -> Path:
     """Runs kept for publishing, as <sha>/<started>/. scripts/ci is never pointed here."""
     return state_dir() / "records" / repo.github.replace("/", "__")
+
+
+def passed_note(repo: Repo, tree: str) -> Path:
+    """Names a commit of this repo whose tree is `tree` and whose run passed here."""
+    return state_dir() / "passed" / repo.github.replace("/", "__") / tree
+
+
+def note_pass(job: Job) -> None:
+    try:
+        note = passed_note(job.repo, git(job.repo.checkout, "rev-parse", f"{job.sha}^{{tree}}"))
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(job.sha + "\n")
+    except (OSError, RuntimeError) as e:
+        print(f"{job.label}: pass not noted for reuse: {e}", file=sys.stderr)
+
+
+def passed_with_same_tree(job: Job) -> Optional[str]:
+    """Another commit with exactly this commit's files that has a `success` status on GitHub, or
+    None. The note only says where to look: git confirms the two trees are one and GitHub
+    confirms the verdict, so a note nobody should have written proves nothing."""
+    try:
+        tree = git(job.repo.checkout, "rev-parse", f"{job.sha}^{{tree}}")
+        earlier = passed_note(job.repo, tree).read_text().strip()
+        if not _SHA.fullmatch(earlier) or earlier == job.sha:
+            return None
+        if git(job.repo.checkout, "rev-parse", f"{earlier}^{{tree}}") != tree:
+            return None
+        latest = latest_status(replace(job, sha=earlier))
+    except (OSError, RuntimeError):
+        return None
+    return earlier if latest is not None and latest["state"] == "success" else None
 
 
 def scratch_dir(repo: Repo, sha: str) -> Path:
@@ -466,9 +512,10 @@ def report(job: Job, state: str, description: str, log: Optional[Path]) -> None:
             "description": description, "log": str(log or "")})
 
 
-def run_job(job: Job, timeout: int, check_conflicts: bool = True) -> str:
+def run_job(job: Job, timeout: int, force: bool = False) -> str:
     """Run one job and post its result. Returns the final state, with the reason in brackets when
-    the head got no verdict."""
+    the head got no verdict. Unless `force`, a conflicted PR head is not run, and a branch head
+    whose files already passed as another commit takes that verdict without a run."""
     work = state_dir() / "work" / job.repo.github.replace("/", "__") / job.sha
     logs = state_dir() / "logs" / job.repo.github.replace("/", "__")
     logs.mkdir(parents=True, exist_ok=True)
@@ -484,10 +531,15 @@ def run_job(job: Job, timeout: int, check_conflicts: bool = True) -> str:
     fetched = git(job.repo.checkout, "rev-parse", "refs/local-ci/head")
     if fetched != job.sha:
         return "superseded"
-    if check_conflicts and job.pr is not None and conflicts(job):
+    if not force and job.pr is not None and conflicts(job):
         description = f"not run: conflicts with {job.base}; rebase and the new head runs"
         report(job, "error", description, None)
         return f"error ({description})"
+    earlier = None if force or job.pr is not None else passed_with_same_tree(job)
+    if earlier is not None:
+        report(job, "success", f"same files as {earlier[:7]}, which passed on {host_name()}; not run again", None)
+        print(f"{job.label}: same files as {earlier[:7]}, which passed; not run again")
+        return "success"
     post_status(job, "pending", f"running on {host_name()}")
     state, description = "error", ""
     try:
@@ -530,6 +582,7 @@ def run_job(job: Job, timeout: int, check_conflicts: bool = True) -> str:
         elapsed = took(time.monotonic() - started)
         if code == 0:
             state, description = "success", f"passed in {elapsed} on {host_name()}"
+            note_pass(job)
         elif code is None:
             state, description = "failure", f"timed out after {took(timeout)} on {host_name()}"
         else:
@@ -575,9 +628,7 @@ def next_job(repos: List[Repo], timeout: int, unreadable: set, examined: set,
     jobs could not be read on the way. `started` counts the runs this tick gave each PR: a PR
     with fewer goes first, so one whose head keeps moving cannot keep the slot from the others."""
     bad = 0
-    turn = sorted(queue(repos, unreadable),
-                  key=lambda job: (job.pr is not None, started.get((job.repo.github, job.pr), 0)))
-    for job in turn:
+    for job in turn(queue(repos, unreadable), started):
         key = (job.repo.github, job.sha)
         if key in examined:
             continue
@@ -638,7 +689,7 @@ def cmd_run(job: Job, timeout: int, force: bool) -> int:
         found = existing()
         if found is not None:
             return found
-        state = run_job(job, timeout, check_conflicts=not force)
+        state = run_job(job, timeout, force=force)
         print(f"{job.label}: {state}")
         publish_quietly(job.repo)
         return 0 if state == "success" else 1
@@ -821,7 +872,7 @@ def run_fallback(repo: Repo, pr: Optional[int], branch: Optional[str], only: Lis
     return worst
 
 
-def plist(repos: List[Repo], interval: int, timeout: int) -> bytes:
+def plist(repos: List[Repo], interval: int, timeout: int, priority: str = "standard") -> bytes:
     args = [sys.executable, str(Path(__file__).resolve()), "tick", "--timeout", str(timeout)]
     for r in repos:
         args += ["--repo", f"{r.github}={r.checkout}"]
@@ -830,7 +881,7 @@ def plist(repos: List[Repo], interval: int, timeout: int) -> bytes:
         "Label": LABEL, "ProgramArguments": args, "StartInterval": interval,
         "RunAtLoad": True, "StandardOutPath": log, "StandardErrorPath": log,
         "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/bin:/bin")},
-        "ProcessType": "Background", "LowPriorityIO": True,
+        **PRIORITIES[priority],
     })
 
 
@@ -842,19 +893,20 @@ def launchctl(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["launchctl", *args], capture_output=True, text=True)
 
 
-def cmd_install(repos: List[Repo], interval: int, timeout: int) -> int:
+def cmd_install(repos: List[Repo], interval: int, timeout: int, priority: str) -> int:
     for r in repos:
         git(r.checkout, "remote", "get-url", "origin")
     path = plist_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     domain = f"gui/{os.getuid()}"
     launchctl("bootout", f"{domain}/{LABEL}")
-    path.write_bytes(plist(repos, interval, timeout))
+    path.write_bytes(plist(repos, interval, timeout, priority))
     p = launchctl("bootstrap", domain, str(path))
     if p.returncode != 0:
         print(f"launchctl bootstrap failed: {p.stderr.strip()}", file=sys.stderr)
         return 1
-    print(f"installed {path}: ticks every {interval}s for {', '.join(r.github for r in repos)}")
+    print(f"installed {path}: ticks every {interval}s at {priority} priority for "
+          f"{', '.join(r.github for r in repos)}")
     return 0
 
 
@@ -890,7 +942,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--checker-ref", help="fallback: take scripts/fallback from this ref instead of "
                     "the base branch (only to try a fallback script before it merges)")
     ap.add_argument("--timeout", type=int, default=1800)
-    ap.add_argument("--interval", type=int, default=300)
+    ap.add_argument("--interval", type=int, default=DEFAULT_INTERVAL)
+    ap.add_argument("--priority", choices=sorted(PRIORITIES), default="standard",
+                    help="install: `background` yields the CPU to everything else on the machine, "
+                    "so a run can take several times as long while other work is going on")
     a = ap.parse_args(argv)
     if a.command in ("tick", "install", "print-plist", "run", "fallback") and not a.repo:
         ap.error(f"{a.command} needs at least one --repo OWNER/NAME=CHECKOUT")
@@ -907,9 +962,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return cmd_fallback(a.repo[0], a.pr, a.branch, a.job, a.timeout, a.dry_run, a.force,
                             a.checker_ref)
     if a.command == "install":
-        return cmd_install(a.repo, a.interval, a.timeout)
+        return cmd_install(a.repo, a.interval, a.timeout, a.priority)
     if a.command == "print-plist":
-        sys.stdout.write(plist(a.repo, a.interval, a.timeout).decode())
+        sys.stdout.write(plist(a.repo, a.interval, a.timeout, a.priority).decode())
         return 0
     if a.command == "uninstall":
         return cmd_uninstall()
