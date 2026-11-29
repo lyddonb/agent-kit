@@ -3,6 +3,11 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.67.0 (2026-11-29)
+
+- parallel-next's new `roadmap.py` prints every open item in your repos' `ROADMAP.md` files in one pass: id, priority, status, trigger and Depends on text as written, plus the merged pull requests whose title or branch names the id. It reads each roadmap from the remote default branch and marks an item done only on an explicit marker (`**Done DATE**`, a `— Done` heading, or a status that starts with Done), so a ranking no longer greps each roadmap by hand or mistakes a done item for an open one. Step 2.2 runs it.
+- Try: `/parallel-next`
+
 ## bstack 0.66.1 (2026-11-28)
 
 - parallel-next's `inflight.py` no longer turns a leftover worktree into a false claim. A file whose content the default branch already holds is not claimed, so a squash-merged branch or a merge of main stopped part way claims only what main lacks. A worktree whose work all landed is listed under Idle worktrees with its idle hours and claims nothing.

@@ -958,26 +958,15 @@ missing or unknown keys, and the key list. parallel-next step 1.3 says to pass `
 output as it is.
 
 ### R51. One command reads every roadmap's open items
-**What:** `parallel-next/scripts/roadmap.py PATHS` prints each open item in each repo's
-`ROADMAP.md`: its id, priority, status line, trigger line ("Prioritize when", "Opens when",
-"Starts when") and its "Depends on" text, plus each phase or milestone table's open rows. The
-ranking steps in the workspace `AGENTS.md` and parallel-next step 2.2 read its output instead of
-grepping five files.
-**Where:** a script beside `inflight.py`, tests on fixture roadmaps in each repo's format.
-**Depends on:** nothing.
-**Playbook:** Feature.
-**Done when:** on the five workspace roadmaps it lists every item a hand read finds open and
-none it finds done, across agent-kit's `**Done DATE.**`, agentfiles' `— Done` headings,
-agent-ledger's milestone table and finances' unit tables.
-The reader also lists the merged pull requests whose title or branch names each open item's id,
-so the ranking reads that evidence without a separate `gh` search.
-**Why not done:** found 2026-11-27. A one-pass awk filter for open items missed because each
-repo marks done differently, and the ranking re-read about 23 ids one by one. Seen again
-2026-11-27 in a parallel-next run: about a dozen grep and sed passes over the five roadmaps with
-guessed line ranges, and `gh pr list --search R50` returned only the pull request that added the
-item, which says nothing about whether it is done.
-**Prioritize when:** the next what's-next ranking that misreads a roadmap's status, or before
-parallel-next runs on more than five repos.
+**Done 2026-11-29** in bstack 0.67.0. `parallel-next/scripts/roadmap.py PATHS` reads each repo's
+`ROADMAP.md` from its remote default branch and prints every open item (entries under `###`
+headings and rows of tables with a Status, Opens when or Starts when column) with its id,
+priority, status, trigger and Depends on text as written, the merged pull requests whose title or
+branch names its id, and the done ids in one line. It marks an item done only on an explicit
+marker: `**Done DATE**`, a `— Done` heading, or a status or table cell that starts with "Done".
+Parallel-next step 2.2 runs it, and the workspace `AGENTS.md` ranking reads it in a paired pull
+request. On the six workspace roadmaps it matched a hand read on every item but one: a phase row
+whose cell says "Built" where the others say "Done" is listed as open, with its text.
 
 ### R58. A repo declares the files every release rewrites as hot
 **What:** `inflight.py`'s hot files are the union of a repo's declared always-hot files and the
