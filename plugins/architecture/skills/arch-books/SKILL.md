@@ -39,7 +39,7 @@ The states, the move each event makes and what each event must carry are in [ref
 uv run --python 3.12 <skill dir>/scripts/arch.py check BOOKS [--base REF] [--projects FILE]
 uv run --python 3.12 <skill dir>/scripts/arch.py summary BOOKS [--json]
 uv run --python 3.12 <skill dir>/scripts/arch.py survey BOOKS --projects FILE --owner LOGIN [--dry-run]
-uv run --python 3.12 <skill dir>/scripts/arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME] [--evidence TEXT] [--question Q7] [--note TEXT] [--dry-run]
+uv run --python 3.12 <skill dir>/scripts/arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME] [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N] [--base REF] [--dry-run]
 ```
 
 It needs Python 3.10 or later and the standard library only; any such Python works if uv is not installed.
@@ -52,11 +52,11 @@ Run `check` after every row you add. Each problem prints as `file:line: message`
 
 ## Record an event
 
-`risk EVENT BOOKS` appends one row for one event in a risk's life, dated today (UTC), and writes only when the whole register still passes `check`. Otherwise it prints the problems, exits 1 and changes no file. `--id` names the risk and is required for every event but `observe`, which takes the next free id and prints `added A13 observe`. `open` takes its scores from `rubric.csv` and refuses score flags. `rescore` takes `--consequence`, `--likelihood` and `--detection` and needs `--question`. `close` needs `--evidence` starting `receipt:`. `--dry-run` prints the row and writes nothing. The command for each move is in [references/risk-lifecycle.md](references/risk-lifecycle.md). Exit 0 is ok, 1 is a row the register refuses (or a held lock) and 2 is a bad argument or unusable books.
+`risk EVENT BOOKS` appends one row for one event in a risk's life, dated today (UTC), and writes only when the whole register still passes `check`. Otherwise it prints the problems, exits 1 and changes no file. `--id` names the risk and is required for every event but `observe`, which takes the next free id and prints `added A13 observe`. `open` takes its scores from `rubric.csv` and refuses score flags. `rescore` takes `--consequence`, `--likelihood` and `--detection` and needs `--question`. `close` needs `--evidence` starting `receipt:`. `--dry-run` prints the row and writes nothing. The command for each move is in [references/risk-lifecycle.md](references/risk-lifecycle.md). `--base REF` means what it does on `check`: rows at REF are not judged again, a new row is judged by the rubric at REF, and `open` takes its scores from that same rubric, so a row `risk` writes passes `check --base REF`. `--component` and `--failure-mode` belong to `observe`; any other event refuses them with exit 2. Exit 0 is ok, 1 is a row the register refuses, 2 is a bad argument or unusable books and 3 is a held lock (retry later).
 
 ## The books lock
 
-`survey` and `risk` (not with `--dry-run`) create `BOOKS/.arch.lock` before they read and remove it when they finish, even on an error. A second writer exits 1, names the file, the pid and its age in seconds, and writes nothing. A lock is never broken automatically; if no writer is running, remove it by hand. `check`, `summary` and every `--dry-run` ignore it. Add `.arch.lock` to the books repo's `.gitignore`. See [references/survey.md](references/survey.md).
+`survey` and `risk` (not with `--dry-run`) create `BOOKS/.arch.lock` before they read and remove it when they exit normally or raise; a killed writer leaves it, and the next writer's message says how to remove it. A second writer exits 3, names the file, the pid and its age in seconds, and writes nothing. A lock is never broken automatically; if no writer is running, remove it by hand. `check`, `summary` and every `--dry-run` ignore it. Add `.arch.lock` to the books repo's `.gitignore`. See [references/survey.md](references/survey.md).
 
 ## Survey
 

@@ -7,9 +7,10 @@
         [--tasks-dir DIR] [--home DIR] [--window-days N] [--dry-run]
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
         [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
-        [--dry-run]
+        [--base REF] [--dry-run]
 
-Exit 0 when clean, 1 when the books have problems, 2 when an input is missing or unusable.
+Exit 0 when clean, 1 when the books have problems, 2 when an input is missing or unusable,
+3 when another writer holds the books lock (retry later).
 Python 3.10 or later, standard library only, no network.
 """
 from __future__ import annotations
@@ -286,6 +287,10 @@ def parse_scores(cells: dict) -> tuple[tuple | None, list[str]]:
     return tuple(int(value) for value in given), []
 
 
+def expected_scores(rubric: dict, view: BaseView | None, failure_mode: str) -> tuple | None:
+    return ((view.rubric if view else None) or {}).get(failure_mode, rubric.get(failure_mode))
+
+
 def fold(rows: list[Row], rubric: dict, view: BaseView | None = None) -> tuple[dict, list[Problem]]:
     view = view or BaseView()
     problems: list[Problem] = []
@@ -341,7 +346,7 @@ def fold(rows: list[Row], rubric: dict, view: BaseView | None = None) -> tuple[d
         if event in SCORED_EVENTS:
             if scores is None and not score_issues:
                 report(f"{event} needs consequence, likelihood and detection")
-            expected = (view.rubric or {}).get(failure_mode, rubric.get(failure_mode))
+            expected = expected_scores(rubric, view, failure_mode)
             if event == "open" and row.line > view.old_lines and scores is not None and expected is not None and scores != expected:
                 report(f"open scores must equal the {RUBRIC} row for {failure_mode}")
         elif scores is not None or any(cells[column] for column in SCORE_COLUMNS):
@@ -920,7 +925,7 @@ def write_atomic(root: Path, name: str, data: bytes, expected: bytes | None) -> 
     if read_file(root, name, False) != expected:
         raise Unusable(f"{path} changed since it was read; nothing more was written")
     if len(data) > MAX_FILE_BYTES:
-        raise Unusable(f"the survey would write {path} at {len(data)} bytes, over the {MAX_FILE_BYTES} byte limit")
+        raise Unusable(f"arch.py would write {path} at {len(data)} bytes, over the {MAX_FILE_BYTES} byte limit")
     try:
         mode = stat.S_IMODE(os.lstat(path).st_mode)
     except FileNotFoundError:
@@ -1006,8 +1011,7 @@ def inspect_books(files: BookFiles, view: BaseView | None = None, project_ids: s
     return Inspection(risks, rubric, len(rows), all_problems, latest, systems)
 
 
-def load(books_dir: str, base: str | None = None, project_ids: set | None = None) -> Inspection:
-    files = read_books(books_dir)
+def judge(books_dir: str, files: BookFiles, base: str | None = None, project_ids: set | None = None) -> tuple[Inspection, BaseView]:
     view = BaseView()
     base_problems: list[Problem] = []
     if base is not None:
@@ -1022,7 +1026,11 @@ def load(books_dir: str, base: str | None = None, project_ids: set | None = None
                 base_problems += append_only_problems(base, OBSERVATIONS, shown.get(OBSERVATIONS), files.observations or b"")
     inspection = inspect_books(files, view, project_ids)
     inspection.problems += base_problems
-    return inspection
+    return inspection, view
+
+
+def load(books_dir: str, base: str | None = None, project_ids: set | None = None) -> Inspection:
+    return judge(books_dir, read_books(books_dir), base, project_ids)[0]
 
 
 def risk_record(risk: Risk) -> dict:
@@ -1713,6 +1721,18 @@ class LockHeld(Exception):
     pass
 
 
+LOCK_HELD = 3
+
+
+def emit(text: str) -> None:
+    try:
+        if sys.stdout is not None:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+    except (ValueError, OSError):
+        pass
+
+
 def lock_holder(path: Path) -> str:
     data = read_small(path, 200)
     parts = (data or b"").decode("utf-8", "replace").split()
@@ -1744,13 +1764,23 @@ def books_lock(books_dir: str) -> Iterator[None]:
                        f"so nothing was written. If no writer is running, remove it by hand: rm {path}") from error
     except OSError as error:
         raise Unusable(f"cannot create {path}: {error.strerror or error}") from error
+    made = os.fstat(descriptor)
     try:
         with os.fdopen(descriptor, "w") as handle:
             handle.write(f"{os.getpid()} {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
         yield
     finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(path)
+        try:
+            now = os.lstat(path)
+        except FileNotFoundError:
+            now = None
+        if now is None:
+            print(f"arch.py: {path} was removed while this writer ran", file=sys.stderr)
+        elif (now.st_dev, now.st_ino) == (made.st_dev, made.st_ino):
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+        else:
+            print(f"arch.py: {path} was replaced while this writer ran; it was left alone", file=sys.stderr)
 
 
 def cmd_survey(args: argparse.Namespace) -> int:
@@ -1763,11 +1793,11 @@ def cmd_survey(args: argparse.Namespace) -> int:
             code, text = run_survey(args, home)
     except LockHeld as error:
         print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
-        return 1
+        return LOCK_HELD
     except Unusable as error:
         print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
         return 2
-    sys.stdout.write(text)
+    emit(text)
     return code
 
 
@@ -1776,7 +1806,11 @@ def next_risk_id(rows: list[Row]) -> str:
     return f"A{max(taken, default=0) + 1}"
 
 
-def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection) -> dict:
+def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection, view: BaseView) -> dict:
+    if args.event != "observe":
+        for flag, value in (("--component", args.component), ("--failure-mode", args.failure_mode)):
+            if value:
+                raise Unusable(f"{flag} belongs to observe; {args.event} takes the risk's own from its observe row")
     cells = {column: "" for column in RISK_COLUMNS}
     scores = {column: getattr(args, column) or "" for column in SCORE_COLUMNS}
     if args.event == "observe":
@@ -1791,7 +1825,7 @@ def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection)
         if any(scores.values()):
             raise Unusable("open takes its scores from rubric.csv; do not pass --consequence, --likelihood or --detection")
         known = inspection.risks.get(args.id)
-        expected = inspection.rubric.get(known.failure_mode) if known is not None else None
+        expected = expected_scores(inspection.rubric, view, known.failure_mode) if known is not None else None
         if expected is not None:
             scores = dict(zip(SCORE_COLUMNS, (str(value) for value in expected)))
     cells.update(scores)
@@ -1803,11 +1837,11 @@ def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection)
 
 def run_risk(args: argparse.Namespace) -> tuple[int, str]:
     files = read_books(args.books)
-    inspection = inspect_books(files)
-    cells = risk_row(args, files, inspection)
+    inspection, view = judge(args.books, files, args.base)
+    cells = risk_row(args, files, inspection, view)
     added = csv_bytes(RISK_COLUMNS, [cells])
     changed = BookFiles(files.risks + added, files.rubric, files.observations, files.systems)
-    after = inspect_books(changed)
+    after = judge(args.books, changed, args.base)[0]
     if after.problems:
         out = "".join(f"{problem}\n" for problem in after.problems)
         return 1, out + f"{len(after.problems)} problems; the row was not added and no file changed\n"
@@ -1827,11 +1861,11 @@ def cmd_risk(args: argparse.Namespace) -> int:
             code, text = run_risk(args)
     except LockHeld as error:
         print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
-        return 1
+        return LOCK_HELD
     except Unusable as error:
         print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
         return 2
-    sys.stdout.write(text)
+    emit(text)
     return code
 
 
@@ -1862,14 +1896,15 @@ def main(argv: list[str] | None = None) -> int:
     risk.add_argument("event", choices=EVENTS)
     risk.add_argument("books", metavar="BOOKS")
     risk.add_argument("--id", metavar="A12", help="the risk; required for every event but observe, which takes the next free id")
-    risk.add_argument("--component", metavar="NAME", help="observe only")
-    risk.add_argument("--failure-mode", metavar="NAME", help="observe only; must be in rubric.csv")
+    risk.add_argument("--component", metavar="NAME", help="observe only; any other event refuses it (exit 2)")
+    risk.add_argument("--failure-mode", metavar="NAME", help="observe only, and must be in rubric.csv; any other event refuses it (exit 2)")
     risk.add_argument("--evidence", metavar="TEXT")
     risk.add_argument("--question", metavar="Q7")
     risk.add_argument("--note", metavar="TEXT")
     risk.add_argument("--consequence", metavar="N", help="rescore only, 1 to 4")
     risk.add_argument("--likelihood", metavar="N", help="rescore only, 1 to 4")
     risk.add_argument("--detection", metavar="N", help="rescore only, 1 to 4")
+    risk.add_argument("--base", metavar="REF", help="judge as check --base REF does: rows at REF are not re-judged, new rows use the rubric at REF")
     risk.add_argument("--dry-run", action="store_true", help="print the row it would add and write nothing")
     risk.set_defaults(func=cmd_risk)
     args = parser.parse_args(argv)

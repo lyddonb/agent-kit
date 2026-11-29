@@ -113,9 +113,9 @@ A risk's state is a fold over its rows in `risks.csv`, in file order, starting f
 | close | none | required, starts with `receipt:` | none |
 | reopen | none | required | none |
 
-`observe` also carries component and failure_mode. Every later row for the risk leaves both empty or repeats them. Both match `[a-z0-9][a-z0-9-]*` and are at most 64 characters, as does each failure_mode in the rubric.
+`observe` also carries component and failure_mode. Every later row for the risk leaves both empty or repeats them; `arch.py risk` refuses the flags on every event but `observe`. Both match `[a-z0-9][a-z0-9-]*` and are at most 64 characters, as does each failure_mode in the rubric.
 
-A question id is `Q` and digits. A human's answer (`rescore`, `accept`, `decline`) always names the question it answers, so each decision traces to a question in the books.
+A question id is `Q` then a number with no leading zero, like `Q7`. A human's answer (`rescore`, `accept`, `decline`) always names the question it answers, so each decision traces to a question in the books.
 
 Every cell is plain text: no control, format, private-use, surrogate or line-separator character (Unicode categories Cc, Cf, Co, Cs, Zl, Zp), no leading or trailing whitespace, no first character `=`, `+`, `-` or `@`, and at most 1000 characters. A date more than one day after today's UTC date is in the future and fails.
 
