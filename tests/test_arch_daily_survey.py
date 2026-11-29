@@ -920,9 +920,7 @@ class ScriptText(unittest.TestCase):
                 if re.search(r"(^|[\s(;|&`])git (-[cC]\b|clone|checkout|rev-parse|status|add|commit|push|diff|rev-list|merge-base|config|fetch|log|for-each-ref)", line)]
         self.assertEqual(len(bare), 1, f"git is spelled out in one function only: {bare}")
         self.assertIn("-c core.hooksPath=/dev/null", bare[0])
-        for line in self.code.splitlines():
-            if "gh repo clone" in line:
-                self.assertIn("GIT_CONFIG_GLOBAL=/dev/null", line, "gh's own clone runs git too")
+        self.assertNotIn("gh repo clone", self.code, "the clone goes through the same function, not through gh's own git")
 
     def test_uv_runs_without_reading_any_configuration_and_from_outside_the_clone(self):
         self.assertIn("uv run --no-config --no-project", self.code)

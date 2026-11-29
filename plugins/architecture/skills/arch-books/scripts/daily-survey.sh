@@ -391,11 +391,7 @@ run_job() {
   [ -f "$PROJECTS" ] && [ -r "$PROJECTS" ] || finish failed "the --projects file is missing or unreadable"
   [ -f "$ARCH_PY" ] || finish failed "arch.py not found"
 
-  if [ -n "${ARCH_CLONE_URL:-}" ]; then
-    git_safe clone -q "$ARCH_CLONE_URL" "$B" >/dev/null 2>&1 || finish failed "clone"
-  else
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bg gh repo clone "$REPO" "$B" -- -q >/dev/null 2>&1 || finish failed "clone"
-  fi
+  git_safe clone -q "${ARCH_CLONE_URL:-https://github.com/$REPO.git}" "$B" >/dev/null 2>&1 || finish failed "clone"
   pick_branch
   echo "arch-survey: $TODAY branch $BRANCH dry_run $DRY_RUN"
 

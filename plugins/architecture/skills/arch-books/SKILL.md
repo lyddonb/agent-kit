@@ -35,6 +35,8 @@ The states, the move each event makes and what each event must carry are in [ref
 
 A launchd job can run the survey every day on the Mac and push the new rows to the week's brief branch: [references/daily-job.md](references/daily-job.md).
 
+A weekly run turns those rows and the owner's answers into a brief, as a pull request: [references/weekly-brief.md](references/weekly-brief.md).
+
 ## Run it
 
 ```sh
