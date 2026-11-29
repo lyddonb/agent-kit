@@ -527,7 +527,9 @@ class Command(TempRepo):
         none = {"set": False, "cancel_in_progress": "no", "raw": None}
         self.assertEqual({k: wf[k] for k in ("name", "readable", "triggers", "on_pull_request", "concurrency", "path_filters")},
                          {"name": "validate", "readable": True, "triggers": ["pull_request", "push", "schedule"], "on_pull_request": True,
-                          "concurrency": none, "path_filters": []})
+                          "concurrency": {"set": True, "cancel_in_progress": "pull_requests_only",
+                                          "raw": "${{ github.event_name == 'pull_request' }}"},
+                          "path_filters": []})
         self.assertEqual(len(wf["jobs"]), 1)
         job = wf["jobs"][0]
         self.assertEqual({k: job[k] for k in ("id", "reusable_workflow", "timeout_minutes", "concurrency", "matrix", "caching")},

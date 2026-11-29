@@ -1,0 +1,9 @@
+$ python -m unittest test_inflight test_quality_audit (in tests/, commit 3dc3dc6)
+----------------------------------------------------------------------
+Ran 90 tests in 6.875s
+
+OK
+
+Before these two commits, the validate run on this pull request's first head failed exactly these two tests:
+FAIL: test_inflight.InflightTest.test_raw_list_sessions_reads_the_same_as_a_hand_mapped_list
+FAIL: test_quality_audit.Command.test_this_repos_validate_workflow
