@@ -3,6 +3,17 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## cfo 0.5.0 (2026-11-29)
+
+- `books.py runs BOOKS_DIR REPO_DIR` books the governed agent runs in a repo's `.audit/` into `ledger/runs.csv`: one row per sealed run, with the charter's estimate and budget beside the spend its ledger recorded, linked by run id. It refuses everything when `ledger verify` fails, refuses a run that is not sealed, and a rerun adds nothing.
+- `books.py summary` has an Agent runs section (`runs` in `--json`): the runs sealed that month, estimate beside actual. They never add to cash or to the API-equivalent total.
+- A sealed run takes no new entries, so a wrong recorded figure is corrected in the books with `books.py append BOOKS_DIR ROWS_CSV --book runs` and an `adjustment` row. `check` covers the new book, including the append-only check against `--base`.
+- Try: `Run `books.py runs <books> <a repo with .audit/> --dry-run` to see what it would book.`
+
+## bstack 0.68.1 (2026-11-29)
+
+- beau-help lists cfo 0.5.0 and its `runs` command, which books sealed agent runs with their estimate beside their actual.
+
 ## bstack 0.68.0 (2026-11-29)
 
 - A new PreToolUse hook, `push-gate`, catches a `git push` that would update the remote's default branch. It works out the destination from git's own rules in the folder the push runs in (`cd` and `-C` included), so `git push -u origin <branch>` on a branch that tracks `origin/main` under `push.default=tracking` is caught too. That is the shape of the agent pushes that reached main by mistake, and the docs telling agents to name the branch didn't prevent them. In `enforce` it asks you, naming the branch, instead of denying, so a push to main you asked for still goes through on your click. It observes unless your policy sets `push-gate: enforce`.
