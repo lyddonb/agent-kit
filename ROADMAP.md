@@ -1001,31 +1001,17 @@ conflicted on them after another release merged first.
 version in every pull request.
 
 ### R59. A clean worktree already merged reads as idle, not unknown
-**What:** in `inflight.py`'s `read_worktrees`, a linked worktree with no changes whose HEAD is
-an ancestor of the default branch is listed as idle, with its idle hours, and claims nothing.
-Today it gets an unknown footprint, so every candidate in that repo comes back `unknown`.
-**Where:** `inflight.py`, its tests, the `unknown` row of parallel-next step 2.5 if its wording
-changes.
-**Depends on:** nothing.
-**Playbook:** Bug fix.
-**Done when:** a fixture with one clean worktree on a merged commit and one on an unmerged
-commit marks only the second `unknown`.
-**Why not done:** found 2026-11-27. Two leftover worktrees on merged commits marked all four
-candidates `unknown`, and the ranking cleared them by hand with `git merge-base --is-ancestor`.
-**Prioritize when:** now. It costs a manual check on every run while such worktrees exist.
+**Done 2026-11-28** in bstack 0.66.1. A worktree's claimed files leave out any file whose content
+the default branch held at its tip or, along its first-parent history, since the merge base, so a
+squash-merged branch and a merge of main stopped part way claim only what main never had. A
+worktree left with no files, or with no changes and a HEAD merged into the default branch (an
+ancestor off its first-parent chain), is listed under Idle worktrees with its idle hours and
+claims nothing. A fresh worktree on or behind main stays `unknown`, and so does a branch
+fast-forwarded into main, since its HEAD is on that chain like a fresh one's.
 
 ### R60. `inflight.py` says how many session rows it read
-**What:** the report's header prints "N session rows read, M live", so a session list cut
-short (a `list_sessions` call without a high enough `limit`, or a hand copy) is visible.
-**Where:** `inflight.py`, its tests.
-**Depends on:** R50 (merged in pull request 161).
-**Playbook:** Bug fix.
-**Done when:** a report over a three-row list with one running session prints "3 session rows
-read, 1 live".
-**Why not done:** found 2026-11-27, while R50 was in flight. A hand copy dropped more than half the rows; the
-dropped ones were idle, so nothing was missed, but nothing showed it either.
-**Prioritize when:** with R59, or the next time a session list is shorter than the tool's
-listing.
+**Done 2026-11-28** in bstack 0.66.1. The report's header prints "N session rows read, M live", or
+says no session list was given, and `--json` carries both counts under `sessions`.
 
 ## P2
 

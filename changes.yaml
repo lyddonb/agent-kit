@@ -9,6 +9,13 @@
 
 - date: 2026-11-28
   plugin: bstack
+  version: 0.66.1
+  changes:
+    - "parallel-next's `inflight.py` no longer turns a leftover worktree into a false claim. A file whose content the default branch already holds is not claimed, so a squash-merged branch or a merge of main stopped part way claims only what main lacks. A worktree whose work all landed is listed under Idle worktrees with its idle hours and claims nothing."
+    - "The report's header says how many session rows it read and how many are live, so a session list cut short shows."
+
+- date: 2026-11-28
+  plugin: bstack
   version: 0.66.0
   changes:
     - "local-ci no longer runs a default branch head whose files already passed. When a pull request that is up to date with its base merges, the merge commit has the files of the head that just passed, so it gets `success` with the description `same files as <sha>, which passed on <host>; not run again`. git confirms the two commits have one tree and GitHub confirms the earlier verdict. A merge with new files runs, a pull request head always runs, and `run --branch NAME --force` runs it anyway."

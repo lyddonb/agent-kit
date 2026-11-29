@@ -1,0 +1,5 @@
+make test at c0ecdab
+validate: 45 skills in 8 plugins, 164 script commands, 0 errors, 0 warnings
+Ran 1721 tests in 648.065s
+OK (skipped=27)
+make exit 0

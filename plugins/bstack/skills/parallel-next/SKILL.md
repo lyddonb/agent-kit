@@ -24,7 +24,7 @@ Load beau-mode first if it isn't loaded. This skill ends in a short list of item
    python3 scripts/inflight.py PATHS --sessions SESSIONS.json
    ```
 
-   It lists every claim (worktree, dirty checkout, open pull request, live session), the hot files per repo, and stale worktree folders. It only reads. Exit 1 means part of it went unread: say which part, and never treat an unread repo as free. When it refuses the session list, it prints no report, only the rows it could not read and the keys it needs: fix the file and run it again, never drop `--sessions` to get past it.
+   It lists every claim (worktree, dirty checkout, open pull request, live session), the hot files per repo, idle worktrees (their work is already on the default branch, so they claim nothing), and stale worktree folders. Its header says how many session rows it read and how many are live: fewer rows than your tool lists means the list was cut short. It only reads. Exit 1 means part of it went unread: say which part, and never treat an unread repo as free. When it refuses the session list, it prints no report, only the rows it could not read and the keys it needs: fix the file and run it again, never drop `--sessions` to get past it.
 
 ## 2. Pick candidates
 
@@ -43,7 +43,7 @@ Load beau-mode first if it isn't loaded. This skill ends in a short list of item
    |---|---|
    | `taken` | Drop it, and name the claim that has it. A claim from a session in a folder of repos (`*`) takes the id in every repo: if its title shows it means another repo's item, keep the candidate and say why |
    | `conflict` | Drop it. Name the claim or the better candidate it overlaps, and the files |
-   | `unknown` | A worktree with no changes yet may belong to a session that is about to write. Find the session working in that folder in the session list. If it is running and its title could touch the candidate's files, drop the candidate. Otherwise keep it, and show the worktree and its idle hours in the proposal |
+   | `unknown` | A worktree with no changes yet may belong to a session that is about to write. (A worktree whose branch already landed on the default branch is listed as idle and never makes a candidate `unknown`.) Find the session working in that folder in the session list. If it is running and its title could touch the candidate's files, drop the candidate. Otherwise keep it, and show the worktree and its idle hours in the proposal |
    | `rebase` | Keep it. Its pull request will need a rebase and a regenerate after the other one merges |
    | `clear` | Keep it |
 

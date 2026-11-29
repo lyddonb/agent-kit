@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "goal": "Stop parallel-next's inflight.py from turning leftover worktrees into false claims, and show when a session list was cut short, so whoever ranks the next work no longer clears those claims by hand on every run.",
+  "changed": [
+    "inflight.py leaves a file out of a worktree's claim when the default branch held that file's content at its tip or, along its first-parent history, since the merge base. A squash-merged branch and a merge of main stopped part way claim only what main never had.",
+    "A worktree left with no files, or one with no changes whose HEAD was merged into the default branch (an ancestor off its first-parent chain), is listed under Idle worktrees with its idle hours and claims nothing. A fresh worktree on or behind main stays unknown.",
+    "The report's header prints \"N session rows read, M live\", or says no session list was given; --json gains idle and sessions. parallel-next's SKILL.md and ROADMAP.md (R59, R60) say so. bstack 0.66.1."
+  ],
+  "claims": [
+    {
+      "claim": "A clean worktree merged into main is idle and an unmerged one stays unknown; a squash-merged worktree is idle after main moves on; a worktree stopped mid-merge claims only its conflicted file; a worktree that deletes a file main still has keeps claiming it; the header reads \"3 session rows read, 1 live.\" for a three-row list with one running session.",
+      "verdict": "VERIFIED",
+      "check": "python3 -m unittest tests.test_inflight -v (all six new tests fail at d2fba80 and pass at 20e00ac; the fresh and deletion tests fail there only on report.idle and guard against false clears; a tip-only blob comparison and an any-ancestor merge rule each make tests fail)",
+      "commit": "20e00ac",
+      "record": ".changes/2026-11-28-inflight-idle-worktrees/test-inflight.txt",
+      "remaining": "A branch fast-forwarded into main with no changes left stays unknown, because its HEAD sits on main's first-parent chain like a fresh worktree's."
+    },
+    {
+      "claim": "On the maintainer's machine the squash-merged reflect-playbooks worktree and the merged cursor-plugin worktree move from claims to Idle worktrees, a candidate on opening-a-pr.md goes from conflict to clear (the only remaining claim on it held main's exact bytes), and the header reads \"30 session rows read, 9 live.\" from a 30-row list_sessions dump.",
+      "verdict": "VERIFIED",
+      "check": "inflight.py agent-kit --sessions SESSIONS --candidates CANDS, run from origin/main and from this branch",
+      "commit": "20e00ac",
+      "record": ".changes/2026-11-28-inflight-idle-worktrees/live-run.txt",
+      "remaining": "The live mid-merge worktree had finished its merge before this run, so case 3 rests on its fixture."
+    },
+    {
+      "claim": "The generated files are current, skills validate, and the whole suite passes with the release bump.",
+      "verdict": "VERIFIED",
+      "check": "make test",
+      "commit": "c0ecdab",
+      "record": ".changes/2026-11-28-inflight-idle-worktrees/make-test.txt",
+      "remaining": "CI has not run yet."
+    }
+  ],
+  "next": [
+    {
+      "item": "Read a fast-forward-merged leftover worktree as idle (inferred)",
+      "source": "inferred from this change: the first-parent rule cannot tell a fast-forwarded branch from a fresh worktree",
+      "why_now": "Only when a parallel-next run reports such a worktree as unknown; GitHub's merge button makes merge or squash commits, so none was seen here.",
+      "impact": "Candidates in that repo would come back clear instead of unknown without a manual check."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack@0.66.1"
+  }
+}

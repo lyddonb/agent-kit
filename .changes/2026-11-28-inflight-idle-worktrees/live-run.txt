@@ -1,0 +1,31 @@
+inflight.py agent-kit, run on 2026-11-28 against the maintainer's machine, before (origin/main
+at 58fef0d) and after (this branch), with the same 30-row raw list_sessions dump and two probe
+candidates. Paths from the machine are left out.
+
+Candidate X1 touches plugins/bstack/skills/beau-mode/playbooks/opening-a-pr.md.
+  before: conflict with worktree cursor/reflect-beau-mode-playbooks-feb4 (squash-merged, PR 142)
+          and with worktree claude/r52-pr-ready-547a2e
+  after:  conflict with worktree claude/r52-pr-ready-547a2e only (it really edits that file)
+
+Worktree cursor/reflect-beau-mode-playbooks-feb4 (squash-merged, main moved on since):
+  before: claim, 20 files
+  after:  Idle worktrees, idle 32h (10 of its 20 files differ from main's tip, and all 20 match
+          a blob main held since the merge base)
+
+Worktree feat/cursor-plugin (PR 151 merged 02:39Z, HEAD is the merged head):
+  before: claim, 19 files
+  after:  Idle worktrees
+
+Header:
+  before: "Read 1 repos: agent-kit."
+  after:  "Read 1 repos: agent-kit." then "30 session rows read, 9 live."
+
+The mid-merge state of feat/cursor-plugin had already completed by the time of this run, so case 3
+is proven by its fixture (test_worktree_stopped_mid_merge_claims_only_what_differs_from_main), not live.
+
+Second run, after the deletion fix and after R52 (PR 166) merged, same session dump and candidates:
+  main:   X1 conflict with cursor/reflect-beau-mode-playbooks-feb4 and claude/local-ci-queue-07d2c6
+  branch: X1 clear. local-ci-queue merged R52's branch before R52 landed; its opening-a-pr.md is
+          byte-identical to main's tip, so it is no longer claimed (24 files claimed on main, 14 here).
+          Idle worktrees: feat/cursor-plugin (idle 1h), cursor/reflect-beau-mode-playbooks-feb4 (idle 33h).
+          Header: "30 session rows read, 9 live."
