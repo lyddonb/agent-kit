@@ -8,13 +8,18 @@ Each PATH is a git repo, or a folder whose direct subfolders are git repos (hidd
 skipped), read the same way as waiting-on-me's waiting.py. A claim is one line of work in flight:
 
   worktree   a linked git worktree; its paths are the files changed since the merge base with
-             the remote default branch, plus uncommitted and untracked files
+             the remote default branch, plus uncommitted and untracked files, less any file whose
+             content the default branch held at its tip or since that merge base
   checkout   the main checkout, only when it has uncommitted or untracked files
   pull       an open pull request, drafts included; one on a worktree's branch joins that claim
   session    an agent session from --sessions; it claims only the roadmap ids in its title
 
-A claim with no changed files yet has an unknown footprint: something may be about to write
-anywhere in that repo. It shows the hours since its HEAD last moved. Roadmap ids (R42, M3, H18) in a branch name or a pull request title are
+A worktree is idle, and claims nothing, when every file it changed is already on the default
+branch (a squash merge, or a merge of main stopped part way), or when it has no changes and its
+HEAD was merged into the default branch (an ancestor off its first-parent chain). Idle worktrees
+are listed with their idle hours. Any other claim with no changed files yet has an unknown
+footprint: something may be about to write anywhere in that repo. It shows the hours since its
+HEAD last moved. Roadmap ids (R42, M3, H18) in a branch name or a pull request title are
 the claim's ids; a dotted id (P2.3) is kept whole. A file touched by at least 40% of the last 30 commits on the default branch (in
 a repo with at least 10 of them) is a hot file (changelogs, manifests, version files); an overlap only on hot files means a rebase,
 not a conflict. A worktree folder under .worktrees/ or .claude/worktrees/ whose git link is
@@ -25,7 +30,8 @@ tool's session list: running is true or false, last_active is ISO 8601, and pr_s
 request's state or null. Claude Code desktop's raw list_sessions output works as it is: a row with a
 sessionId is read through its isRunning, lastActivityAt and prState. Any other row must have exactly
 those five keys. A row with a key missing or unknown, or a value it cannot read, stops the run with
-exit 1 before anything is reported, since a row read wrong makes busy work look free. A session counts while it is running, or while its
+exit 1 before anything is reported, since a row read wrong makes busy work look free. The header
+says how many rows it read and how many are live. A session counts while it is running, or while its
 pull request is not merged or closed and it was active in the last 72 hours. A session whose cwd is
 inside one repo claims ids in that repo; one in a folder that holds other repos claims them in all.
 A worktree of a repo that holds other repos (a workspace) is where a session lives while it edits
@@ -79,6 +85,7 @@ RAW_SESSION_KEYS = {"title": "title", "cwd": "cwd", "running": "isRunning", "las
 RAW_SESSION_OPTIONAL = {"pr_state"}
 ID_IN_BRANCH = re.compile(r"(?<![a-z0-9.])([a-z]{1,2}\d+(?:\.\d+)*)(?![a-z0-9])", re.IGNORECASE)
 WORKTREE_HOMES = (".worktrees", ".claude/worktrees")
+ABSENT = "0" * 40
 
 
 @dataclass
@@ -91,6 +98,14 @@ class Claim:
     paths: list[str] | None = None
     links: list[str] = field(default_factory=list)
     idle_hours: int | None = None
+
+
+@dataclass
+class Idle:
+    repo: str
+    ref: str
+    where: str
+    idle_hours: int | None
 
 
 @dataclass(frozen=True)
@@ -134,9 +149,12 @@ class RepoState:
 class Report:
     repos: list[RepoState] = field(default_factory=list)
     claims: list[Claim] = field(default_factory=list)
+    idle: list[Idle] = field(default_factory=list)
     stale: list[str] = field(default_factory=list)
     verdicts: list[Verdict] = field(default_factory=list)
     problems: list[Problem] = field(default_factory=list)
+    session_rows: int | None = None
+    sessions_live: int = 0
 
 
 def ids_in_branch(branch: str) -> list[str]:
@@ -209,6 +227,68 @@ def worktree_entries(path: Path) -> list[dict]:
     return entries
 
 
+def blobs_held(tree: Path, base: str, default: str, paths: list[str]) -> dict[str, set[str]] | None:
+    held: dict[str, set[str]] = {p: set() for p in paths}
+    tip = git(tree, "--literal-pathspecs", "ls-tree", "-z", default, "--", *paths)
+    log = git(tree, "--literal-pathspecs", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames",
+              "--raw", "--no-abbrev", "-z", "--format=", f"{base}..{default}", "--", *paths)
+    if tip is None or log is None:
+        return None
+    at_tip = set()
+    for entry in filter(None, tip.split("\0")):
+        meta, _, path = entry.partition("\t")
+        held.setdefault(path, set()).add(meta.split()[2])
+        at_tip.add(path)
+    for path in set(paths) - at_tip:
+        held[path].add(ABSENT)
+    fields = log.split("\0")
+    for i, entry in enumerate(fields[:-1]):
+        if entry.lstrip().startswith(":"):
+            held.setdefault(fields[i + 1], set()).add(entry.split()[3])
+    return held
+
+
+def worktree_blobs(tree: Path, paths: list[str]) -> dict[str, str | None] | None:
+    blobs: dict[str, str | None] = {}
+    files = []
+    for p in paths:
+        where = tree / p
+        if where.is_symlink() or (where.exists() and not where.is_file()):
+            blobs[p] = None
+        elif where.exists():
+            files.append(p)
+        else:
+            blobs[p] = ABSENT
+    if files:
+        proc = subprocess.run(["git", "-C", str(tree), "hash-object", "--stdin-paths"], input="\n".join(files) + "\n",
+                              capture_output=True, text=True)
+        hashes = proc.stdout.split()
+        if proc.returncode != 0 or len(hashes) != len(files):
+            return None
+        blobs.update(zip(files, hashes))
+    return blobs
+
+
+def on_default(tree: Path, base: str, default: str, paths: list[str]) -> set[str] | None:
+    try:
+        held = blobs_held(tree, base, default, paths)
+        mine = worktree_blobs(tree, paths)
+    except OSError:
+        return None
+    if held is None or mine is None:
+        return None
+    return {p for p in paths if mine[p] is not None and mine[p] in held[p]}
+
+
+def merged_into(tree: Path, default: str) -> bool:
+    if subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", "HEAD", default],
+                      capture_output=True).returncode != 0:
+        return False
+    head = git(tree, "rev-parse", "HEAD")
+    chain = git(tree, "rev-list", "--first-parent", default, "--not", "HEAD^@")
+    return chain is not None and head not in chain.splitlines()
+
+
 def read_worktrees(repo: RepoState, report: Report) -> None:
     for n, entry in enumerate(worktree_entries(repo.path)):
         tree = Path(entry["worktree"])
@@ -227,13 +307,25 @@ def read_worktrees(repo: RepoState, report: Report) -> None:
                                            sorted(set(dirty))))
             continue
         committed: list[str] = []
-        if repo.default:
-            base = git(tree, "merge-base", repo.default, "HEAD")
-            if base:
-                committed = (git(tree, "diff", "--name-only", base, "HEAD") or "").splitlines()
-        paths = sorted(set(committed) | set(dirty))
-        report.claims.append(Claim(repo.name, "worktree", ref, str(tree), ids_in_branch(branch),
-                                   paths or None, idle_hours=None if paths else idle_hours(tree)))
+        base = git(tree, "merge-base", repo.default, "HEAD") if repo.default else None
+        if base:
+            committed = (git(tree, "diff", "--name-only", base, "HEAD") or "").splitlines()
+        changed = sorted(set(committed) | set(dirty))
+        paths = changed
+        if base and changed:
+            landed = on_default(tree, base, repo.default, changed)
+            if landed is None:
+                report.problems.append(Problem(repo.name, f"git in {tree}", "could not compare its files with "
+                                               f"{repo.default}, so all of them are claimed"))
+            else:
+                paths = [p for p in changed if p not in landed]
+        if paths:
+            report.claims.append(Claim(repo.name, "worktree", ref, str(tree), ids_in_branch(branch), paths))
+        elif changed or (repo.default and merged_into(tree, repo.default)):
+            report.idle.append(Idle(repo.name, ref, str(tree), idle_hours(tree)))
+        else:
+            report.claims.append(Claim(repo.name, "worktree", ref, str(tree), ids_in_branch(branch), None,
+                                       idle_hours=idle_hours(tree)))
 
 
 def read_stale(roots: list[Path], report: Report) -> None:
@@ -373,9 +465,11 @@ def session_repo(cwd: str, repos: list[RepoState]) -> str | None:
 
 
 def read_sessions(sessions: list[Session], report: Report, now: datetime) -> None:
+    report.session_rows = len(sessions)
     for s in sessions:
         if not session_live(s, now):
             continue
+        report.sessions_live += 1
         repo = session_repo(s.cwd, report.repos)
         if repo is None:
             continue
@@ -472,7 +566,7 @@ def collect(paths: list[str], candidates: list[dict] | None, sessions: list[Sess
         if any(home.path in r.path.parents for r in report.repos if r is not home):
             report.claims += [Claim("*", c.kind, c.ref, c.where, c.ids, [], c.links)
                               for c in report.claims if c.repo == home.name and c.ids]
-    if sessions:
+    if sessions is not None:
         read_sessions(sessions, report, now or datetime.now(timezone.utc))
     if candidates is not None:
         check(candidates, report)
@@ -481,7 +575,12 @@ def collect(paths: list[str], candidates: list[dict] | None, sessions: list[Sess
 
 def render(report: Report) -> str:
     out = ["# Work in flight", ""]
-    out += [f"Read {len(report.repos)} repos: {', '.join(r.name for r in report.repos) or 'none'}.", ""]
+    out.append(f"Read {len(report.repos)} repos: {', '.join(r.name for r in report.repos) or 'none'}.")
+    if report.session_rows is None:
+        out.append("No session list was given, so sessions without a worktree or pull request were not seen.")
+    else:
+        out.append(f"{report.session_rows} session rows read, {report.sessions_live} live.")
+    out.append("")
     out += [f"## Claims ({len(report.claims)})", ""]
     for c in report.claims:
         ids = f" [{', '.join(c.ids)}]" if c.ids else ""
@@ -508,6 +607,13 @@ def render(report: Report) -> str:
             why = f": {'; '.join(v.reasons)}" if v.reasons else ""
             out.append(f"- {v.repo} {v.id}: {v.state}{why}")
         out.append("")
+    if report.idle:
+        out += [f"## Idle worktrees ({len(report.idle)}): their work is already on the default branch, so they "
+                "claim nothing", ""]
+        for i in report.idle:
+            idle = f", idle {i.idle_hours}h" if i.idle_hours is not None else ""
+            out.append(f"- {i.repo} {i.ref}{idle}. {i.where}")
+        out.append("")
     if report.stale:
         out += [f"## Stale worktree folders ({len(report.stale)})", ""]
         out += [f"- {s}" for s in report.stale]
@@ -525,6 +631,9 @@ def as_json(report: Report) -> str:
                   for r in report.repos],
         "claims": [asdict(c) for c in report.claims],
         "verdicts": [asdict(v) for v in report.verdicts],
+        "idle": [asdict(i) for i in report.idle],
+        "sessions": None if report.session_rows is None else {"rows": report.session_rows,
+                                                              "live": report.sessions_live},
         "stale": report.stale,
         "problems": [asdict(p) for p in report.problems],
     }, indent=2)
