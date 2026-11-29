@@ -2,6 +2,7 @@
 import fcntl
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -598,6 +599,113 @@ class SupersededTest(Harness):
 
 REFUSED = {"status": "completed", "conclusion": "failure", "steps": [], "runner_name": None}
 RAN_RED = {"status": "completed", "conclusion": "failure", "steps": [{"name": "x"}], "runner_name": "r1"}
+
+
+class SameFilesTest(Harness):
+    """A default branch head whose files already passed as another commit takes that verdict."""
+
+    def land(self, sha):
+        """Move main to a new commit with exactly `sha`'s files, as a merge of an up-to-date PR does."""
+        d = str(self.dev)
+        merged = sh("git", "-C", d, "commit-tree", f"{sha}^{{tree}}", "-p", "origin/main", "-p", sha, "-m", "merge")
+        sh("git", "-C", d, "push", "-q", "origin", f"{merged}:refs/heads/main")
+        sh("git", "-C", d, "fetch", "-q", "origin")
+        st = self.read_state()
+        st["branches"]["main"] = merged
+        st["pulls"] = [p for p in st["pulls"] if p["head"]["sha"] != sha]
+        self.write_state(st)
+        return merged
+
+    def note(self, tree_of, names):
+        tree = sh("git", "-C", str(self.dev), "rev-parse", f"{tree_of}^{{tree}}")
+        note = self.tmp / "ci-state" / "passed" / "owner__app" / tree
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(names + "\n")
+
+    def test_a_merged_pr_that_passed_is_not_run_again_on_the_default_branch(self):
+        pr = self.add_pr(1, "echo ok")
+        self.run_ci("tick")
+        self.assertEqual(self.final(pr)[-1]["state"], "success")
+        merged = self.land(pr)
+        p = self.run_ci("tick")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([s["state"] for s in self.read_state()["statuses"][merged]], ["success"],
+                         "the verdict is posted with no pending, since nothing ran")
+        self.assertIn(f"same files as {pr[:7]}", self.final(merged)[-1]["description"])
+        self.assertNotIn(merged, self.started(), "scripts/ci did not run on the merge commit")
+        self.assertIn("not run again", p.stdout)
+
+    def test_files_that_failed_are_run_again(self):
+        pr = self.add_pr(2, "echo broken; exit 1")
+        self.run_ci("tick")
+        self.assertEqual(self.final(pr)[-1]["state"], "failure")
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertIn(merged, self.started(), "a red verdict is never carried over")
+        self.assertEqual(self.final(merged)[-1]["state"], "failure")
+
+    def test_a_note_proves_nothing_without_a_success_status_on_github(self):
+        unrun = self.commit("echo ok", "side", ref="refs/heads/side")
+        merged = self.land(unrun)
+        self.note(merged, names=unrun)
+        self.run_ci("tick")
+        self.assertIn(merged, self.started(), "the commit the note names has no verdict, so the head runs")
+
+    def test_a_note_that_names_a_commit_with_other_files_proves_nothing(self):
+        self.run_ci("tick")
+        self.assertEqual(self.final(self.main_sha)[-1]["state"], "success")
+        moved = self.move_main("echo other files")
+        self.note(moved, names=self.main_sha)
+        self.run_ci("tick")
+        self.assertIn(moved, self.started(), "git says the two commits differ, so the head runs")
+
+    def test_force_runs_the_head_whatever_passed_before(self):
+        pr = self.add_pr(3, "echo ok")
+        self.run_ci("tick")
+        merged = self.land(pr)
+        p = self.run_ci("run", "--branch", "main", "--force")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn(merged, self.started())
+        self.assertIn("passed in", self.final(merged)[-1]["description"])
+
+    def test_a_pr_head_always_runs(self):
+        first = self.add_pr(4, "echo ok")
+        self.run_ci("tick")
+        d = str(self.dev)
+        again = sh("git", "-C", d, "commit-tree", f"{first}^{{tree}}", "-p", "origin/main", "-m", "reworded")
+        sh("git", "-C", d, "push", "-q", "-f", "origin", f"{again}:refs/pull/4/head")
+        st = self.read_state()
+        st["pulls"][0]["head"]["sha"] = again
+        self.write_state(st)
+        self.run_ci("tick")
+        self.assertIn(again, self.started(), "what a PR run checks can depend on its commits, so it runs")
+
+    def test_the_order_function_the_replay_uses_is_the_ticks(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import local_ci
+        from types import SimpleNamespace as N
+        app, lib = N(github="owner/app"), N(github="owner/lib")
+        jobs = [N(repo=app, pr=None), N(repo=app, pr=1), N(repo=app, pr=2), N(repo=lib, pr=None), N(repo=lib, pr=7)]
+        order = [(j.repo.github, j.pr) for j in local_ci.turn(jobs, {("owner/app", 1): 1})]
+        self.assertEqual(order, [("owner/app", None), ("owner/lib", None), ("owner/app", 2), ("owner/lib", 7),
+                                 ("owner/app", 1)])
+
+
+class AgentPlistTest(Harness):
+    def plist(self, *args):
+        p = self.run_ci("print-plist", *args)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return plistlib.loads(p.stdout.encode())
+
+    def test_the_agent_ticks_every_two_minutes_at_standard_priority(self):
+        agent = self.plist()
+        self.assertEqual(agent["StartInterval"], 120)
+        self.assertEqual(agent["ProcessType"], "Standard", "a run someone waits on does not yield the CPU to everything else")
+        self.assertNotIn("LowPriorityIO", agent)
+
+    def test_background_priority_and_the_interval_can_be_asked_for(self):
+        agent = self.plist("--priority", "background", "--interval", "300")
+        self.assertEqual((agent["ProcessType"], agent["LowPriorityIO"], agent["StartInterval"]), ("Background", True, 300))
 
 
 class FallbackTest(Harness):
