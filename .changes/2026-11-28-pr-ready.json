@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "goal": "An agent can call a pull request ready to merge only after a script confirmed it from live state: not a draft, every check finished green, mergeStateStatus CLEAN. Beau merges every PR and twice found conflicts or pending checks on PRs an agent had called ready (R52).",
+  "changed": [
+    "beau-mode ships scripts/pr_ready.py: it runs gh pr view and exits 0 only when the pull request is open, not a draft, CLEAN, and every check (CheckRun or commit status) finished green. Otherwise it exits 1 and prints each pending or red check, the draft flag, the merge state, or 'no checks reported'. A gh failure exits 2. Unknown check types and values count as not ready.",
+    "Opening a PR step 10 runs the script before any ready claim, and the reply quotes its output.",
+    "tests/test_pr_ready.py runs the script against a fake gh that prints recorded gh pr view output. ROADMAP.md R52 status line. bstack 0.64.0."
+  ],
+  "claims": [
+    {
+      "claim": "On recorded output for a pull request with a pending check, the script exits 1 and names the check (`pending: validate (IN_PROGRESS)`). On a clean pull request it exits 0. Draft, merged, conflicting, UNKNOWN, no-checks, red, pending or red commit-status and unrecognized values all exit 1, and a gh failure exits 2 with no verdict.",
+      "verdict": "VERIFIED",
+      "check": "make test (kitgen check, validate, the whole unittest suite including tests/test_pr_ready.py); the pending test also failed when the script was mutated to treat an unfinished check as passed",
+      "commit": "1d160c6",
+      "record": ".changes/2026-11-28-pr-ready/make-test.txt",
+      "remaining": "No recorded open pull request was CLEAN with checks, so the exit-0 test uses agent-kit PR 165's recorded checks with state, mergeable and mergeStateStatus set by the test."
+    },
+    {
+      "claim": "Against live GitHub the script reads the real gh output: merged PRs and an open CLEAN PR with no CI exit 1 with the reason, and an unknown PR number exits 2.",
+      "verdict": "VERIFIED",
+      "check": "python3 pr_ready.py on agent-kit 165, 151, trajectory 3 and 99999",
+      "commit": "1d160c6",
+      "record": ".changes/2026-11-28-pr-ready/live-gh.txt",
+      "remaining": "The live exit 0 runs on this pull request itself once its checks are green; that output is in the PR and the session reply, not here, since the record is written before the PR exists."
+    },
+    {
+      "claim": "The playbook's step 10 command names a script and flags that exist.",
+      "verdict": "VERIFIED",
+      "check": "make validate (it checks every script command a skill doc names)",
+      "commit": "1d160c6",
+      "record": ".changes/2026-11-28-pr-ready/make-test.txt",
+      "remaining": "No eval shows agents now run step 10 before saying ready; nothing blocks a ready claim made without it."
+    }
+  ],
+  "next": [
+    {
+      "item": "A Stop hook or commit-gate style check that flags a reply saying 'ready to merge' with no pr_ready.py exit 0 earlier in the turn",
+      "source": "inferred",
+      "why_now": "R52 moved the rule from prose to a script, but an agent that skips step 10 still can make the claim; the prose rule was broken within hours, which is the pattern a check should catch.",
+      "impact": "Beau stops finding pending checks or conflicts on PRs called ready, even when an agent skips the playbook."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack@0.64.0"
+  }
+}
