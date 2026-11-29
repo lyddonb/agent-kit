@@ -5,6 +5,9 @@
     uv run --python 3.12 arch.py summary BOOKS [--json] [--base REF]
     uv run --python 3.12 arch.py survey BOOKS --projects FILE --owner LOGIN [--launch-agents DIR]
         [--tasks-dir DIR] [--home DIR] [--window-days N] [--dry-run]
+    uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
+        [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
+        [--dry-run]
 
 Exit 0 when clean, 1 when the books have problems, 2 when an input is missing or unusable.
 Python 3.10 or later, standard library only, no network.
@@ -36,6 +39,7 @@ RUBRIC = "rubric.csv"
 OBSERVATIONS = "observations.csv"
 SYSTEMS = "systems.yaml"
 QUESTIONS = "questions.md"
+LOCK = ".arch.lock"
 OBS_COLUMNS = ("date", "sensor", "subject", "fact", "detail")
 SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing", "gone")
 ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread", "gone")
@@ -1705,13 +1709,125 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
     return 0, report
 
 
+class LockHeld(Exception):
+    pass
+
+
+def lock_holder(path: Path) -> str:
+    data = read_small(path, 200)
+    parts = (data or b"").decode("utf-8", "replace").split()
+    if len(parts) == 2 and parts[0].isdigit():
+        try:
+            began = datetime.strptime(parts[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            began = None
+        if began is not None:
+            age = max(0, int((datetime.now(timezone.utc) - began).total_seconds()))
+            return f"held by pid {parts[0]} for {age} seconds"
+    return "held by an unknown pid for an unknown time (the lock file text is unreadable)"
+
+
+@contextlib.contextmanager
+def books_lock(books_dir: str) -> Iterator[None]:
+    root = Path(books_dir)
+    if root.is_symlink():
+        raise Unusable(f"{books_dir} is a symlink, not followed")
+    if not root.is_dir():
+        raise Unusable(f"not a directory: {books_dir}")
+    path = root / LOCK
+    if path.is_symlink():
+        raise Unusable(f"{path} is a symlink, not followed; remove it by hand")
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    except FileExistsError as error:
+        raise LockHeld(f"{path} is {lock_holder(path)}; another writer is using these books, "
+                       f"so nothing was written. If no writer is running, remove it by hand: rm {path}") from error
+    except OSError as error:
+        raise Unusable(f"cannot create {path}: {error.strerror or error}") from error
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(f"{os.getpid()} {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}\n")
+        yield
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+
+
 def cmd_survey(args: argparse.Namespace) -> int:
     home = home_folder(args.home)
     if home is None:
         print("arch.py: cannot find the home folder; pass --home", file=sys.stderr)
         return 2
     try:
-        code, text = run_survey(args, home)
+        with contextlib.nullcontext() if args.dry_run else books_lock(args.books):
+            code, text = run_survey(args, home)
+    except LockHeld as error:
+        print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
+        return 1
+    except Unusable as error:
+        print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
+        return 2
+    sys.stdout.write(text)
+    return code
+
+
+def next_risk_id(rows: list[Row]) -> str:
+    taken = [int(row.cells["risk_id"][1:]) for row in rows if _ID.fullmatch(row.cells["risk_id"])]
+    return f"A{max(taken, default=0) + 1}"
+
+
+def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection) -> dict:
+    cells = {column: "" for column in RISK_COLUMNS}
+    scores = {column: getattr(args, column) or "" for column in SCORE_COLUMNS}
+    if args.event == "observe":
+        if args.id:
+            raise Unusable("observe takes the next free id; do not pass --id")
+        cells["risk_id"] = next_risk_id(read_table(RISKS, files.risks, RISK_COLUMNS)[0])
+    elif not args.id:
+        raise Unusable(f"{args.event} needs --id")
+    else:
+        cells["risk_id"] = args.id
+    if args.event == "open":
+        if any(scores.values()):
+            raise Unusable("open takes its scores from rubric.csv; do not pass --consequence, --likelihood or --detection")
+        known = inspection.risks.get(args.id)
+        expected = inspection.rubric.get(known.failure_mode) if known is not None else None
+        if expected is not None:
+            scores = dict(zip(SCORE_COLUMNS, (str(value) for value in expected)))
+    cells.update(scores)
+    cells.update(date=utc_today().isoformat(), event=args.event, component=args.component or "",
+                 failure_mode=args.failure_mode or "", evidence=args.evidence or "",
+                 question=args.question or "", note=args.note or "")
+    return cells
+
+
+def run_risk(args: argparse.Namespace) -> tuple[int, str]:
+    files = read_books(args.books)
+    inspection = inspect_books(files)
+    cells = risk_row(args, files, inspection)
+    added = csv_bytes(RISK_COLUMNS, [cells])
+    changed = BookFiles(files.risks + added, files.rubric, files.observations, files.systems)
+    after = inspect_books(changed)
+    if after.problems:
+        out = "".join(f"{problem}\n" for problem in after.problems)
+        return 1, out + f"{len(after.problems)} problems; the row was not added and no file changed\n"
+    if args.dry_run:
+        return 0, f"would add: {added.decode('utf-8')}"
+    try:
+        write_atomic(Path(args.books), RISKS, changed.risks, files.risks)
+    except OSError as error:
+        raise Unusable(f"cannot write {Path(args.books) / RISKS}: {error.strerror or error}") from error
+    return 0, f"added {cells['risk_id']} {args.event}\n"
+
+
+def cmd_risk(args: argparse.Namespace) -> int:
+    home = home_folder(None)
+    try:
+        with contextlib.nullcontext() if args.dry_run else books_lock(args.books):
+            code, text = run_risk(args)
+    except LockHeld as error:
+        print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
+        return 1
     except Unusable as error:
         print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
         return 2
@@ -1742,6 +1858,20 @@ def main(argv: list[str] | None = None) -> int:
     survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a branch move this recent counts as activity, 1 to 60; default 30")
     survey.add_argument("--dry-run", action="store_true", help="print the report and write nothing")
     survey.set_defaults(func=cmd_survey)
+    risk = sub.add_parser("risk", help="append one row for one event in a risk's life, judged by the same rules as check")
+    risk.add_argument("event", choices=EVENTS)
+    risk.add_argument("books", metavar="BOOKS")
+    risk.add_argument("--id", metavar="A12", help="the risk; required for every event but observe, which takes the next free id")
+    risk.add_argument("--component", metavar="NAME", help="observe only")
+    risk.add_argument("--failure-mode", metavar="NAME", help="observe only; must be in rubric.csv")
+    risk.add_argument("--evidence", metavar="TEXT")
+    risk.add_argument("--question", metavar="Q7")
+    risk.add_argument("--note", metavar="TEXT")
+    risk.add_argument("--consequence", metavar="N", help="rescore only, 1 to 4")
+    risk.add_argument("--likelihood", metavar="N", help="rescore only, 1 to 4")
+    risk.add_argument("--detection", metavar="N", help="rescore only, 1 to 4")
+    risk.add_argument("--dry-run", action="store_true", help="print the row it would add and write nothing")
+    risk.set_defaults(func=cmd_risk)
     args = parser.parse_args(argv)
     return args.func(args)
 

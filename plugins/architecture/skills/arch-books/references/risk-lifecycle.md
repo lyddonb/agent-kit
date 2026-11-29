@@ -81,6 +81,24 @@ A risk's state is a fold over its rows in `risks.csv`, in file order, starting f
 | closed | close | (impossible) | `arch.py check` rejects it: already closed |
 | closed | reopen | open | evidence says what changed |
 
+## The command for each event
+
+`arch.py risk EVENT BOOKS` builds the row, runs the whole register through the same judge as `check` and writes only if it passes.
+
+| event | command |
+|---|---|
+| observe | `risk observe BOOKS --component C --failure-mode F --evidence E` (prints the new id) |
+| open | `risk open BOOKS --id A12` (scores from the rubric, never from flags) |
+| rescore | `risk rescore BOOKS --id A12 --consequence N --likelihood N --detection N --evidence E --question Q7` |
+| propose | `risk propose BOOKS --id A12 --question Q7` |
+| accept | `risk accept BOOKS --id A12 --question Q7 --evidence E` |
+| decline | `risk decline BOOKS --id A12 --question Q7 --evidence E` |
+| mitigate | `risk mitigate BOOKS --id A12 --evidence E` |
+| close | `risk close BOOKS --id A12 --evidence "receipt: ..."` |
+| reopen | `risk reopen BOOKS --id A12 --evidence E` |
+
+`--note TEXT` is optional on every event. An illegal move exits 1 and changes no file. `survey` and `risk` hold one lock, `BOOKS/.arch.lock`, while they write.
+
 ## What each event must carry
 
 | event | scores | evidence | question |
