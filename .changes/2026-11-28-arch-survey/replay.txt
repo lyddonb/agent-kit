@@ -1,0 +1,46 @@
+Replay of the first reviewer's attack fixtures against the fixed survey (synthetic trees in a scratch folder).
+Fixture a: a clone whose config sets a promisor remote and core.sshCommand to a marker-writing command.
+Fixture b: a clone whose config sets log.showSignature and gpg.program to a marker-writing script, with a commit carrying a gpgsig header.
+Fixture c: books surveyed once, then every plist and task folder deleted; project paths outside --home.
+Before the fix, a and b each created their marker file during --dry-run.
+
+== fixture a: arch.py survey BOOKS ... --dry-run
+survey 2026-11-29, window 30 days, dry run
+jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):
+projects by fact:
+  consistent: evil  last_ref_move=2026-11-29; read=1; skipped=0
+skipped: nothing
+would add 1 observations, 0 risks, 0 questions
+  observation activity evil consistent
+exit 0
+
+== fixture b: arch.py survey BOOKS ... --dry-run
+survey 2026-11-29, window 30 days, dry run
+jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):
+projects by fact:
+  consistent: sig  last_ref_move=2026-11-29; read=1; skipped=0
+skipped: nothing
+would add 1 observations, 0 risks, 0 questions
+  observation activity sig consistent
+exit 0
+
+== fixture c: arch.py survey BOOKS ... --dry-run
+survey 2026-11-29, window 30 days, dry run
+jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):
+  gone: launchd:com.x.leak  not found
+  gone: launchd:com.x.leak2  not found
+  gone: launchd:foo  not found
+  gone: task:foo  not found
+projects by fact:
+  unread: p  last_ref_move=none; read=0; skipped=2
+skipped:
+  project p: path 1: the folder itself holds no .git
+  project p: path 2: path is missing
+would add 4 observations, 0 risks, 0 questions
+  observation schedule launchd:com.x.leak gone
+  observation schedule launchd:com.x.leak2 gone
+  observation schedule launchd:foo gone
+  observation schedule task:foo gone
+exit 0
+
+marker files after all three runs: 0
