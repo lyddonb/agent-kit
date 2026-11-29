@@ -97,6 +97,26 @@ class Workspace:
             write(tree / f, "dirty\n")
         return tree
 
+    def publish(self, repo):
+        bare = self.root / ".origins" / f"{repo.name}.git"
+        git(repo, "push", "-q", str(bare), "main")
+        git(repo, "fetch", "-q", str(bare), "+refs/heads/*:refs/remotes/origin/*")
+
+    def land(self, repo, branch, how):
+        if how == "merge":
+            git(repo, "merge", "-q", "--no-ff", "-m", f"Merge {branch}", branch)
+        else:
+            git(repo, "merge", "-q", "--squash", branch)
+            git(repo, "commit", "-q", "-m", f"{branch} (squashed)")
+        self.publish(repo)
+
+    def main_commit(self, repo, files, text):
+        for f in files:
+            write(repo / f, text)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", f"main: {text.strip()}")
+        self.publish(repo)
+
 
 class InflightTest(unittest.TestCase):
     def setUp(self):
@@ -149,6 +169,100 @@ class InflightTest(unittest.TestCase):
         self.assertEqual(claim.ids, ["R7"], "claude -w names the branch worktree-NAME; the id is still read")
         self.assertIsNotNone(claim.idle_hours, "an unknown footprint says how long it has been idle")
         self.assertEqual(self.verdicts(report)["R8"].state, "unknown")
+
+    def test_clean_worktree_merged_into_main_is_idle_not_unknown(self):
+        repo = self.ws.repo("alpha")
+        self.ws.worktree(repo, "feat/r20-done", files=["src/app.py"])
+        self.ws.land(repo, "feat/r20-done", "merge")
+        wip = self.ws.worktree(repo, "feat/r21-wip")
+        git(wip, "commit", "-q", "--allow-empty", "-m", "start")
+        report = self.collect([{"id": "R22", "repo": "alpha", "paths": ["docs/guide.md"]},
+                               {"id": "R20", "repo": "alpha", "paths": ["docs/other.md"]}])
+        self.assertEqual([c.ref for c in self.claims(report, "alpha")], ["feat/r21-wip"],
+                         "a worktree whose branch was merged into main claims nothing, not even its ids")
+        [idle] = report.idle
+        self.assertEqual((idle.repo, idle.ref), ("alpha", "feat/r20-done"))
+        self.assertIsNotNone(idle.idle_hours, "an idle worktree says how long it has been idle")
+        v = self.verdicts(report)
+        self.assertEqual(v["R22"].state, "unknown")
+        self.assertEqual(len(v["R22"].reasons), 1, "only the unmerged worktree makes the footprint unknown")
+        self.assertIn("feat/r21-wip", v["R22"].reasons[0])
+        self.assertNotIn("taken", " ".join(v["R20"].reasons), "a merged worktree's branch id is not taken")
+        self.assertIn("## Idle worktrees (1)", inflight.render(report))
+
+    def test_fresh_worktree_on_main_stays_unknown_after_main_moves(self):
+        repo = self.ws.repo("alpha")
+        self.ws.worktree(repo, "claude/r23-fresh", home=".claude/worktrees")
+        self.ws.main_commit(repo, ["notes/later.md"], "later\n")
+        report = self.collect()
+        [claim] = self.claims(report, "alpha")
+        self.assertIsNone(claim.paths, "a just-made worktree behind main may be about to write anywhere")
+        self.assertEqual(report.idle, [])
+
+    def test_squash_merged_worktree_is_idle_after_main_moves_on(self):
+        repo = self.ws.repo("alpha")
+        self.ws.worktree(repo, "cursor/reflect-playbooks", files=["docs/guide.md", "src/app.py"])
+        self.ws.land(repo, "cursor/reflect-playbooks", "squash")
+        partial = self.ws.worktree(repo, "feat/r31-part", files=["src/app.py"])
+        self.ws.land(repo, "feat/r31-part", "squash")
+        write(partial / "src/extra.py", "not on main\n")
+        git(partial, "add", "-A")
+        git(partial, "commit", "-q", "-m", "more")
+        self.ws.main_commit(repo, ["docs/guide.md", "src/app.py"], "main moved on\n")
+        report = self.collect([{"id": "R30", "repo": "alpha", "paths": ["docs/guide.md"]},
+                               {"id": "R32", "repo": "alpha", "paths": ["src/extra.py"]}])
+        [claim] = self.claims(report, "alpha")
+        self.assertEqual((claim.ref, claim.paths), ("feat/r31-part", ["src/extra.py"]),
+                         "only the file whose content main never held is still claimed")
+        self.assertEqual([i.ref for i in report.idle], ["cursor/reflect-playbooks"],
+                         "a squash-merged worktree is idle even after main edits its files again")
+        v = self.verdicts(report)
+        self.assertEqual(v["R30"].state, "clear", "a file main already holds the branch's version of is free")
+        self.assertEqual(v["R32"].state, "conflict")
+
+    def test_worktree_stopped_mid_merge_claims_only_what_differs_from_main(self):
+        repo = self.ws.repo("alpha")
+        tree = self.ws.worktree(repo, "feat/r40-x", files=["src/app.py"])
+        self.ws.main_commit(repo, ["src/app.py", "docs/guide.md"], "theirs\n")
+        merge = subprocess.run(["git", "-C", str(tree), "merge", "-q", "origin/main"], capture_output=True, text=True)
+        self.assertNotEqual(merge.returncode, 0, "the fixture needs a merge stopped on a conflict")
+        git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+        self.ws.main_commit(repo, ["docs/guide.md"], "main moved on\n")
+        report = self.collect([{"id": "R41", "repo": "alpha", "paths": ["docs/guide.md"]},
+                               {"id": "R42", "repo": "alpha", "paths": ["src/app.py"]}])
+        [claim] = self.claims(report, "alpha")
+        self.assertEqual(claim.paths, ["src/app.py"], "a staged file equal to main's content is not claimed")
+        v = self.verdicts(report)
+        self.assertEqual(v["R41"].state, "clear")
+        self.assertEqual(v["R42"].state, "conflict", "the worktree still claims its real, conflicted change")
+
+    def test_a_deleted_file_main_still_has_is_claimed(self):
+        repo = self.ws.repo("alpha")
+        committed = self.ws.worktree(repo, "feat/r50-drop")
+        git(committed, "rm", "-q", "src/app.py")
+        git(committed, "commit", "-q", "-m", "drop app")
+        uncommitted = self.ws.worktree(repo, "feat/r51-drop")
+        (uncommitted / "docs/guide.md").unlink()
+        report = self.collect([{"id": "R52", "repo": "alpha", "paths": ["src/app.py"]},
+                               {"id": "R53", "repo": "alpha", "paths": ["docs/guide.md"]}])
+        self.assertEqual({c.ref: c.paths for c in self.claims(report, "alpha")},
+                         {"feat/r50-drop": ["src/app.py"], "feat/r51-drop": ["docs/guide.md"]},
+                         "deleting a file main still has is a change, committed or not")
+        self.assertEqual(report.idle, [])
+        v = self.verdicts(report)
+        self.assertEqual((v["R52"].state, v["R53"].state), ("conflict", "conflict"))
+
+    def test_header_counts_session_rows_read_and_live(self):
+        self.ws.repo("alpha")
+        alpha = self.tmp / "alpha"
+        sessions = [row("R1 running", alpha, True, NOW.isoformat()),
+                    row("R2 merged", alpha, False, NOW.isoformat(), "MERGED"),
+                    row("R3 long ago", "/nowhere", False, (NOW - timedelta(hours=100)).isoformat())]
+        text = inflight.render(self.collect(sessions=sessions))
+        self.assertIn("3 session rows read, 1 live.", text.split("## Claims")[0])
+        self.assertIn("No session list was given", inflight.render(self.collect()))
+        _, out, _ = self.run_cli(sessions, [])
+        self.assertEqual(json.loads(out)["sessions"], {"rows": 3, "live": 1})
 
     def test_idle_counts_from_when_head_moved_not_from_the_commit(self):
         repo = self.ws.repo("alpha")
