@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "goal": "A sealed run's `ledger spend` total should say what the run cost. A run that followed the Large work item close step recorded the whole run's spend as its last spend entry, so the total counted the run twice over its earlier units.",
+  "changed": [
+    "Large work item step 10 and show-me-your-work's spend line say a spend entry holds only the spend since the previous one, never a running total, with a run total in other data keys. Step 10 tests the limits with `ledger spend <run-id>`.",
+    "Step 11 records the close's own spend that way, then runs `ledger spend <run-id>` and compares its total with the estimate, and the planned calls with the calls that ran, in a decision entry. It used to ask for a final spend entry compared with the estimate.",
+    "cases/receipt-before-tick/rule-removed.patch carries the new show-me-your-work line, so it applies to this tree again."
+  ],
+  "claims": [
+    {
+      "claim": "The kit generates and validates with the new text, and bstack's version moves to 0.66.2 with a changes.yaml entry.",
+      "verdict": "VERIFIED",
+      "check": "make gen validate versions BASE=origin/main, and make claude-validate",
+      "commit": "92de201",
+      "record": ".changes/2026-11-29-spend-entry-increments/validate.txt",
+      "remaining": "Validation checks structure, not what an agent writes."
+    },
+    {
+      "claim": "The receipt-before-tick case still catches its rule: its rule-removed patch applies to this tree, and with it applied the case fails.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_cases.py, then one harness_lab run of the case on a commit of this tree with the patch applied, against agent-ledger main",
+      "commit": "92de201",
+      "record": ".changes/2026-11-29-spend-entry-increments/receipt-before-tick-norule.txt",
+      "remaining": "One run, not three; the case with the rule in place was not rerun."
+    },
+    {
+      "claim": "The full unit suite passes.",
+      "verdict": "VERIFIED",
+      "check": "python -m unittest discover -s tests on Python 3.12: 1743 tests, OK, 27 skipped",
+      "commit": "92de201",
+      "record": ".changes/2026-11-29-spend-entry-increments/unit.txt",
+      "remaining": "Run on macOS only; the pull request's validate run covers Linux."
+    },
+    {
+      "claim": "An agent closing a run under the new text records only the close's spend in its last spend entry.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "No eval ran: an eval case under cases/ needs agent rollouts, more than this text change costs. The next sealed tier 2 run is the check: its last spend entry should be the close's increment, and `ledger spend` should match the run's own reported total. agent-ledger's paired change makes `ledger append` print the summed spend, so a slip shows when it is written."
+    }
+  ],
+  "next": [
+    {
+      "item": "agent-ledger: `ledger append` of a spend entry prints the run's summed spend against the budget",
+      "source": "the agent-ledger PR opened with this one",
+      "why_now": "Text alone leaves the slip silent until someone runs `ledger spend`; the ledger change shows it at write time.",
+      "impact": "An agent that records a running total sees the overstated sum and any limit reached at once, not after the run is sealed."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.66.2"
+  }
+}
