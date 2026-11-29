@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.65.0 (2026-11-28)
+
+- local-ci's tick no longer spends the machine's one slot on a pull request that conflicts with its base. It tries the merge locally with `git merge-tree` after the fetch, and a conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` instead of a run. `run --pr N` refuses it the same way; `--force` runs the head as it is.
+- The tick has a stated order and reads it from GitHub again before each job: every watched repo's default branch head, then open pull request heads, the oldest pull request first. A head pushed while the tick works runs in the same tick.
+- `run` and `fallback` no longer wait for the tick's whole queue. The tick gives up the slot after each job and stops when a command is waiting, so the command goes next and the next tick goes on. `run` reports a verdict that is already there without waiting at all. Sessions get this once they run the updated plugin: an older `run` still works but can lose the slot to the tick's next job.
+- A pull request run whose pull request gets a new head is stopped within about 30 seconds: the old head's `pending` becomes `error` and the new head runs. A run on a branch always finishes.
+- Try: `Why does this pull request's local-ci status say it was not run?`
+
 ## bstack 0.64.0 (2026-11-28)
 
 - An agent calls a pull request ready to merge only after `pr_ready.py` confirms it from live GitHub state: open, not a draft, merge state `CLEAN`, and every check finished green. Otherwise the script exits 1 and names each pending or red check and the merge state, and the reply quotes what it printed. Opening a PR's step 10 runs it before any ready claim.

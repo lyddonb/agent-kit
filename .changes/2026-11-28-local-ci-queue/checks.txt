@@ -1,0 +1,33 @@
+All runs: tests/test_local_ci.py drives the real local_ci.py against a bare origin and a stub gh, with a temp state folder.
+
+On the script as it was before this change (red):
+  ConflictTest.test_tick_does_not_run_a_conflicted_pr_and_says_why_once: FAIL, ['pending', 'success'] != ['error']
+  ConflictTest.test_a_conflict_edits_the_comment_an_earlier_failure_left: FAIL, the comment says "passed"
+  ConflictTest.test_run_refuses_a_conflicted_pr_and_force_runs_the_head_as_it_is: FAIL, 0 != 1
+  QueueTest.test_tick_runs_the_default_branch_then_prs_oldest_first: FAIL, PRs ran newest first
+  QueueTest.test_every_default_branch_runs_before_any_pr: FAIL, the first repo's PR ran before the second repo's default branch
+  QueueTest.test_a_waiting_run_goes_next_and_the_tick_leaves_the_rest_to_the_next_tick: FAIL, the tick's next job started before the waiting run's
+  QueueTest.test_a_tick_takes_no_job_while_a_command_is_in_line: FAIL, the tick ran both jobs
+  QueueTest.test_run_reports_a_finished_verdict_without_waiting_for_the_slot: FAIL, run waited for the slot
+  QueueTest.test_a_head_pushed_during_a_tick_runs_in_that_tick: FAIL, the new head got no run
+  SupersededTest.test_a_pr_run_is_stopped_when_the_pr_gets_a_new_head: FAIL, the run on the replaced head went on
+  SupersededTest.test_a_pr_that_keeps_moving_goes_behind_the_prs_this_tick_has_not_run: FAIL before the fairness rule, the moved PR's new head ran ahead of a PR the tick had not run
+  Guards that pass before and after: ConflictTest.test_a_rebased_head_runs, ConflictTest.test_a_branch_job_is_never_checked_for_conflicts, SupersededTest.test_a_branch_run_goes_on_when_the_branch_moves
+
+On this change (green):
+  python3 -m unittest tests.test_local_ci: OK
+  ConflictTest, QueueTest and SupersededTest ten times in a row: OK every time
+  The same three classes on Python 3.9: OK
+
+Mutants of the script, each run against the test named:
+  caught: conflict check off -> ConflictTest
+  caught: PRs in GitHub's order -> QueueTest.test_tick_runs_the_default_branch_then_prs_oldest_first
+  caught: repo by repo -> QueueTest.test_every_default_branch_runs_before_any_pr
+  caught: tick ignores the line -> QueueTest.test_a_tick_takes_no_job_while_a_command_is_in_line
+  caught: run always takes the slot -> QueueTest.test_run_reports_a_finished_verdict_without_waiting_for_the_slot
+  caught: queue read once -> QueueTest.test_a_head_pushed_during_a_tick_runs_in_that_tick
+  caught: never stop -> SupersededTest.test_a_pr_run_is_stopped_when_the_pr_gets_a_new_head
+  caught: stop branch runs too -> SupersededTest.test_a_branch_run_goes_on_when_the_branch_moves
+  caught: force keeps the conflict check -> ConflictTest.test_run_refuses_a_conflicted_pr_and_force_runs_the_head_as_it_is
+
+The mutant "tick ignores the line" against test_a_waiting_run_goes_next: the waiting run still got the lock in most runs and lost it in some, which is why the line exists and why its own test holds the line directly.

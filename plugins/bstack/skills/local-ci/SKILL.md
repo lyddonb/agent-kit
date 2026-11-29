@@ -4,12 +4,12 @@ description: Run a repo's CI on this machine instead of GitHub-hosted runners an
 license: MIT
 metadata:
   author: lyddonb
-  version: "0.1.0"
+  version: "0.2.0"
 ---
 
 # Local CI
 
-`scripts/local_ci.py` runs a repo's `scripts/ci` at a commit in a throwaway worktree and posts the result to GitHub as the commit status `local-ci`, which the PR's checks list shows. A red run on a PR also writes one PR comment with the end of the log, edited in place on later runs. A launchd agent ticks every five minutes and runs every open PR head and the default branch head that has no finished `local-ci` status yet.
+`scripts/local_ci.py` runs a repo's `scripts/ci` at a commit in a throwaway worktree and posts the result to GitHub as the commit status `local-ci`, which the PR's checks list shows. A red run on a PR also writes one PR comment with the end of the log, edited in place on later runs. A launchd agent ticks every five minutes and runs the default branch head and every open PR head that has no finished `local-ci` status yet, one at a time, in the order under **The queue**.
 
 ## Move a repo to local CI
 
@@ -55,13 +55,25 @@ python3 <this skill's folder>/scripts/local_ci.py uninstall
 
 Install from a checkout that stays put (the plist records the script's path and the current PATH). Logs: `~/Library/Logs/local-ci.log`, and one log per run under `~/Library/Caches/local-ci/logs/`.
 
+## The queue
+
+One job runs at a time on the machine. A tick reads the queue from GitHub again before each job, so a head pushed while it works takes its place in the same tick:
+
+1. The default branch head of every watched repo, in `--repo` order. A broken default branch is found before any PR spends the slot.
+2. Open PR heads, the oldest PR first (lowest number), repo by repo. A PR keeps its place when it is rebased, and no PR waits behind every PR opened after it. To run one PR now, use `run --pr N`: it goes next, whatever its number.
+
+- **A PR head that conflicts with its base is not run.** After the fetch, local_ci.py tries the merge with `git merge-tree` (git 2.38 or newer), not GitHub's `mergeable`, which is unknown for minutes after a push. A conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` and no run. That head is not looked at again; the rebased head runs. If git cannot try the merge, the head runs and a line says why.
+- **The tick gives up the slot after each job.** A `run` or `fallback` that is waiting goes next, after the job in progress. The tick then stops and the next tick goes on with the queue, so the slot can sit idle until that tick starts (at most one interval).
+- **A PR run whose PR gets a new head is stopped.** The remote is asked every 30 seconds. The old head's `pending` becomes the `error` status `stopped: the PR got a new head, which runs instead`, with no comment and no test record. In a tick, the new head runs in the same tick, after the PRs that tick has not run yet, so a PR that keeps moving cannot keep the slot from the others. A `run --pr N` that is stopped exits 1 and leaves the new head to the tick. A run on a branch (`run --branch`, the default branch head) always finishes: each of its verdicts says which commit broke the branch.
+
 ## On a PR in a local-CI repo
 
-- After pushing, run it now rather than waiting for the tick: `local_ci.py run --repo OWNER/NAME=CHECKOUT --pr N`. It waits for any run in progress on this machine and exits 0 only when the head's verdict is `success`, whether it ran it or found it.
+- After pushing, run it now rather than waiting for the tick: `local_ci.py run --repo OWNER/NAME=CHECKOUT --pr N`. It exits 0 only when the head's verdict is `success`, whether it ran it or found it. A verdict that is already there is reported at once. Otherwise it waits for the job in progress on this machine and runs next, ahead of the rest of the tick's queue.
 - A PR is green only when its head sha has a `success` `local-ci` status. No status means the machine was off or asleep: run it yourself. Never read a missing status as passing.
 - It tests the PR head, not the merge with the base. Rebase a PR that sits behind a base change before trusting a green.
-- `error` means the run never started (no `scripts/ci` at that commit, a failed checkout). It stays until a new commit or `--force`.
-- Red: read the PR comment or the run's log, reproduce with `./scripts/ci`, and fix the cause. `--force` reruns a sha that already has a verdict; use it only after fixing something outside the repo (a tool, the machine), never to fish for green.
+- `error` means the commit has no verdict: the run never started (no `scripts/ci` at that commit, a failed checkout, a PR head that conflicts with its base) or was stopped because the PR got a new head. It stays until a new commit or `--force`.
+- A conflicted PR: rebase it or merge the base in, and push. `run --pr N` refuses a conflicted head the same way the tick does and exits 1. `run --pr N --force` skips the conflict check and runs the head as it is; that is also how to rerun a head whose conflict went away because the base changed.
+- Red: read the PR comment or the run's log, reproduce with `./scripts/ci`, and fix the cause. `--force` reruns a sha that already has a verdict; use it only after fixing something outside the repo (a tool, the machine) or to run a conflicted head on purpose, never to fish for green.
 
 ## When GitHub doesn't start a job that stays on Actions
 

@@ -8,9 +8,19 @@ one comment on the PR with the end of the log, edited in place on later runs.
 
 A job is (repo, sha, PR number or branch). Its status on GitHub is its state:
 none -> pending (posted when the run starts) -> success | failure | error. `error` means the run
-could not start (no scripts/ci, the checkout failed); `failure` means scripts/ci exited non-zero or
-timed out. A tick skips a sha that already has a finished `local-ci` status, and re-runs one whose
-`pending` is older than the timeout (a run that died), so ticks can repeat safely.
+did not start (no scripts/ci, the checkout failed, or a PR head that conflicts with its base);
+`failure` means scripts/ci exited non-zero or timed out. A tick skips a sha that already has a
+finished `local-ci` status, and re-runs one whose `pending` is older than the timeout (a run that
+died), so ticks can repeat safely.
+
+The queue. A tick runs one job at a time and reads the queue from GitHub again before each one:
+the default branch head of every repo, then open PR heads, the oldest PR first. A PR head that
+conflicts with its base (git merge-tree, after the fetch) is not run: it gets an `error` status
+that says so, and its new head runs. `run` refuses a conflicted head the same way; --force runs
+the head as it is. A PR run whose PR gets a new head is stopped (the remote is asked every 30
+seconds) and the old head's `pending` becomes `error`; its new head runs after the PRs the tick
+has not yet run. A branch run always finishes. The tick gives up the machine's one slot after each job, and stops when a `run`
+or `fallback` is waiting for it, so that command goes next and the next tick goes on with the queue.
 
 Usage:
   local_ci.py tick    --repo OWNER/NAME=CHECKOUT [--repo ...]   # every open PR head and the default branch head
@@ -43,7 +53,8 @@ recorder header.
 
 Options: --timeout SECONDS (default 1800) per run. Needs git and gh (logged in).
 Test hooks: LOCAL_CI_GH (the gh binary), LOCAL_CI_STATE (state folder, default
-~/Library/Caches/local-ci), LOCAL_CI_HOST (the name in status descriptions).
+~/Library/Caches/local-ci), LOCAL_CI_HOST (the name in status descriptions), LOCAL_CI_WATCH
+(seconds between checks that a running PR head is still the head, default 30).
 """
 
 from __future__ import annotations
@@ -65,7 +76,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 CONTEXT = "local-ci"
 RECORDS_REF = "refs/local-ci/records"
@@ -143,17 +154,48 @@ def git(repo: Path, *args: str) -> str:
 
 
 def discover(repo: Repo) -> List[Job]:
+    """The repo's default branch head, then its open PR heads, the oldest PR first."""
     meta = gh(f"repos/{repo.github}")
     default = meta["default_branch"]
     jobs = []
     head = gh(f"repos/{repo.github}/commits/{default}")
     jobs.append(Job(repo, head["sha"], f"refs/heads/{default}", default, None, default))
-    for pr in gh_list(f"repos/{repo.github}/pulls?state=open&per_page=100"):
+    pulls = gh_list(f"repos/{repo.github}/pulls?state=open&per_page=100")
+    for pr in sorted(pulls, key=lambda pr: pr["number"]):
         if pr["head"]["repo"] is None or pr["head"]["repo"]["full_name"] != repo.github:
             continue  # a fork's code never runs here
         jobs.append(Job(repo, pr["head"]["sha"], f"refs/pull/{pr['number']}/head",
                         pr["base"]["ref"], pr["number"], pr["head"].get("ref") or ""))
     return jobs
+
+
+def queue(repos: List[Repo], unreadable: set) -> List[Job]:
+    """The tick's order: every repo's default branch head, then every PR head. A repo GitHub
+    would not list is named once, added to `unreadable`, and left out for the rest of the tick."""
+    jobs: List[Job] = []
+    for repo in repos:
+        if repo.github in unreadable:
+            continue
+        try:
+            jobs += discover(repo)
+        except GhError as e:
+            print(f"{repo.github}: {e}", file=sys.stderr)
+            unreadable.add(repo.github)
+    return sorted(jobs, key=lambda job: job.pr is not None)
+
+
+def conflicts(job: Job) -> bool:
+    """Whether merging the fetched PR head into its fetched base conflicts. Decided here, not by
+    GitHub's `mergeable`, which is unknown for minutes after a push. A merge git cannot attempt
+    (a git before 2.38, unrelated histories) is not called a conflict: the head runs."""
+    p = subprocess.run(["git", "-C", str(job.repo.checkout), "merge-tree", "--write-tree",
+                        f"refs/remotes/origin/{job.base}", job.sha], capture_output=True, text=True)
+    if p.returncode == 1 and p.stdout.strip():
+        return True
+    if p.returncode != 0:
+        print(f"{job.label}: could not check for conflicts with {job.base}, running it: "
+              f"{p.stderr.strip()}", file=sys.stderr)
+    return False
 
 
 def pr_job(repo: Repo, number: int) -> Job:
@@ -394,12 +436,44 @@ def publish_quietly(repo: Repo) -> None:
         print(f"{repo.github}: published {count} test record{'s' * (count != 1)} to {RECORDS_REF}")
 
 
-def run_job(job: Job, timeout: int) -> str:
-    """Run one job and post its result. Returns the final state."""
+def head_moved(job: Job) -> bool:
+    """Whether the remote ref no longer points at the job's sha. An answer that cannot be had (no
+    network, a ref that is gone) is no: the run goes on."""
+    try:
+        p = subprocess.run(["git", "-C", str(job.repo.checkout), "ls-remote", "origin", job.ref],
+                           capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return False
+    now = p.stdout.split()[:1]
+    return p.returncode == 0 and bool(now) and now[0] != job.sha
+
+
+def report(job: Job, state: str, description: str, log: Optional[Path]) -> None:
+    """Post the job's final status, keep its PR comment current, and add a results line. `log` is
+    None when there is no verdict to show a log for; only a red run with a log opens a comment."""
+    post_status(job, state, description)
+    if job.pr is not None:
+        if state == "success":
+            upsert_comment(job, f"**local-ci** passed on `{job.sha[:7]}` ({description}).", create=False)
+        elif log is None:
+            upsert_comment(job, f"**local-ci** has no verdict on `{job.sha[:7]}`: {description}.", create=False)
+        else:
+            upsert_comment(job, (f"**local-ci** {state} on `{job.sha[:7]}`: {description}\n\n"
+                                 f"Last {LOG_TAIL_LINES} lines:\n\n```\n{log_tail(log)}\n```\n"
+                                 f"Run it yourself: `./scripts/ci` from the repo root."), create=True)
+    record({"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            "repo": job.repo.github, "sha": job.sha, "pr": job.pr, "state": state,
+            "description": description, "log": str(log or "")})
+
+
+def run_job(job: Job, timeout: int, check_conflicts: bool = True) -> str:
+    """Run one job and post its result. Returns the final state, with the reason in brackets when
+    the head got no verdict."""
     work = state_dir() / "work" / job.repo.github.replace("/", "__") / job.sha
     logs = state_dir() / "logs" / job.repo.github.replace("/", "__")
     logs.mkdir(parents=True, exist_ok=True)
     log = logs / f"{job.sha}.log"
+    shown: Optional[Path] = log
     started = time.monotonic()
     started_at = utc_stamp()
     scratch = scratch_dir(job.repo, job.sha)
@@ -409,7 +483,11 @@ def run_job(job: Job, timeout: int) -> str:
         f"+refs/heads/{job.base}:refs/remotes/origin/{job.base}")
     fetched = git(job.repo.checkout, "rev-parse", "refs/local-ci/head")
     if fetched != job.sha:
-        return "superseded"  # the branch moved since discovery; the next tick runs the new head
+        return "superseded"
+    if check_conflicts and job.pr is not None and conflicts(job):
+        description = f"not run: conflicts with {job.base}; rebase and the new head runs"
+        report(job, "error", description, None)
+        return f"error ({description})"
     post_status(job, "pending", f"running on {host_name()}")
     state, description = "error", ""
     try:
@@ -435,7 +513,14 @@ def run_job(job: Job, timeout: int) -> str:
             env.update(LOCAL_CI_RECORD=str(scratch / "test-results.jsonl"), QUALITY_PY=str(QUALITY_PY))
         except OSError as e:  # the run goes on without a record; its status never depends on one
             print(f"{job.label}: no record this run, cannot make {scratch}: {e}", file=sys.stderr)
-        code = execute(ci, work, env, log, timeout)
+        try:
+            code = execute(ci, work, env, log, timeout,
+                           stop=(lambda: head_moved(job)) if job.pr is not None else None)
+        except Stopped:
+            shutil.rmtree(scratch, ignore_errors=True)
+            description = "stopped: the PR got a new head, which runs instead"
+            shown = None
+            return f"error ({description})"
         if "LOCAL_CI_RECORD" in env:
             try:
                 keep_record(job, scratch, started_at, utc_stamp(), code)
@@ -454,77 +539,109 @@ def run_job(job: Job, timeout: int) -> str:
     finally:
         if not description:
             description = "local-ci crashed; see the log on the machine that ran it"
-        post_status(job, state, description)
-        if job.pr is not None:
-            if state == "success":
-                upsert_comment(job, f"**local-ci** passed on `{job.sha[:7]}` ({description}).",
-                               create=False)
-            else:
-                upsert_comment(job, (f"**local-ci** {state} on `{job.sha[:7]}`: {description}\n\n"
-                                     f"Last {LOG_TAIL_LINES} lines:\n\n```\n{log_tail(log)}\n```\n"
-                                     f"Run it yourself: `./scripts/ci` from the repo root."),
-                               create=True)
-        record({"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                "repo": job.repo.github, "sha": job.sha, "pr": job.pr, "state": state,
-                "description": description, "log": str(log)})
+        report(job, state, description, shown)
         if work.exists():
             subprocess.run(["git", "-C", str(job.repo.checkout), "worktree", "remove", "--force",
                             str(work)], capture_output=True)
             shutil.rmtree(work, ignore_errors=True)
 
 
-def locked(wait: bool):
-    """One run at a time on this machine. A tick that finds the lock taken does nothing; `run`
-    waits for it, so it never reports on a sha another run on this machine is still working on."""
-    def deco(fn):
-        def wrapper(*a, **k):
-            state_dir().mkdir(parents=True, exist_ok=True)
-            with (state_dir() / "lock").open("w") as fh:
-                try:
-                    fcntl.flock(fh, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    print("another local-ci run holds the lock; skipping")
-                    return 0
-                return fn(*a, **k)
-        return wrapper
-    return deco
+@contextlib.contextmanager
+def slot(explicit: bool):
+    """One run at a time on this machine. Yields whether this process holds the slot.
 
-
-@locked(wait=False)
-def cmd_tick(repos: List[Repo], timeout: int) -> int:
-    bad = 0
-    for repo in repos:
-        try:
-            jobs = discover(repo)
-        except GhError as e:
-            print(f"{repo.github}: {e}", file=sys.stderr)
-            bad += 1
-            continue
-        for job in jobs:
+    An explicit command (`run`, `fallback`) says it is waiting, then waits, so it never reports
+    on a sha another run on this machine is still working on. A tick takes the slot only when it
+    is free and nobody is waiting, and gives it up after each job, so a waiting command goes next."""
+    state_dir().mkdir(parents=True, exist_ok=True)
+    with (state_dir() / "lock").open("w") as lock, (state_dir() / "waiting").open("w") as waiting:
+        if explicit:
+            fcntl.flock(waiting, fcntl.LOCK_SH)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
             try:
-                if not needs_run(job, timeout):
-                    continue
+                fcntl.flock(waiting, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+                return
+        fcntl.flock(waiting, fcntl.LOCK_UN)
+        yield True
+
+
+def next_job(repos: List[Repo], timeout: int, unreadable: set, examined: set,
+             started: dict) -> "tuple[Optional[Job], int]":
+    """The first job in the queue that needs a run and this tick has not looked at, and how many
+    jobs could not be read on the way. `started` counts the runs this tick gave each PR: a PR
+    with fewer goes first, so one whose head keeps moving cannot keep the slot from the others."""
+    bad = 0
+    turn = sorted(queue(repos, unreadable),
+                  key=lambda job: (job.pr is not None, started.get((job.repo.github, job.pr), 0)))
+    for job in turn:
+        key = (job.repo.github, job.sha)
+        if key in examined:
+            continue
+        examined.add(key)
+        try:
+            if needs_run(job, timeout):
+                return job, bad
+        except GhError as e:
+            print(f"{job.label}: {e}", file=sys.stderr)
+            bad += 1
+    return None, bad
+
+
+def cmd_tick(repos: List[Repo], timeout: int) -> int:
+    bad, ran = 0, 0
+    unreadable: set = set()
+    examined: set = set()
+    started: dict = {}
+    while True:
+        with slot(explicit=False) as mine:
+            if not mine:
+                print("another local-ci run holds the slot or is waiting for it; "
+                      + (f"stopping after {ran} job{'s' * (ran != 1)}, the next tick goes on" if ran else "skipping"))
+                break
+            job, unread = next_job(repos, timeout, unreadable, examined, started)
+            bad += unread
+            if job is None:
+                for repo in repos:
+                    if repo.github not in unreadable:
+                        publish_quietly(repo)
+                break
+            try:
                 print(f"{job.label}: {run_job(job, timeout)}")
             except (GhError, RuntimeError) as e:
                 print(f"{job.label}: {e}", file=sys.stderr)
                 bad += 1
-        publish_quietly(repo)
-    return 1 if bad else 0
+            ran += 1
+            started[(job.repo.github, job.pr)] = started.get((job.repo.github, job.pr), 0) + 1
+    return 1 if bad or unreadable else 0
 
 
-@locked(wait=True)
 def cmd_run(job: Job, timeout: int, force: bool) -> int:
-    """Exit 0 only when the sha's verdict is success, whether this call ran it or found it."""
-    latest = None if force else latest_status(job)
-    if latest is not None and latest["state"] != "pending":
-        # Holding the lock, a pending can only be from a run that died or another machine: rerun it.
+    """Exit 0 only when the sha's verdict is success, whether this call ran it or found it. A
+    finished verdict is reported without the slot, since asking for the slot stops a tick. Once
+    the slot is held, a pending can only be from a run that died or another machine: rerun it."""
+    def existing() -> Optional[int]:
+        latest = None if force else latest_status(job)
+        if latest is None or latest["state"] == "pending":
+            return None
         print(f"{job.label}: {latest['state']} (existing: {latest.get('description', '')}; "
               f"pass --force to rerun)")
         return 0 if latest["state"] == "success" else 1
-    state = run_job(job, timeout)
-    print(f"{job.label}: {state}")
-    publish_quietly(job.repo)
-    return 0 if state == "success" else 1
+
+    found = existing()
+    if found is not None:
+        return found
+    with slot(explicit=True):
+        found = existing()
+        if found is not None:
+            return found
+        state = run_job(job, timeout, check_conflicts=not force)
+        print(f"{job.label}: {state}")
+        publish_quietly(job.repo)
+        return 0 if state == "success" else 1
 
 
 @dataclass(frozen=True)
@@ -561,17 +678,32 @@ def hosted_jobs(repo: Repo, sha: str) -> List[HostedJob]:
     return list(newest.values())
 
 
-def execute(script: Path, cwd: Path, env: dict, log: Path, timeout: int) -> Optional[int]:
-    """Run script, output to log. Returns its exit code, or None if it timed out and was killed."""
+class Stopped(Exception):
+    """execute killed the script because `stop` said so."""
+
+
+def execute(script: Path, cwd: Path, env: dict, log: Path, timeout: int,
+            stop: Optional[Callable[[], bool]] = None) -> Optional[int]:
+    """Run script, output to log. Returns its exit code, or None if it timed out and was killed.
+    With `stop`, asks it every LOCAL_CI_WATCH seconds and, on a yes, kills the script and raises Stopped."""
+    watch = float(os.environ.get("LOCAL_CI_WATCH") or 30)
+    deadline = time.monotonic() + timeout
     with log.open("w") as out:
         proc = subprocess.Popen([str(script)], cwd=cwd, env=env, stdout=out,
                                 stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            code = proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-            return None
+        while True:
+            left = max(0.0, deadline - time.monotonic())
+            try:
+                code = proc.wait(timeout=min(left, watch) if stop else left)
+                break
+            except subprocess.TimeoutExpired:
+                timed_out = time.monotonic() >= deadline
+                if timed_out or (stop is not None and stop()):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                    if timed_out:
+                        return None
+                    raise Stopped()
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)  # nothing scripts/ci started outlives it to touch its record
         return code
@@ -581,8 +713,12 @@ def fallback_context(job: str) -> str:
     return f"{job} (local fallback)"
 
 
-@locked(wait=True)
-def cmd_fallback(repo: Repo, pr: Optional[int], branch: Optional[str], only: List[str],
+def cmd_fallback(*args, **kwargs) -> int:
+    with slot(explicit=True):
+        return run_fallback(*args, **kwargs)
+
+
+def run_fallback(repo: Repo, pr: Optional[int], branch: Optional[str], only: List[str],
                  timeout: int, dry_run: bool, force: bool, checker_ref: Optional[str]) -> int:
     if pr is not None:
         info = gh(f"repos/{repo.github}/pulls/{pr}")
