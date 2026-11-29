@@ -1130,11 +1130,13 @@ on a hand-edited register row; and one real weekly brief has merged.
 answered 2026-11-27: a separate private books repo, the scope and thresholds above, and the
 name ("Head of Architecture" in prose, `arch` for branches and the script).
 **Prioritize when:** the books repo exists.
-**Status (2026-11-28):** in progress. Built in the `architecture` plugin: the register
+**Status (2026-11-29):** in progress. Built in the `architecture` plugin: the register
 (`check`, `summary`; 0.1.0, pull request 165) and `survey` with two of the four sensors, the
-schedule and the project activity (0.2.0). The activity sensor reads when a local branch last
-moved, not commits, deploys or agent sessions. Left: the books and a first brief, then the
-quiet-job and dependency-pin sensors, the daily job and the weekly run.
+schedule and the project activity (0.2.0, pull request 168). The activity sensor reads when a
+local branch last moved, not commits, deploys or agent sessions. The role's books exist, and a
+first survey and a first brief written by hand are in review there. Left: the quiet-job and
+dependency-pin sensors, a way to open a risk by hand through the script, a lock for two surveys
+at once, the daily job and the weekly run. They need a second charter.
 
 ## P2
 
