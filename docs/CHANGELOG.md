@@ -3,6 +3,11 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.63.4 (2026-11-28)
+
+- Cursor loads bstack's agents (beau-agent and comment-sicko) and, once per update, the session-start notice of what changed. The Stop hook and the commit gate stay on Claude Code.
+- Try: `Run agentfiles sync, reload the Cursor window, and start a chat. beau-agent is available as a subagent.`
+
 ## architecture 0.1.0 (2026-11-28)
 
 - The new architecture plugin keeps a register of risks to your systems' stability in a private books folder, one row per event in a risk's life. `arch.py check` rejects a row that makes an illegal move, a risk closed without a `receipt:`, scores that differ from the rubric, a rescore or an answer that names no question, a cell that a spreadsheet would run as a formula or that hides characters, and, with `--base`, an edited or deleted past row. With `--base`, rows already at the ref are not judged again by a rubric that changed since, and new rows are judged by the rubric as it was at the ref.
