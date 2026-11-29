@@ -549,6 +549,9 @@ check; on a clean one it exits 0.
 pull requests called ready; the same day an agent called two pull requests with pending checks
 ready to merge.
 **Prioritize when:** now. The prose rule was broken within hours of being written.
+**Status (2026-11-28):** built in bstack 0.64.0: `pr_ready.py` in beau-mode's `scripts/`,
+run by Opening a PR's step 10, with `tests/test_pr_ready.py` on recorded `gh` output. Done when
+its pull request merges.
 
 ## P2
 

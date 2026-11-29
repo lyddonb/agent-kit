@@ -3,6 +3,20 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.64.1 (2026-11-28)
+
+- beau-help lists the architecture plugin's new `survey` command, which compares scheduled jobs and project branch activity with what you wrote down.
+
+## bstack 0.64.0 (2026-11-28)
+
+- An agent calls a pull request ready to merge only after `pr_ready.py` confirms it from live GitHub state: open, not a draft, merge state `CLEAN`, and every check finished green. Otherwise the script exits 1 and names each pending or red check and the merge state, and the reply quotes what it printed. Opening a PR's step 10 runs it before any ready claim.
+- Try: `Run `python3 <beau-mode skill folder>/scripts/pr_ready.py <PR number>` inside a repo with an open pull request.`
+
+## bstack 0.63.4 (2026-11-28)
+
+- Cursor loads bstack's agents (beau-agent and comment-sicko) and, once per update, the session-start notice of what changed. The Stop hook and the commit gate stay on Claude Code.
+- Try: `Run agentfiles sync, reload the Cursor window, and start a chat. beau-agent is available as a subagent.`
+
 ## architecture 0.2.0 (2026-11-28)
 
 - `arch.py survey` now finds what the register missed, with no model, no network and no process started. It lists the launchd jobs and scheduled tasks on the machine against the `systems.yaml` inventory you write, and each project's recent local branch moves against the state in your projects file. It appends what it saw to `observations.csv`, opens one `unlisted-job` risk for each launchd or runner job no component claims, and adds a question when a project's fact changes to active but quiet or dormant but busy. A job or project that disappears gets one `gone` row. A second run on an unchanged machine adds nothing.
@@ -15,10 +29,6 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - The new architecture plugin keeps a register of risks to your systems' stability in a private books folder, one row per event in a risk's life. `arch.py check` rejects a row that makes an illegal move, a risk closed without a `receipt:`, scores that differ from the rubric, a rescore or an answer that names no question, a cell that a spreadsheet would run as a formula or that hides characters, and, with `--base`, an edited or deleted past row. With `--base`, rows already at the ref are not judged again by a rubric that changed since, and new rows are judged by the rubric as it was at the ref.
 - `arch.py summary --json` ranks the risks by a score and tier the script computes, never a model, with live risks first, and gives the same bytes every run.
 - Try: `Make a folder with `risks.csv` and `rubric.csv` as the arch-books skill describes, then run `arch.py check BOOKS` and `arch.py summary BOOKS --json`.`
-
-## bstack 0.63.4 (2026-11-28)
-
-- beau-help lists the architecture plugin's new `survey` command, which compares scheduled jobs and project branch activity with what you wrote down.
 
 ## bstack 0.63.3 (2026-11-28)
 

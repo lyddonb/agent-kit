@@ -1,6 +1,6 @@
 {
   "name": "bstack",
-  "version": "0.63.4",
+  "version": "0.64.1",
   "dependencies": [
     "principles"
   ],
