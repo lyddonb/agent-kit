@@ -1,0 +1,18 @@
+# pr_ready.py against live GitHub on 1d160c6
+$ python3 pr_ready.py 165
+PR 165 https://github.com/lyddonb/agent-kit/pull/165 is NOT ready to merge. Read from GitHub at 2026-11-29T02:55:38Z.
+  state: MERGED (not open)
+  passed: change-record, validate
+exit=1
+$ python3 pr_ready.py 151
+PR 151 https://github.com/lyddonb/agent-kit/pull/151 is NOT ready to merge. Read from GitHub at 2026-11-29T02:55:39Z.
+  state: MERGED (not open)
+  passed: change-record, validate
+exit=1
+$ python3 pr_ready.py 3 --repo lyddonb/trajectory
+PR 3 https://github.com/lyddonb/trajectory/pull/3 is NOT ready to merge. Read from GitHub at 2026-11-29T02:55:40Z.
+  checks: none reported (they may not have registered yet; if this repo runs no CI, say so instead of calling it ready)
+exit=1
+$ python3 pr_ready.py 99999
+pr_ready: `gh pr view 99999 --json number,url,state,isDraft,mergeable,mergeStateStatus,statusCheckRollup` failed (exit 1): GraphQL: Could not resolve to a PullRequest with the number of 99999. (repository.pullRequest)
+exit=2

@@ -6,7 +6,7 @@
     "local_ci.py: the tick's order is every repo's default branch head, then PR heads oldest first, read from GitHub again before each job.",
     "local_ci.py: locked becomes slot. run and fallback take a place in line before waiting; the tick holds the lock for one job and stops when a command waits. run reports an existing verdict without the slot.",
     "local_ci.py: a PR run whose PR gets a new head is stopped and its pending becomes error; the tick runs the new head after the PRs it has not run yet; a branch run always finishes.",
-    "SKILL.md: a new section, The queue, and the meaning of error, run and --force brought up to date. bstack 0.64.0."
+    "SKILL.md: a new section, The queue, and the meaning of error, run and --force brought up to date. bstack 0.65.0."
   ],
   "claims": [
     {
@@ -65,6 +65,6 @@
     }
   ],
   "release": {
-    "see": "changes.yaml bstack@0.64.0"
+    "see": "changes.yaml bstack@0.65.0"
   }
 }
