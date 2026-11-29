@@ -3,6 +3,10 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.66.2 (2026-11-29)
+
+- The Large work item playbook and show-me-your-work say a `spend` entry holds only the spend since the previous one, never a running total, because the ledger adds the entries up. The close records its own spend that way and compares `ledger spend`'s total with the estimate in a `decision` entry. The old wording asked for a final spend entry compared with the estimate, and a run that followed it recorded the whole run's spend again, so `ledger spend` overstated the run.
+
 ## bstack 0.66.1 (2026-11-28)
 
 - parallel-next's `inflight.py` no longer turns a leftover worktree into a false claim. A file whose content the default branch already holds is not claimed, so a squash-merged branch or a merge of main stopped part way claims only what main lacks. A worktree whose work all landed is listed under Idle worktrees with its idle hours and claims nothing.
