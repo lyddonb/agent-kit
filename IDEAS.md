@@ -182,3 +182,24 @@ the roadmap's Context loading section (R42, R43, and R23's `misled_by`). Not com
   better than the kit itself.
 - **Screen recordings as agent context.** Scribe's product. Coding agents already leave better
   traces: ledger trails, receipts and `.changes/` records.
+
+## From "How DoorDash reduced LLM search costs by 98% without losing accuracy" (2026-11-30)
+
+DoorDash's [post](https://careersatdoordash.com/blog/how-doordash-reduced-llm-search-costs-by-98-without-losing-accuracy/)
+moves web search out of the model API into a gateway: query in, normalized hits out, with an
+exact and a semantic cache, provider fallback, and a cost line per query. Search spend fell about
+98% at the same accuracy, and native search still won on recency-sensitive questions. The kit
+makes no paid search calls today, so nothing here is committed:
+
+- **A shared research cache across sessions.** Parallel sessions (parallel-next, swarm, research
+  subagents) often look up the same docs. DoorDash's cache warmth compounds across workloads.
+  Prioritize when the CFO books show web search or fetch as a real line item, or `book-skills`
+  shows research skills leading token use.
+- **If the kit ever ships a search MCP server, build it as a gateway.** Providers and their order
+  in config, an exact cache with a TTL set by how fast the answer goes stale, and one CFO row per
+  call with search cost apart from model cost. Not a model feature switched on.
+- **Results go back as structured data, not prose.** With native search on, models ignored
+  "answer only" instructions; a structured tool result kept the format. Applies to any skill
+  that grounds a model on the web and expects a fixed output shape.
+- **Set retrieval depth from an eval.** Their curve: big gain from 2 to 6 results, almost none
+  past 6. A prior for any skill's search or KB depth, not a number to copy.
