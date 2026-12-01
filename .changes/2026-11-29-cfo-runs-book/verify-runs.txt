@@ -1,0 +1,47 @@
+$ verify_runs.sh <agent-kit at d82868f> tests/fixtures/books   (real ledger CLI ledger 1.3.0, made-up runs in a temporary git repo)
+PASS import exits 0
+PASS open run refused with a message
+PASS estimate beside actual (est usd, act usd, act tokens, entries, estimated)
+PASS actual matches ledger spend
+PASS second import adds nothing
+PASS naming the open run exits 1
+PASS books check passes with the new book
+PASS tampered chain: exit 1
+PASS tampered chain: refusal message
+PASS tampered chain: nothing written
+exit 0
+
+--- verify_runs.sh ---
+#!/bin/bash
+# Real `ledger` CLI end to end for books.py runs. Usage: verify_runs.sh AGENT_KIT_CHECKOUT BOOKS_TEMPLATE_DIR
+set -u
+K=$1; TPL=$2; T=$(mktemp -d); B="uv run -q --python 3.12 $K/plugins/cfo/skills/cfo-books/scripts/books.py"
+A='{"kind":"agent","id":"demo@claude-code#abcd","on_behalf_of":"someone@github","tool":"claude-code","model":"opus","session":"abcd"}'
+fail=0; ok(){ if [ "$1" = "$2" ]; then echo "PASS $3"; else echo "FAIL $3 (got $1, want $2)"; fail=1; fi; }
+mkdir $T/r && cd $T/r && git init -q && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+for s in done open; do ledger init $s --date 2026-01-05 --actor "$A" --why demo >/dev/null; done
+mkdir -p .audit/runs/2026-01-05-done && cat > .audit/runs/2026-01-05-done/charter.md <<'C'
+---
+run_id: 2026-01-05-done
+tier: 2
+budget: {usd: 50, tokens: 8000000, wall_clock: 8h, max_parallel_agents: 4}
+estimate: {usd: 4, tokens: 90000, wall_clock: 1h, calls: {rollouts: 0, reviews: 1}}
+---
+C
+ledger append --run 2026-01-05-done --actor "$A" --type spend --summary u1 --why demo --data '{"usd_micros":4250000,"tokens":100000,"estimate":true}' >/dev/null
+ledger append --run 2026-01-05-done --actor "$A" --type spend --summary u2 --why demo --data '{"usd_micros":1000000,"tokens":5000}' >/dev/null
+ledger append --run 2026-01-05-open --actor "$A" --type spend --summary u1 --why demo --data '{"usd_micros":1}' >/dev/null
+git add -A && git -c user.name=t -c user.email=t@example.com commit -qm runs && ledger seal 2026-01-05-done --actor "$A" >/dev/null && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm seal
+cp -R $TPL $T/books && (cd $T/books && rm -rf .git && git init -q && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm base)
+$B runs $T/books $T/r --source demo > $T/o1; ok $? 0 "import exits 0"
+grep -q "refused 2026-01-05-open: not sealed" $T/o1; ok $? 0 "open run refused with a message"
+row=$(grep ',2026-01-05-done,' $T/books/ledger/runs.csv | cut -d, -f7,12,13,15,16); ok "$row" "4.00,5.25,105000,2,1" "estimate beside actual (est usd, act usd, act tokens, entries, estimated)"
+ok "$(ledger spend 2026-01-05-done --root $T/r | grep -o '\$5.25 used')" '$5.25 used' "actual matches ledger spend"
+cp $T/books/ledger/runs.csv $T/before; $B runs $T/books $T/r --source demo >/dev/null; cmp -s $T/before $T/books/ledger/runs.csv; ok $? 0 "second import adds nothing"
+$B runs $T/books $T/r --source demo --run 2026-01-05-open >/dev/null; ok $? 1 "naming the open run exits 1"
+$B check $T/books --base HEAD >/dev/null; ok $? 0 "books check passes with the new book"
+sed -i '' 's/4250000/1250000/' .audit/runs/2026-01-05-done/ledger.jsonl
+rm $T/books/ledger/runs.csv; $B runs $T/books $T/r --source demo > $T/o2; ok $? 1 "tampered chain: exit 1"
+grep -q "refused: \`ledger verify\` failed" $T/o2; ok $? 0 "tampered chain: refusal message"
+test -e $T/books/ledger/runs.csv; ok $? 1 "tampered chain: nothing written"
+rm -rf $T; exit $fail

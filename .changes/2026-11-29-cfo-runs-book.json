@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "goal": "Show the cost of each governed agent run in the CFO's books, its charter estimate beside what it actually cost, linked by run id and read from the spend entries of sealed agent-ledger runs. It is the base for calibrated estimates, driver-based forecasts and a spend gate that reads the monthly envelope (the books' roadmap P4.1).",
+  "changed": [
+    "books.py runs BOOKS_DIR REPO_DIR runs `ledger verify` on the repo, then appends one row per sealed run to ledger/runs.csv: tier, staffing, estimate and budget from charter.md, and the run's spend entries added up the way `ledger spend` adds them. A failed verify books nothing, a run that is not sealed is refused, and a run already booked is skipped.",
+    "check validates ledger/runs.csv when it exists: its header, its fields, one run row per source and run id, adjustment rows that follow their run, and the append-only check against --base. `append --book runs` adds an adjustment row through the same check, because a sealed run takes no new entries.",
+    "summary has a runs section (`runs` in --json): runs sealed in the month, each estimate beside its actual with adjustments applied. Runs never add to cash or to the API-equivalent total. cfo-brief reads it, and the cfo-books skill and the books layout describe the new book."
+  ],
+  "claims": [
+    {
+      "claim": "Against the real ledger CLI, importing a sealed run books one row with estimate and actual side by side, the actual equals `ledger spend`, a second import leaves the book byte for byte the same, an open run is refused with a message (exit 1 when named), a tampered chain refuses the whole import and writes nothing, and the books check passes with the new book.",
+      "verdict": "VERIFIED",
+      "check": "verify_runs.sh: made-up runs written with `ledger init`, `ledger append` and `ledger seal` in a temporary git repo, then books.py runs, check and summary on a copy of tests/fixtures/books",
+      "commit": "d82868f",
+      "record": ".changes/2026-11-29-cfo-runs-book/verify-runs.txt",
+      "remaining": "The script runs on this machine only: public CI does not install agent-ledger, so the unit tests use a stub ledger."
+    },
+    {
+      "claim": "The whole suite passes, including 23 new tests for the import, the new book's checks, adjustments and the summary section.",
+      "verdict": "VERIFIED",
+      "check": "python -m unittest over the five test_books modules, then make test, on Python 3.12",
+      "commit": "d76897c",
+      "record": ".changes/2026-11-29-cfo-runs-book/tests.txt",
+      "remaining": "The whole suite last ran before main gained bstack 0.68.0 (the push gate); on this final base only make check, validate and the books, release and record tests ran. This pull request's validate run is the whole-suite check on it."
+    },
+    {
+      "claim": "cfo 0.5.0 installs from this checkout and a session lists cfo:cfo-books.",
+      "verdict": "VERIFIED",
+      "check": "verify-kit: drive install, then cli plugin install cfo@agent-kit, plugin list, and a session's init event",
+      "commit": "d76897c",
+      "record": ".changes/2026-11-29-cfo-runs-book/verify-kit.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "cfo-books still triggers on the phrases its description lists.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "verify-kit does not map a model choosing a skill from plain words. The description only gained a phrase."
+    }
+  ],
+  "next": [
+    {
+      "item": "Book the existing sealed runs into the private books and mark P4.1 done there",
+      "source": "the books' roadmap P4.1",
+      "why_now": "The command exists once this merges, and sealed runs with spend entries are already waiting.",
+      "impact": "The weekly brief can show estimate beside actual for every governed run."
+    },
+    {
+      "item": "Move the books repo's checker pin to the agent-kit commit that has this change",
+      "source": "inferred: the books CI runs a pinned books.py, which predates ledger/runs.csv",
+      "why_now": "Until the pin moves, the books' CI scans the new book for forbidden content but does not check its schema or append-only history.",
+      "impact": "A hand edit to a booked run fails CI, as it does for charges."
+    },
+    {
+      "item": "Write the Phase 4 plan, starting with calibrated estimates",
+      "source": "the books' roadmap P4.2",
+      "why_now": "Estimate and actual now sit side by side, and several runs' spend entries turned out to be running totals; the plan should say how estimates learn from runs whose records needed an adjustment.",
+      "impact": "estimate-run prices a new charter from how far off past estimates were."
+    }
+  ],
+  "release": {
+    "note": "The CFO can now book governed agent runs: `books.py runs` reads a repo's sealed agent-ledger runs and records each charter's estimate beside the run's recorded spend, and the monthly summary shows them."
+  }
+}

@@ -1,0 +1,17 @@
+$ python -m unittest tests.test_books tests.test_books_runs tests.test_books_vercel tests.test_books_claude_code tests.test_books_questions   (Python 3.12, first at 59b50f4 before the rebase onto main)
+Ran 211 tests in 147.185s
+
+OK
+
+$ make test   (whole suite, on the feature and release rebased on main before bstack 0.68.0 merged)
+kitgen: 29 generated files and 27 files with GENERATED blocks up to date
+validate: 45 skills in 8 plugins, 175 script commands, 0 errors, 0 warnings
+Ran 1785 tests in 1473.952s
+OK (skipped=27)
+
+$ make check validate; python -m unittest tests.test_books tests.test_books_runs tests.test_whats_new tests.test_check_versions tests.test_debrief tests.test_validate_commands   (at d76897c, the final base)
+kitgen: 29 generated files and 27 files with GENERATED blocks up to date
+validate: 45 skills in 8 plugins, 175 script commands, 0 errors, 0 warnings
+
+OK
+exit 0
