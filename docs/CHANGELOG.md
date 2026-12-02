@@ -3,6 +3,18 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.68.3 (2026-12-01)
+
+- beau-help lists architecture 0.4.0, whose daily job runs the survey on the Mac without a session.
+
+## architecture 0.4.0 (2026-12-01)
+
+- `daily-survey.sh` runs `arch.py survey` once a day from launchd, with no model, in a fresh clone of your books repo. When the survey adds rows it commits them to the week's `arch/brief-YYYY-MM-DD` branch and opens one pull request for you to merge. When nothing changed it pushes nothing. `--install`, `--uninstall`, `--status`, `--run-now`, `--print-plist` and `--dry-run` work as in the cfo job.
+- The job pushes only to a branch named `arch/brief-` plus a date, never to `main` and never forced, and never merges, closes or deletes anything. A refused push ends the run as `rejected` and the next hourly start tries again. Its log holds counts, dates, the branch and the state, and no job label, project name or path.
+- Nothing committed to the books can configure what the job runs: git runs with the user and system configuration, hooks and attributes off, and uv runs with its configuration off from outside the clone. A commit that would hold any file other than `observations.csv`, `risks.csv` and `questions.md` fails the run.
+- `references/weekly-brief.md` gives the steps of the weekly run: pick the week's branch, record the owner's answers with `arch.py risk`, summarize, write the brief from `summary --json` alone and open the pull request.
+- Try: `Run `bash daily-survey.sh --print-plist --repo OWNER/NAME --projects FILE --owner LOGIN` to see the launch agent it would install, then the same with `--dry-run` in place of `--print-plist`.`
+
 ## bstack 0.68.2 (2026-12-01)
 
 - beau-help lists the architecture plugin's new `risk` command, which records each event in a risk's life through the script.
