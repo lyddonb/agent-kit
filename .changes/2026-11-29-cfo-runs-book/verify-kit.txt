@@ -1,0 +1,10 @@
+verify-kit, workspace launched on this checkout (scrubbed profile, no login, no model call):
+$ control-kit doctor            -> doctor: ready to drive
+$ control-kit drive install     -> PASS install, 3 steps; PASSED: 1/1 features
+$ control-kit cli -- plugin install cfo@agent-kit   -> Successfully installed plugin: cfo@agent-kit
+$ control-kit cli -- plugin list --json             -> "id": "cfo@agent-kit", "version": "0.5.0", "enabled": true
+$ control-kit cli -- -p hi --output-format stream-json --verbose   (init event skills, cfo entries)
+"cfo:cfo-books"
+"cfo:cfo-brief"
+"cfo:estimate-run"
+"cfo:spend-snapshot"

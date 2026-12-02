@@ -1,6 +1,6 @@
 # Survey: formats and rules
 
-`arch.py survey` reads a launchd folder, a scheduled-tasks folder, a projects file and the text files inside each project's `.git` folder. It needs no model and no network, and starts no process at all: it never runs `git`, so a clone's own config cannot make it run a program. Two surveys at once on the same books are not supported yet; run one at a time.
+`arch.py survey` reads a launchd folder, a scheduled-tasks folder, a projects file and the text files inside each project's `.git` folder. It needs no model and no network, and starts no process at all: it never runs `git`, so a clone's own config cannot make it run a program.
 
 ```sh
 uv run --python 3.12 scripts/arch.py survey BOOKS --projects FILE --owner LOGIN \
@@ -74,4 +74,11 @@ The survey builds all three files in memory, runs `check` on them and writes onl
 - `risks.csv`, `rubric.csv`, `observations.csv`, `systems.yaml`, `questions.md` and the books folder itself must not be symlinks, or the survey, `check` and `summary` exit 2.
 - A planned file over 5,000,000 bytes exits 2 before anything is written. Before the first write, every file about to change is read again and compared with what was loaded; a file that changed exits 2 and nothing is written.
 - Each file is written to a temporary file in the books folder and moved into place with a rename, in this order: `questions.md`, `risks.csv`, `observations.csv`. Observations go last, so a crash between files leaves a state the next run finishes: a question already under `## Open` is not asked twice, and a risk already opened is not opened twice.
-- There is no lock file. Two surveys at once are not supported yet.
+- The survey (not with `--dry-run`) holds a lock for the whole read, plan and write; `arch.py risk` holds the same one. The lock is `BOOKS/.arch.lock`, created with `O_CREAT | O_EXCL | O_NOFOLLOW`, holding the pid and a UTC time as text, and removed when the writer exits normally or raises. A writer that is killed leaves it, and the message the next writer prints says how to remove it. A writer removes only the file it created: if the lock was replaced while it ran, it leaves that file alone and says so on stderr. It starts no process.
+- A second writer exits 3 (not 1, so a caller can tell "retry later" from "row refused"), names the lock file, the pid and its age in seconds, and writes nothing. A lock left by a killed writer is never broken automatically: check that no `arch.py` is running, then remove the file by hand (`rm BOOKS/.arch.lock`). A symlink at that path exits 2.
+- `check`, `summary` and any `--dry-run` never take the lock and work while it is held. The lock file does not make `check` fail. Add `.arch.lock` to the books repo's `.gitignore` so it is never committed.
+- The lock stops two writers on one machine. Two branches surveyed from one base are a different case, below.
+
+## The same observation twice
+
+Two branches surveyed from one base both append the same new rows; when both merge, `observations.csv` holds a row twice in a row (same date, sensor, subject, fact and detail). `check` passes: a row is judged against the latest row for its key, and only an earlier date fails. `summary` counts the key once, because only the latest row per key counts. The duplicate is harmless, and it stays, since a past row is never edited. `tests/test_arch_risk.py` holds the test.

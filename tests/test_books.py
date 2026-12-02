@@ -880,7 +880,7 @@ class SummaryTest(Case):
     def test_json_keys_and_string_money(self):
         s = self.summary()
         self.assertEqual(list(s), ["month", "as_of", "currency", "cash", "envelope", "monthly_equivalent",
-                                   "renewals", "renewals_undated", "unknown", "api_equivalent"])
+                                   "renewals", "renewals_undated", "unknown", "api_equivalent", "runs"])
         self.assertEqual((s["month"], s["as_of"], s["currency"]), ("2026-01", "2026-01-06", "USD"))
         for value in (s["cash"]["total"], s["envelope"]["usd"], s["monthly_equivalent"]["total"],
                       s["api_equivalent"]["total"], *s["cash"]["by_provider"].values()):
@@ -896,7 +896,8 @@ class SummaryTest(Case):
         self.assertEqual(r.returncode, 0, r.stderr)
         heads = ["Cash for 2026-01: $30.50", "  By provider:", "  By project:",
                  "Envelope: $30.50 of $100.00 (30.5%), warning at 80%, status proposed",
-                 "Monthly equivalent", "Renewals in the next 30 days", "Unknown amounts", "API-equivalent"]
+                 "Monthly equivalent", "Renewals in the next 30 days", "Unknown amounts", "API-equivalent",
+                 "Agent runs sealed in 2026-01"]
         at = [r.stdout.find(h) for h in heads]
         self.assertNotIn(-1, at, r.stdout)
         self.assertEqual(at, sorted(at))

@@ -17,6 +17,7 @@ Price the work before it starts, so the budget in its charter is a number with a
 | File | Holds |
 |---|---|
 | `ledger/charges.csv` | One row per charge: `charge_date, period_start, period_end, provider, service, charge_type, billed_cost, currency, api_equivalent_cost, project, status, source, evidence` (FOCUS-style) |
+| `ledger/runs.csv` | One row per sealed agent-ledger run, written by `books.py runs`: the charter's estimate and budget beside the run's recorded spend. API-equivalent, never cash. Created on the first import |
 | `projects.yaml` | Which project each provider resource belongs to; new ones are `state: proposed` until confirmed |
 | `budgets.yaml` | The monthly envelope and alert rules; `status: proposed` until the user confirms |
 | `renewals.yaml` | Upcoming renewals and vendor changes to watch |

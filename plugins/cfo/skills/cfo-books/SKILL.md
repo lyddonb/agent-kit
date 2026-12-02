@@ -1,13 +1,13 @@
 ---
 name: cfo-books
-description: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions). Checks find schema errors, forbidden content such as card numbers, account IDs and API keys, and rewritten ledger history. Use before committing or opening a PR against the books, to add ledger rows, to get a month's spend numbers, when a books CI check fails, or when asked to "check the books", "validate the ledger" or "summarize the month".
+description: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions). Checks find schema errors, forbidden content such as card numbers, account IDs and API keys, and rewritten ledger history. Use before committing or opening a PR against the books, to add ledger rows, to book sealed agent-ledger runs (estimate beside actual), to get a month's spend numbers, when a books CI check fails, or when asked to "check the books", "validate the ledger" or "summarize the month".
 license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
 ---
 
-# CFO books: check, append, summary, claude-code, vercel
+# CFO books: check, append, summary, claude-code, vercel, runs
 
 Run the checker before you commit anything to the books. The other cfo skills do this before they commit.
 
@@ -17,6 +17,7 @@ Run the checker before you commit anything to the books. The other cfo skills do
 | File | Holds |
 |---|---|
 | `ledger/charges.csv` | One row per charge: `charge_date, period_start, period_end, provider, service, charge_type, billed_cost, currency, api_equivalent_cost, project, status, source, evidence` (FOCUS-style) |
+| `ledger/runs.csv` | One row per sealed agent-ledger run, written by `books.py runs`: the charter's estimate and budget beside the run's recorded spend. API-equivalent, never cash. Created on the first import |
 | `projects.yaml` | Which project each provider resource belongs to; new ones are `state: proposed` until confirmed |
 | `budgets.yaml` | The monthly envelope and alert rules; `status: proposed` until the user confirms |
 | `renewals.yaml` | Upcoming renewals and vendor changes to watch |
@@ -54,7 +55,8 @@ Use `--base origin/main` (or any ref) on a branch or PR. Leave it off for a quic
 | `questions.md` problem | Each question is `- **Q<n> (YYYY-MM-DD) <title>.** text`, under `## Open` or `## Answered`. Ids are unique across both sections. An answered one carries `**Answered YYYY-MM-DD:**`. An `Answer:` line under an Open question is fine; it means answered, not yet moved. |
 | `missing top-level key` or `unsupported YAML` | The YAML files use a small subset (block maps, lists, flow maps, quoted strings, `>-`). Rewrite the named line in that style. |
 | `forbidden content` | A card number (Luhn-valid, 13 to 19 digits), a 12-digit account ID, or a secret-shaped token. The message gives the kind, never the value. Remove it from the file. If it is already committed, tell the user, because history needs cleaning. A 12-digit receipt number is fine in the `evidence` column. Under `.audit/` (agent-ledger run records), sha256 and git hashes are not flagged, and session archives (`.audit/runs/<run>/sessions/*.jsonl.gz`) are skipped: they are gzip, quote hashes and test fixtures, and agent-ledger's `ledger scan` checks them for secrets in its `ledger-verify` CI check. |
-| `changed since REF` or `removed since REF` | A ledger line that exists at REF was edited or deleted. Restore it and add an `adjustment` row instead. |
+| `changed since REF` or `removed since REF` | A ledger line (in `charges.csv` or `runs.csv`) that exists at REF was edited or deleted. Restore it and add an `adjustment` row instead. |
+| a `ledger/runs.csv` message | The header is the 17 columns under "Book agent runs"; `sealed_date` is a date; `source` is a repo name; `run_id` is an agent-ledger run id; a `run` row has non-negative amounts and whole-number counts, and a source and run id appear in one `run` row only; an `adjustment` row follows its run's row, sets `actual_usd` (and optionally `actual_tokens`) and leaves the other run columns empty. |
 
 ## Append rows
 
@@ -62,7 +64,7 @@ Use `--base origin/main` (or any ref) on a branch or PR. Leave it off for a quic
 uv run --python 3.12 <skill dir>/scripts/books.py append BOOKS_DIR ROWS_CSV
 ```
 
-`ROWS_CSV` has a header with any of the 13 ledger columns in any order, and at least `evidence`. A column you leave out stays empty; nothing is filled in for you. An unknown column is an error (exit 2).
+`ROWS_CSV` has a header with any of the 13 ledger columns in any order, and at least `evidence`. With `--book runs` it takes `ledger/runs.csv`'s columns instead and appends there, for an `adjustment` row (see "Book agent runs"). A column you leave out stays empty; nothing is filled in for you. An unknown column is an error (exit 2).
 
 A row whose `evidence` is already in the ledger, or repeats an earlier row in `ROWS_CSV`, is skipped. Before writing, the whole check runs on the ledger as it would be after the append. If the books already had a problem, or the new rows add one, it prints the problems and `refused, ledger unchanged` (exit 1) and the file is byte-identical. Otherwise it writes atomically and prints `added N, skipped M (evidence already in the ledger)`. With nothing to add it does not touch the file.
 
@@ -72,7 +74,7 @@ A row whose `evidence` is already in the ledger, or repeats an earlier row in `R
 uv run --python 3.12 <skill dir>/scripts/books.py summary BOOKS_DIR --month YYYY-MM [--as-of YYYY-MM-DD] [--json]
 ```
 
-It runs the checks first and prints the problems (exit 1) instead of numbers if the books are not clean. `--as-of` defaults to today and sets the renewals window, so briefs and tests are repeatable. Text output has sections in this order: Cash, Envelope, Monthly equivalent, Renewals, Unknown amounts, API-equivalent.
+It runs the checks first and prints the problems (exit 1) instead of numbers if the books are not clean. `--as-of` defaults to today and sets the renewals window, so briefs and tests are repeatable. Text output has sections in this order: Cash, Envelope, Monthly equivalent, Renewals, Unknown amounts, API-equivalent, Agent runs.
 
 Rules behind the numbers:
 - **Cash** is the `verified` rows with a `charge_date` in the month, adjustments included. `usage-equivalent` rows never count. A yearly charge is cash in its month only.
@@ -81,6 +83,7 @@ Rules behind the numbers:
 - **Renewals** are `renewals.yaml` entries due 0 to 30 days after `--as-of`. Entries without a date go to `renewals_undated`.
 - **Unknown** lists every `unknown` row in the whole ledger, with its line number, until it is resolved.
 - **API-equivalent** sums `api_equivalent_cost` for the month and is never added to cash. `claude_code_latest_week` is the newest week of `claude-code` rows anywhere in the ledger, so a brief can say how old the Claude Code numbers are.
+- **Runs** lists the `ledger/runs.csv` runs whose `sealed_date` is in the month, each actual with every adjustment for that run applied. `actual_total` adds their actuals; `compared` adds estimate and actual over only the runs that have both. Runs are never added to cash or to API-equivalent: the weekly Claude Code rows already price the same sessions.
 
 `--json` money values are strings with two decimals (exact, no floats). Other skills read these keys:
 
@@ -93,6 +96,9 @@ renewals[{vendor, plan, amount_usd, cadence, next, days}]
 renewals_undated[{vendor, plan}]
 unknown[{line, charge_date, provider, service, evidence}]
 api_equivalent: total, by_project{}, claude_code_latest_week   (e.g. "2026-W43", or null)
+runs: count, actual_total, compared{runs, estimate, actual},
+      rows[{source, run_id, sealed_date, tier, estimate_usd, actual_usd, estimate_tokens, actual_tokens,
+            spend_entries, estimated_entries, adjustments, line}]   (missing figures are null)
 ```
 
 ## Price Claude Code usage
@@ -129,6 +135,23 @@ Run `--dry-run` first. Standard library only; Python 3.10 or later, through uv.
 - One row per project whose week rounds to $0.01 or more (service "Vercel usage"). If none does, one $0.00 row with service "usage read" and project `shared`, so the books show the week was read. A project whose week is not zero but rounds to under $0.01 is listed in the report (`below_one_cent`, with its exact cost), not booked. A week total of -$0.01 or less (a credit) is booked as `usage` with a negative `billed_cost`; the books check allows it.
 - Rows are `usage`, `verified`, source `vercel-focus`, evidence `vercel-focus:2026-W44:project`. They go through the same path as `append`, so the full check runs first. A week that already has any `vercel-focus` row is skipped whole: a rerun adds nothing, and a late change never splits a recorded week. To correct one, add `adjustment` rows.
 - Only dates, service, project key, cost and currency are kept. Team, project and account ids are never written or printed. Non-USD input is an error naming the line.
+
+## Book agent runs
+
+```sh
+uv run --python 3.12 <skill dir>/scripts/books.py runs BOOKS_DIR REPO_DIR [--run RUN_ID ...] [--source NAME] [--ledger PATH] [--dry-run] [--json]
+```
+
+Reads the [agent-ledger](https://github.com/lyddonb/agent-ledger) runs in `REPO_DIR/.audit/` and books one row per sealed run in `ledger/runs.csv`: what the run's charter estimated beside what its `spend` entries recorded, linked by run id. Run `--dry-run` first. It needs the `ledger` CLI (`--ledger` names another path).
+
+- Columns, in order: `sealed_date, source, run_id, row_type, tier, staffing, estimate_usd, estimate_tokens, estimate_wall_clock, budget_usd, budget_tokens, actual_usd, actual_tokens, actual_wall_s, spend_entries, estimated_entries, evidence`. `row_type` is `run` or `adjustment`.
+- It runs `ledger verify --root REPO_DIR` first. If that fails, it prints the last lines of verify's output and `refused: ...`, books nothing and exits 1. A broken chain anywhere in the repo stops the whole import.
+- A run is booked only when it is sealed: its last entry is a `seal` and `.audit/INDEX.jsonl` lists it. An open run is listed as `refused ... not sealed` and booked on a later import. Naming an unsealed run with `--run` exits 1.
+- **Estimate** comes from the charter front matter (`charter.md`): `estimate.usd`, `estimate.tokens`, `estimate.wall_clock`, `budget.usd`, `budget.tokens`, `tier` and `staffing`. A run with no charter has empty estimate cells; nothing is guessed.
+- **Actual** adds the run's `spend` entries the way `ledger spend` does: each entry is spend since the previous one, and an entry without a whole, non-negative `usd_micros` is left out and named by seq in the report. Micros become dollars rounded half up to the cent. `actual_tokens` and `actual_wall_s` add `tokens` and `wall_s` where present. `spend_entries` counts every spend entry and `estimated_entries` those with `estimate: true`, so a reader can see that the actual is itself an estimate.
+- A sealed run with no spend entry and no charter estimate is counted under `no_spend` and not booked.
+- Evidence is `ledger-run:<source>:<run id>`. `source` is the name of `REPO_DIR`'s `origin` remote (or its folder name); `--source` overrides it. A run already in the book is skipped, so a rerun adds nothing. Rows go through the same path as `append`, so the full check runs first.
+- A sealed run takes no new entries, so a wrong figure is corrected in the books: append an `adjustment` row with `books.py append BOOKS_DIR ROWS_CSV --book runs`. It names the `source` and `run_id`, a `sealed_date` (the day of the correction), `actual_usd` as the change (negative lowers it), optionally `actual_tokens`, and evidence saying why. Summary applies it to the run's actual.
 
 ## Weekly Mac job for Claude Code usage and Vercel billing
 

@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "goal": "Make an agent's push to a repo's default branch impossible without the human's say-so, including the push that follows a main upstream under push.default=tracking.",
+  "changed": [
+    "plugins/bstack/hooks/push_gate.py: a PreToolUse hook on Bash. It finds each git push in the command, follows cd and -C, and works out each destination by git's rules (push.default, the branch's upstream, refspecs, --all) against the remote's default branch from origin/HEAD. In enforce it returns permissionDecision ask with the branch named; in observe it logs a would-block flag; it fails open.",
+    "plugins/bstack/hooks/hooks.json runs it beside the commit gate; docs/ARCHITECTURE.md adds its row to the gate table.",
+    "bstack 0.68.0 with a changelog entry."
+  ],
+  "claims": [
+    {
+      "claim": "In a Claude Code session with this plugin and push-gate: enforce, the 2026-11-29 command shape (`git push -q -u origin <branch>` on a worktree branch that tracks origin/main under push.default=tracking) is stopped and main is unchanged, while `git push -u origin HEAD:refs/heads/<branch>` runs and creates the branch.",
+      "verdict": "VERIFIED",
+      "check": "claude -p --plugin-dir plugins/bstack against a scratch remote and worktree",
+      "commit": "4736c1c",
+      "record": ".changes/2026-11-29-push-gate/live-claude.txt",
+      "remaining": "Headless, so the ask became a denial; the interactive prompt a person sees was not observed."
+    },
+    {
+      "claim": "The hook's tests pass on the Mac's Python 3.9 and fail when the upstream rule is removed, including the test that replays the 2026-11-29 command and shows it really reaches main without the hook.",
+      "verdict": "VERIFIED",
+      "check": "python3 -m unittest tests.test_push_gate, then again with the upstream rule edited out",
+      "commit": "4736c1c",
+      "record": ".changes/2026-11-29-push-gate/tests.txt",
+      "remaining": "Push shapes the tests don't name (remote.<name>.push refspecs, a URL in place of a remote name, pushes inside $(...)) are resolved by fallback or not at all."
+    },
+    {
+      "claim": "An interactive session shows Beau a prompt naming the branch and the push goes through when he approves it.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "Needs a person at the prompt. The first push to main Beau asks for after this ships is the check."
+    }
+  ],
+  "next": [
+    {
+      "item": "Merge agentfiles' push-gate-check pull request, run `agentfiles sync` and `claude plugin marketplace update agent-kit`",
+      "source": "this pull request: the hook observes until a policy sets enforce",
+      "why_now": "Until both land, nothing in Claude Code stops a push to main.",
+      "impact": "Claude Code sessions ask before any push to a default branch."
+    },
+    {
+      "item": "Protect main on the repos that have no ruleset or branch protection yet",
+      "source": "inferred: GitHub's rules API returned no rules on main for some of the repos agents push to",
+      "why_now": "There a push from another tool or a terminal still lands; the hook covers only Claude Code.",
+      "impact": "A push to main is refused for every tool, not only Claude Code."
+    }
+  ],
+  "release": {
+    "note": "bstack's new push-gate hook asks before a git push whose destination is the remote's default branch, worked out by git's own rules, so a branch that tracks origin/main is caught even when the command names only the branch. Set `push-gate: enforce` in your policy to turn it on."
+  }
+}
