@@ -1,0 +1,5 @@
+make unit (unittest discover -s tests) under Python 3.12, stdin closed, on f2244eb plus the release files
+
+Ran 1774 tests in 1326.193s
+
+OK (skipped=27)
