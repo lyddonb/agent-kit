@@ -5,7 +5,7 @@
     "arch.py risk EVENT BOOKS (architecture 0.3.0): one subcommand per lifecycle event. It builds one row, judges the whole register with the same fold check uses, and appends only if the result is legal. --base REF judges as check --base does; --dry-run writes nothing.",
     "survey and risk hold a lock file in the books folder while they write. A second writer exits 3 and writes nothing; a writer removes only the lock it created.",
     "After two adversarial reviews: risk and check --base share one rubric lookup, a write that succeeded exits 0 even when its result line cannot be printed, and flags an event cannot use are refused.",
-    "bstack 0.68.1: beau-help's generated catalog lists the new command. ROADMAP.md: R54's status line."
+    "bstack 0.68.2: beau-help's generated catalog lists the new command. ROADMAP.md: R54's status line."
   ],
   "claims": [
     {

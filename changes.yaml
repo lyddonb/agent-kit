@@ -7,13 +7,13 @@
 # kitgen renders this into docs/CHANGELOG.md and into the beau-help skill, which shows
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
-- date: 2026-11-29
+- date: 2026-12-01
   plugin: bstack
-  version: 0.68.1
+  version: 0.68.2
   changes:
     - "beau-help lists the architecture plugin's new `risk` command, which records each event in a risk's life through the script."
 
-- date: 2026-11-29
+- date: 2026-12-01
   plugin: architecture
   version: 0.3.0
   changes:
@@ -21,6 +21,21 @@
     - "`survey` and `risk` now hold a lock file, `.arch.lock`, in the books folder while they write. A second writer exits 3, names the lock, its pid and its age, and writes nothing. The lock is never broken automatically, and a writer removes only the lock it created. Add `.arch.lock` to the books' `.gitignore`."
     - "A write that succeeded exits 0 even when its result line cannot be printed, so a job that retries on failure does not add the row twice."
   try: "On a scratch books folder, run `arch.py risk observe BOOKS --component NAME --failure-mode MODE --evidence TEXT --dry-run`, then again without `--dry-run`, then `arch.py risk open BOOKS --id A1`."
+
+- date: 2026-11-29
+  plugin: cfo
+  version: 0.5.0
+  changes:
+    - "`books.py runs BOOKS_DIR REPO_DIR` books the governed agent runs in a repo's `.audit/` into `ledger/runs.csv`: one row per sealed run, with the charter's estimate and budget beside the spend its ledger recorded, linked by run id. It refuses everything when `ledger verify` fails, refuses a run that is not sealed, and a rerun adds nothing."
+    - "`books.py summary` has an Agent runs section (`runs` in `--json`): the runs sealed that month, estimate beside actual. They never add to cash or to the API-equivalent total."
+    - "A sealed run takes no new entries, so a wrong recorded figure is corrected in the books with `books.py append BOOKS_DIR ROWS_CSV --book runs` and an `adjustment` row. `check` covers the new book, including the append-only check against `--base`."
+  try: "Run `books.py runs <books> <a repo with .audit/> --dry-run` to see what it would book."
+
+- date: 2026-11-29
+  plugin: bstack
+  version: 0.68.1
+  changes:
+    - "beau-help lists cfo 0.5.0 and its `runs` command, which books sealed agent runs with their estimate beside their actual."
 
 - date: 2026-11-29
   plugin: bstack
