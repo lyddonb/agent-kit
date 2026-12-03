@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "goal": "Let the Head of Architecture survey the owner's systems every day without a session being started, by a launchd job with no model whose reach on the books repo is small and tested, and write down the steps of the weekly run (agent-kit R54, second charter, second unit).",
+  "changed": [
+    "daily-survey.sh (architecture 0.4.0): a launchd job that runs arch.py survey once a day in a fresh clone of the books repo, commits new rows to the week's arch/brief-DATE branch, pushes it and opens one pull request. One run ends in exactly one state: skipped, nothing-to-add, pushed, dry-run, rejected or failed.",
+    "After two adversarial reviews: git runs through one function with user and system configuration, hooks and attributes off, the clone included; uv runs with its configuration off from outside the clone; the commit's file list is checked; a failed git status is a failure, not nothing to add; the plist is XML-safe; signals end the run as failed.",
+    "references/daily-job.md and references/weekly-brief.md, and two lines in SKILL.md pointing at them.",
+    "bstack 0.68.3: beau-help's generated catalog lists architecture 0.4.0. ROADMAP.md: R54's status line."
+  ],
+  "claims": [
+    {
+      "claim": "Against a fixture remote, two runs on an unchanged system push one commit to one arch/brief branch and open one pull request; a run whose survey adds no row pushes nothing and creates no branch; main on the remote never moves.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_arch_daily_survey.py, driving the script under /bin/bash 3.2 against a local bare repository with a stub gh that records its calls",
+      "commit": "1925399",
+      "record": ".changes/2026-12-01-arch-daily-survey/full-suite.txt",
+      "remaining": "A fixture remote and a stub gh. One real run from the owner's Mac against the real books is a later step and needs his yes."
+    },
+    {
+      "claim": "The job never pushes to main or to a branch not named arch/brief- plus a date, never forces, and a refused push ends the run non-zero with the remote branch unchanged and no stamp.",
+      "verdict": "VERIFIED",
+      "check": "the push-refusal, branch-name and script-text tests in tests/test_arch_daily_survey.py",
+      "commit": "1925399",
+      "record": ".changes/2026-12-01-arch-daily-survey/full-suite.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "A file committed to the books cannot configure git or uv for the job, and the job's output holds no job label, project name or home path.",
+      "verdict": "VERIFIED",
+      "check": "tests that commit a uv.toml to the fixture books, and that set a hostile clean filter, hooks path and fsmonitor program in the user's git configuration, and assert none takes effect, and a test that greps the job's output and log for fixture secrets",
+      "commit": "1925399",
+      "record": ".changes/2026-12-01-arch-daily-survey/full-suite.txt",
+      "remaining": "A clone of a real private repository with configuration off was tried once by hand and worked; its output is not kept here."
+    },
+    {
+      "claim": "install, uninstall, status and run-now manage the launch agent, and the plist is valid and holds no secret.",
+      "verdict": "VERIFIED",
+      "check": "tests against a fake launchctl on a test PATH and a temporary LaunchAgents folder; --print-plist was also run by hand and parsed",
+      "commit": "1925399",
+      "record": ".changes/2026-12-01-arch-daily-survey/full-suite.txt",
+      "remaining": "The real launchctl and the real LaunchAgents folder were never touched. Installing is the owner's call."
+    },
+    {
+      "claim": "The whole suite passes on the branch.",
+      "verdict": "VERIFIED",
+      "check": "make unit under Python 3.12 with stdin closed",
+      "commit": "1925399",
+      "record": ".changes/2026-12-01-arch-daily-survey/full-suite.txt",
+      "remaining": "With stdin left open and never closed, the suite stalls in a test that reads stdin; that is not from this change and is not found yet."
+    },
+    {
+      "claim": "A fresh session given only the weekly run's steps writes a brief whose every number is in summary --json.",
+      "verdict": "UNCHECKED",
+      "check": "none yet: the steps were written and read against arch.py's commands, and no session has run them.",
+      "commit": "1925399",
+      "record": "",
+      "remaining": "The books' prompt and a fresh-session run are the next unit."
+    }
+  ],
+  "next": [
+    {
+      "item": "The books' weekly prompt, the component for this job in the inventory, and one real run",
+      "source": "ROADMAP.md R54, second charter",
+      "why_now": "The job cannot be installed until the inventory lists it, or its own survey reports it as unlisted.",
+      "impact": "The owner gets survey rows daily and a brief weekly as pull requests, with no session started by hand."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml architecture@0.4.0"
+  }
+}
