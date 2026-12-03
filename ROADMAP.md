@@ -1116,8 +1116,11 @@ The daily job is installed and its first run pushed rows. A fresh session given 
 books' weekly prompt wrote a brief whose numbers all came from `summary --json`; the cloud
 scheduled task itself is a human task in the books. Left for a third charter: the quiet-job
 and dependency-pin sensors. Staging the other roles' summaries for a cloud brief moved to R55,
-the first entry that reads them. Known gap: the job's commit message and log carry the local
-date and the rows carry the UTC date, so the two can differ by a day.
+the first entry that reads them. Known gaps: the job's commit message and log carry the local
+date and the rows carry the UTC date, so the two can differ by a day; and
+`references/weekly-brief.md` step 3 reads an old newest survey row as the job not having run,
+when the survey writes a row only on a change, so a quiet week looks the same. The books'
+prompt corrects the second, and the quiet-job sensor is what can tell the two apart.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
 **What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone
