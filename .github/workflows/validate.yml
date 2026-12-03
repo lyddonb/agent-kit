@@ -42,6 +42,23 @@ jobs:
         if: github.event_name == 'pull_request'
         run: make versions BASE=origin/${{ github.base_ref }}
 
+      # The real-ledger tests drive the agent-ledger CLI. actions/checkout writes only inside the
+      # workspace, where make check and the validators would read it, so this fetches the pinned
+      # release commit into the runner's temp folder instead.
+      - name: agent-ledger 1.2.1, for the real-ledger tests
+        env:
+          LEDGER_SHA: 64a0d175f5be504ecbb9e50bd59b628b67377448   # tag v1.2.1
+        run: |
+          dir="$RUNNER_TEMP/agent-ledger"
+          git init -q "$dir"
+          git -C "$dir" fetch -q --depth 1 https://github.com/lyddonb/agent-ledger "$LEDGER_SHA"
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$dir" rev-parse HEAD)" = "$LEDGER_SHA"
+          echo "AGENT_LEDGER_SRC=$dir/src" >> "$GITHUB_ENV"
+
+      - name: The real-ledger tests will run, not skip
+        run: python3 -c "import sys; sys.path.insert(0, 'tests'); import receipt_helpers as h; sys.exit(0 if h.real_ledger_available() else 'agent-ledger at AGENT_LEDGER_SRC has no receipts command')"
+
       - name: Script unit tests, recorded
         env:
           # the two heaviest property tests check 5 seeds on a pull request or push, all 40 weekly
