@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "goal": "Public CI should run the tests that need the real agent-ledger CLI, so a change to its exit codes or spend entries fails a pull request here. CI never set AGENT_LEDGER_SRC, so every real-ledger class skipped, and `books.py runs` was tested only against a stub `ledger`.",
+  "changed": [
+    "The validate job fetches lyddonb/agent-ledger at the v1.2.1 commit 64a0d175 into the runner's temp folder with plain git (no credentials) and sets AGENT_LEDGER_SRC. A step before the tests fails the job if receipt_helpers.real_ledger_available() is false.",
+    "tests/test_books_runs.py gains RealLedgerTest: a run built with real `ledger` commands (a charter with an estimate, two spend entries, a seal) books one row with the summed actual, a second import adds nothing, and after an edit to ledger.jsonl `ledger verify` fails and the import is refused with the book unchanged."
+  ],
+  "claims": [
+    {
+      "claim": "With agent-ledger 1.2.1 the real-ledger tests run and pass instead of skipping: the suite skips 28 tests without AGENT_LEDGER_SRC and none with it.",
+      "verdict": "VERIFIED",
+      "check": "make record on Python 3.12 against an extract of v1.2.1, once without AGENT_LEDGER_SRC (1887 tests, 28 skipped, 0 failed) and once with it (1887 tests, 0 skipped; every RealLedgerTest and ItemRealLedgerTest test passed)",
+      "commit": "cc94054",
+      "record": ".changes/2026-12-02-ci-real-agent-ledger/skip-counts.txt",
+      "remaining": "Run on macOS; the pull request's validate run is the Linux check. The run with the ledger had one failure in test_local_ci (a 20 second wait under 8-worker load) that passed 5 of 5 times alone; it is not touched here."
+    },
+    {
+      "claim": "RealLedgerTest catches an import that ignores a failed `ledger verify`.",
+      "verdict": "VERIFIED",
+      "check": "with books.py changed to accept verify exit 1, the test failed; restored, it passed",
+      "commit": "cc94054",
+      "record": ".changes/2026-12-02-ci-real-agent-ledger/mutation.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "The CI fetch step gets v1.2.1 at the pinned commit, and the guard step fails without AGENT_LEDGER_SRC.",
+      "verdict": "VERIFIED",
+      "check": "the step's script run locally with RUNNER_TEMP and GITHUB_ENV set (pyproject says 1.2.1); the guard command exits 0 with the ledger and 1 without",
+      "commit": "a662ac5",
+      "record": ".changes/2026-12-02-ci-real-agent-ledger/ci-step.txt",
+      "remaining": "The job itself runs only in CI; the pull request's test record should show the real-ledger tests as passed."
+    }
+  ],
+  "next": [
+    {
+      "item": "Make test_local_ci's QueueTest.test_a_head_pushed_during_a_tick_runs_in_that_tick wait on an event, not a 20 second wall clock",
+      "source": "inferred: it failed once in a local 8-worker make record run and passed 5 of 5 alone",
+      "why_now": "A timing test that fails under load is a flake waiting to turn a pull request red.",
+      "impact": "Contributors running make record with workers stop seeing an unrelated red test."
+    },
+    {
+      "item": "Settle half-cent rounding between `ledger spend` and `books.py runs`",
+      "source": "inferred: for spends of 4.25 and 1.005 USD, `ledger spend` prints $5.25 and the stub test expects books.py to book 5.26",
+      "why_now": "The two tools report different actuals for the same run.",
+      "impact": "Whoever compares the runs book with `ledger spend` sees the same figure."
+    }
+  ],
+  "release": {
+    "none": "agent-kit's CI and tests only; no plugin or skill changes for users."
+  }
+}
