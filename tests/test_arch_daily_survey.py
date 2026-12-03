@@ -89,12 +89,14 @@ if [ "$3" = survey ] && [ -e "$STUB_STRAY" ]; then echo x > "$4/stray.txt"; fi
 exit $rc
 """
 
-# Before any push, moves the remote branch to a commit the push cannot fast-forward over.
+# Before any push, moves the remote branch to a new commit, different every time, that the push cannot fast-forward over.
 STUB_GIT_RACE = """#!/bin/sh
 for a in "$@"; do
   if [ "$a" = push ]; then
     t=$("$REAL_GIT" --git-dir "$ORIGIN" rev-parse 'main^{tree}')
-    c=$("$REAL_GIT" --git-dir "$ORIGIN" commit-tree "$t" -p main -m race)
+    n=$(($(cat "$ORIGIN/race-count" 2>/dev/null || echo 0) + 1))
+    echo "$n" > "$ORIGIN/race-count"
+    c=$("$REAL_GIT" --git-dir "$ORIGIN" commit-tree "$t" -p main -m race -m "writer $n")
     "$REAL_GIT" --git-dir "$ORIGIN" update-ref "refs/heads/$RACE_BRANCH" "$c"
     break
   fi
@@ -384,7 +386,8 @@ class DailySurvey(unittest.TestCase):
         gitbin.mkdir()
         (gitbin / "git").write_text(STUB_GIT_RACE)
         (gitbin / "git").chmod(0o755)
-        self.env.update(PATH=f"{gitbin}:{self.env['PATH']}", REAL_GIT=self.real_git, ORIGIN=str(self.origin), RACE_BRANCH=BRANCH)
+        self.env.update(PATH=f"{gitbin}:{self.env['PATH']}", REAL_GIT=self.real_git, ORIGIN=str(self.origin), RACE_BRANCH=BRANCH,
+                        GIT_AUTHOR_DATE="2026-11-27T09:00:00Z", GIT_COMMITTER_DATE="2026-11-27T09:00:00Z")
         r = self.run_job()
         self.assertEqual((r.returncode, self.state(r)), (1, "rejected"), r.stdout + r.stderr)
         self.assertEqual(self.git(self.origin, "log", "-1", "--format=%s", BRANCH), "race", "the remote branch is the other writer's, never forced over")
