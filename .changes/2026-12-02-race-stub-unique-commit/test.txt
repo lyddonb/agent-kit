@@ -1,0 +1,12 @@
+# new stub, commit clock pinned, 3 runs
+Ran 1 test in 11.046s
+
+OK
+Ran 1 test in 10.752s
+
+OK
+Ran 1 test in 10.475s
+
+OK
+# whole module, earlier in this change: Ran 58 tests in 505.390s OK
+# old stub, commit clock pinned, 3 runs: AssertionError: 'pushed' != 'rejected' each time

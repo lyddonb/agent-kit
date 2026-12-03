@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "goal": "Make the daily survey job's rejected-push test pass every time, after it failed once in CI on a change that touched only the roadmap, and bring R54's status line up to date.",
+  "changed": [
+    "tests/test_arch_daily_survey.py: the stub that moves the remote branch before a push numbers each commit it makes, so two calls in one second no longer make the same commit. The test pins the commit clock.",
+    "ROADMAP.md: R54's status after the daily job's first run, two known gaps, and the staging of the other roles' summaries moved to R55."
+  ],
+  "claims": [
+    {
+      "claim": "The rejected-push test no longer depends on two pushes falling in different seconds.",
+      "verdict": "VERIFIED",
+      "check": "with the commit clock pinned the old stub failed 3 of 3 runs with pushed in place of rejected, and the new stub passed 5 of 5; the module's 58 tests pass",
+      "commit": "e880ccb",
+      "record": ".changes/2026-12-02-race-stub-unique-commit/test.txt",
+      "remaining": "The old stub's three failures were run before the fix and are quoted in the record, not rerun for it. The CI failure itself was seen once and not reproduced on a runner; the pinned clock reproduces its message exactly."
+    },
+    {
+      "claim": "The job's behavior is unchanged.",
+      "verdict": "VERIFIED",
+      "check": "the diff touches no file under plugins/",
+      "commit": "e880ccb",
+      "record": ".changes/2026-12-02-race-stub-unique-commit/files.txt",
+      "remaining": ""
+    }
+  ],
+  "next": [
+    {
+      "item": "The quiet-job and dependency-pin sensors",
+      "source": "ROADMAP.md R54, left for a third charter",
+      "why_now": "The quiet-job sensor is what can tell a quiet week from a job that stopped; today the books cannot.",
+      "impact": "A brief can say the daily job stopped, not only that no row is new."
+    }
+  ],
+  "release": {
+    "none": "tests and roadmap only; no plugin changes"
+  }
+}
