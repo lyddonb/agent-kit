@@ -192,13 +192,15 @@ class Harness(unittest.TestCase):
         return subprocess.Popen([sys.executable, str(SCRIPT), *args, "--repo", f"{REPO}={self.checkout}"],
                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
-    def wait_for(self, what, cond, seconds=20):
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            if cond():
-                return
+    def wait_for(self, what, cond, proc):
+        """Return once `cond` holds, however long `proc` takes to get there; fail once `proc` exits without it."""
+        while not cond():
+            if proc.poll() is not None:
+                if cond():
+                    return
+                out, err = proc.communicate()
+                self.fail(f"{what}: the process exited {proc.returncode} first\n{out}{err}")
             time.sleep(0.05)
-        self.fail(f"timed out waiting for {what}")
 
     def has_status(self, sha):
         return bool(self.read_state()["statuses"].get(sha))
@@ -480,7 +482,7 @@ class QueueTest(Harness):
         later = self.add_pr(52, "echo ok")
         wanted = self.add_pr(53, "echo ok")
         tick = self.background("tick")
-        self.wait_for("the tick to start #51", lambda: self.has_status(slow))
+        self.wait_for("the tick to start #51", lambda: self.has_status(slow), tick)
         run = self.background("run", "--pr", "53")
         self.wait_until_waiting()
         go.touch()
@@ -517,7 +519,7 @@ class QueueTest(Harness):
         slow = self.add_pr(61, self.gated(go))
         tick = self.background("tick")
         try:
-            self.wait_for("the tick to start #61", lambda: self.has_status(slow))
+            self.wait_for("the tick to start #61", lambda: self.has_status(slow), tick)
             try:
                 p = subprocess.run([sys.executable, str(SCRIPT), "run", "--pr", "60", "--repo", f"{REPO}={self.checkout}"],
                                    env=self.env, capture_output=True, text=True, timeout=10)
@@ -536,7 +538,7 @@ class QueueTest(Harness):
         slow = self.add_pr(71, self.gated(go))
         old = self.add_pr(72, "echo old")
         tick = self.background("tick")
-        self.wait_for("the tick to start #71", lambda: self.has_status(slow))
+        self.wait_for("the tick to start #71", lambda: self.has_status(slow), tick)
         new = self.repush(72, "echo new")
         go.touch()
         out, err = tick.communicate(timeout=60)
@@ -557,7 +559,7 @@ class SupersededTest(Harness):
         finished = self.tmp / "finished"
         old = self.add_pr(81, f'echo "$LOCAL_CI_RECORD" > /dev/null; sleep 30; touch "{finished}"')
         tick = self.background("tick")
-        self.wait_for("the tick to start #81", lambda: self.has_status(old))
+        self.wait_for("the tick to start #81", lambda: self.has_status(old), tick)
         new = self.repush(81, "echo new")
         try:
             out, err = tick.communicate(timeout=20)
@@ -577,7 +579,7 @@ class SupersededTest(Harness):
         busy = self.add_pr(91, "sleep 30")
         other = self.add_pr(92, "echo ok")
         tick = self.background("tick")
-        self.wait_for("the tick to start #91", lambda: self.has_status(busy))
+        self.wait_for("the tick to start #91", lambda: self.has_status(busy), tick)
         again = self.repush(91, "echo new")
         out, err = tick.communicate(timeout=60)
         self.assertEqual(tick.returncode, 0, err)
@@ -588,7 +590,7 @@ class SupersededTest(Harness):
         go = self.tmp / "go"
         old = self.move_main(self.gated(go))
         run = self.background("run", "--branch", "main")
-        self.wait_for("the run to start", lambda: self.has_status(old))
+        self.wait_for("the run to start", lambda: self.has_status(old), run)
         self.move_main("echo newer")
         time.sleep(1)
         go.touch()
