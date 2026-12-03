@@ -1105,16 +1105,19 @@ on a hand-edited register row; and one real weekly brief has merged.
 answered 2026-11-27: a separate private books repo, the scope and thresholds above, and the
 name ("Head of Architecture" in prose, `arch` for branches and the script).
 **Prioritize when:** the books repo exists.
-**Status (2026-12-01):** in progress. Built in the `architecture` plugin: the register
+**Status (2026-12-02):** in progress. Built in the `architecture` plugin: the register
 (`check`, `summary`; 0.1.0, pull request 165), `survey` with two of the four sensors, the
 schedule and the project activity (0.2.0, pull request 168), `risk`, which writes every event
 in a risk's life, with a lock for two writers at once (0.3.0, pull request 177), and
 `daily-survey.sh`, a launchd job that runs the survey once a day and pushes new rows to the
-week's brief branch, with the weekly run's steps beside it (0.4.0). The activity sensor reads
-when a local branch last moved, not commits, deploys or agent sessions. The role's books exist,
-with a first survey and a first brief written by hand merged there. In progress under a second
-charter: installing the daily job and the first weekly run from the books' prompt. Left for a
-third charter: the quiet-job and dependency-pin sensors.
+week's brief branch, with the weekly run's steps beside it (0.4.0, pull request 180). The
+activity sensor reads when a local branch last moved, not commits, deploys or agent sessions.
+The daily job is installed and its first run pushed rows. A fresh session given only the
+books' weekly prompt wrote a brief whose numbers all came from `summary --json`; the cloud
+scheduled task itself is a human task in the books. Left for a third charter: the quiet-job
+and dependency-pin sensors. Staging the other roles' summaries for a cloud brief moved to R55,
+the first entry that reads them. Known gap: the job's commit message and log carry the local
+date and the rows carry the UTC date, so the two can differ by a day.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
 **What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone
@@ -1158,7 +1161,9 @@ recommendation with its reason and a line saying whether it fits the CFO's headr
 three new proposals a week. Every claim is labeled measured, inferred or guess. A bold option
 that cannot be undone says so, and can be recommended only with a decision record. Approved
 choices are kept as decision records in the books. The accepted-risk pull request described
-above ships here.
+above ships here. The daily job stages the latest merged CFO and quality `summary --json`,
+and the knowledge-base notes each open risk needs, into the books, so a cloud brief reads files
+only (moved here from R54).
 **Where:** the R54 skill and script; the brief template in the books.
 **Depends on:** R54.
 **Playbook:** Feature.
