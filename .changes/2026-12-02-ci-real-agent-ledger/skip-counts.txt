@@ -1,0 +1,38 @@
+make record, Python 3.12, macOS. Header line of each record, then each real-ledger test's outcome.
+
+without AGENT_LEDGER_SRC:
+{"complete":true,"event":"local","evidence":"","exit_code":0,"failed":0,"os":"darwin","python":"3.12","repo":"agent-kit","sha":"a662ac5abaf059f79ab1c51c41ef1a6488813e51","skipped":28,"started":"2026-12-03T03:25:42Z","tests":1887,"v":1,"wall_ms":511796,"workflow":""}
+
+with AGENT_LEDGER_SRC (agent-ledger v1.2.1, commit 64a0d175f5be504ecbb9e50bd59b628b67377448):
+{"complete":true,"event":"local","evidence":"","exit_code":1,"failed":1,"os":"darwin","python":"3.12","repo":"agent-kit","sha":"e6d28f1b06e386b1567175867b3e5d170391ccdc","skipped":0,"started":"2026-12-03T03:11:52Z","tests":1887,"v":1,"wall_ms":829091,"workflow":""}
+{"id":"test_receipt_script.ItemRealLedgerTest.test_not_run_and_a_dirty_tree_make_it_inconclusive","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_a_probe_that_edits_a_tracked_file_makes_it_inconclusive","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_evidence_file_holds_the_combined_output_and_its_hash_is_in_the_entry","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_root_flag_runs_the_probe_at_that_root","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_not_run_makes_a_passing_probe_inconclusive","outcome":"pass"}
+{"id":"test_receipt_script.ItemRealLedgerTest.test_a_command_item_runs_its_own_command_and_the_exit_code_is_the_verdict","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_a_file_the_probe_itself_leaves_behind_does_not_count","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_an_untracked_file_present_before_the_probe_makes_it_inconclusive","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_passing_probe_is_verified_and_lands_in_the_ledger","outcome":"pass"}
+{"id":"test_receipt_script.ItemRealLedgerTest.test_a_listed_exit_makes_a_failing_item_inconclusive","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_a_criterion_that_is_not_committed_yet_is_refused","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_an_uncommitted_edit_to_another_phase_spec_does_not_count","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_missing_probe_command_is_not_verified","outcome":"pass"}
+{"id":"test_receipt_script.ItemRealLedgerTest.test_a_failing_command_item_is_not_verified","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_a_failing_probe_stays_not_verified_even_with_not_run","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_dirt_under_audit_and_a_ticked_box_does_not_count","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_updating_the_roadmap_before_the_probe_does_not_count","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_failing_probe_is_not_verified_but_the_receipt_is_written","outcome":"pass"}
+{"id":"test_receipt_script.ItemRealLedgerTest.test_the_command_run_is_the_committed_one_not_an_uncommitted_edit","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_a_listed_exit_is_inconclusive_and_keeps_its_exit_code","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_evidence_folder_that_cannot_be_made_is_refused_before_the_probe_runs","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_two_criteria_ticked_one_after_the_other_both_hash_the_committed_spec","outcome":"pass"}
+{"id":"test_books_runs.RealLedgerTest.test_sealed_run_books_once_and_a_tampered_ledger_is_refused","outcome":"pass"}
+{"id":"test_receipt_script.ItemRealLedgerTest.test_a_question_item_records_the_command_that_answered_it","outcome":"pass"}
+{"id":"test_receipt_script.ItemRealLedgerTest.test_the_ledger_still_verifies_and_the_item_is_not_a_spec_receipt","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_an_exit_not_listed_stays_not_verified","outcome":"pass"}
+{"id":"test_receipt_script.RealLedgerTest.test_tracked_change_makes_it_inconclusive_and_dirty","outcome":"pass"}
+
+the one failure in the run with the ledger:
+"id":"test_local_ci.QueueTest.test_a_head_pushed_during_a_tick_runs_in_that_tick","ms":40235,"outcome":"fail"
+and alone, five times: OK OK OK OK OK

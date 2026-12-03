@@ -1,0 +1,9 @@
+The validate step's script, run locally with RUNNER_TEMP and GITHUB_ENV pointed at a temp folder (shown as $TMP):
+exit 0
+AGENT_LEDGER_SRC=$TMP/agent-ledger/src
+version = "1.2.1"
+
+The guard step's command:
+with AGENT_LEDGER_SRC: exit 0
+agent-ledger at AGENT_LEDGER_SRC has no receipts command
+without: exit 1

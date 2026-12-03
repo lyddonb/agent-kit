@@ -1,17 +1,22 @@
 """Tests for `books.py runs` and ledger/runs.csv (made-up runs only: no real repo, run id or amount).
 
-The `ledger` CLI is a stub here: public CI does not install agent-ledger. The stub records its
-arguments and exits with the code the test sets, which is how `ledger verify` reports a broken chain."""
+Most tests use a stub `ledger` that records its arguments and exits with the code the test sets,
+which is how `ledger verify` reports a broken chain. RealLedgerTest builds its run with the real
+agent-ledger CLI, so a change to its exit codes or spend entries fails here. It needs
+AGENT_LEDGER_SRC (see receipt_helpers); CI sets it."""
 import contextlib
 import importlib.util
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+import receipt_helpers as h
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "plugins/cfo/skills/cfo-books/scripts/books.py"
@@ -309,6 +314,70 @@ class SummaryTest(Case):
         self.assertEqual(json.loads(out)["runs"], {"count": 0, "actual_total": "0.00",
                                                    "compared": {"runs": 0, "estimate": "0.00", "actual": "0.00"},
                                                    "rows": []})
+
+
+@unittest.skipUnless(h.real_ledger_available(), "needs agent-ledger 1.1.0 (set AGENT_LEDGER_SRC to its src folder)")
+class RealLedgerTest(unittest.TestCase):
+    RUN_ID = "2026-02-01-build"
+
+    def setUp(self):
+        self.tmp = h.tmpdir(self)
+        self.dir = self.tmp / "books"
+        shutil.copytree(BOOKS, self.dir)
+        self.repo = h.new_repo(self.tmp, {"README.md": "a made-up repo\n"})
+        self.bin = h.real_ledger_bin(self.tmp)
+        self.ledger("charter", "new", "build", "--title", "A made-up run", "--tier", "2", "--date", "2026-02-01")
+        charter = self.repo / ".audit/runs" / self.RUN_ID / "charter.md"
+        text = charter.read_text()
+        for key, value in (("budget", "{usd: 50, tokens: 8000000, wall_clock: 8h, max_parallel_agents: 4}"),
+                           ("estimate", "{usd: 20, tokens: 3000000, wall_clock: 4h, calls: {rollouts: 0, reviews: 2}}")):
+            text, n = re.subn(rf"^{key}: .*$", f"{key}: {value}", text, count=1, flags=re.M)
+            self.assertEqual(n, 1, f"the charter template has a {key} line")
+        charter.write_text(text)
+        self.ledger("init", "build", "--actor", h.ACTOR, "--date", "2026-02-01")
+        for data in ({"usd_micros": 4_250_000, "tokens": 1_000_000, "estimate": True},
+                     {"usd_micros": 1_000_000, "tokens": 200_000, "wall_s": 600}):
+            self.ledger("append", "--run", self.RUN_ID, "--actor", h.ACTOR, "--type", "spend",
+                        "--summary", "spend", "--why", "a made-up spend", "--data", json.dumps(data))
+        self.assertIn("$5.25 used of $50.00", self.ledger("spend", self.RUN_ID).stdout)
+        h.commit(self.repo, "run")
+        self.ledger("seal", self.RUN_ID, "--actor", h.ACTOR)
+        h.commit(self.repo, "seal")
+
+    def ledger(self, *args, expect=0):
+        done = h.run(["ledger", *args], self.repo, self.bin)
+        self.assertEqual(done.returncode, expect, f"ledger {args[0]}: {done.stdout}{done.stderr}")
+        return done
+
+    def runs(self, expect=0):
+        code, out = run("runs", str(self.dir), str(self.repo), "--ledger", str(self.bin / "ledger"),
+                        "--source", "widget", "--json")
+        self.assertEqual(code, expect, out)
+        return out
+
+    def book(self):
+        return (self.dir / books.RUNS).read_bytes()
+
+    def test_sealed_run_books_once_and_a_tampered_ledger_is_refused(self):
+        r = json.loads(self.runs())
+        self.assertEqual((r["rows_added"], r["refused"], r["uncounted_entries"]), (1, [], {}))
+        seal = json.loads((self.repo / ".audit/runs" / self.RUN_ID / "ledger.jsonl").read_text().splitlines()[-1])
+        row = {c["run_id"]: c for c in (x.cells for x in books.load(self.dir).run_rows)}[self.RUN_ID]
+        self.assertEqual((row["estimate_usd"], row["actual_usd"], row["actual_tokens"], row["actual_wall_s"]),
+                         ("20.00", "5.25", "1200000", "600"), "the actual is the sum of the two spend entries")
+        self.assertEqual((row["spend_entries"], row["estimated_entries"], row["sealed_date"]),
+                         ("2", "1", seal["ts"][:10]))
+        before = self.book()
+
+        r = json.loads(self.runs())
+        self.assertEqual((r["rows_added"], r["rows_skipped"]), (0, 1))
+        self.assertEqual(self.book(), before, "a second import adds nothing")
+
+        path = self.repo / ".audit/runs" / self.RUN_ID / "ledger.jsonl"
+        path.write_text(path.read_text().replace('"usd_micros":1000000', '"usd_micros":100', 1))
+        self.ledger("verify", expect=1)
+        self.assertIn("refused: `ledger verify` failed on widget (exit 1)", self.runs(expect=1))
+        self.assertEqual(self.book(), before, "a refused import leaves the book byte for byte as it was")
 
 
 if __name__ == "__main__":

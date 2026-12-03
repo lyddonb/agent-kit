@@ -1,0 +1,9 @@
+books.py changed so the import accepts `ledger verify` exit 1:
+  sed 's/if verify.returncode != 0:/if verify.returncode not in (0, 1):/'
+FAIL: test_sealed_run_books_once_and_a_tampered_ledger_is_refused (test_books_runs.RealLedgerTest.test_sealed_run_books_once_and_a_tampered_ledger_is_refused)
+AssertionError: 0 != 1 : {
+FAILED (failures=1)
+
+books.py restored:
+Ran 1 test in 3.309s
+OK
