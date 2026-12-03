@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "goal": "Stop tests/test_local_ci.py failing when the machine is busy: the head-pushed-during-a-tick test once timed out waiting for the tick to start #71 during make record RECORD_WORKERS=8, while it passed every time alone.",
+  "changed": [
+    "Harness.wait_for in tests/test_local_ci.py takes the process it waits on. It returns once the condition holds, with no wall-clock deadline, and fails as soon as that process exits without it, quoting the process's exit code and output.",
+    "The six callers pass their background tick or run."
+  ],
+  "claims": [
+    {
+      "claim": "The root cause is the test's fixed 20 s deadline, not local_ci.py: before #71's pending status the tick runs main's job and makes about ten stub gh calls and ten git calls, and under load that chain gets close to 20 s. The tick was never seen to hang or exit early.",
+      "verdict": "VERIFIED",
+      "check": "a probe of the test, started repeatedly beside a looping make record RECORD_WORKERS=8, timed the start of #71: under load it took several times as long as idle, and every run started",
+      "commit": "a1836ec",
+      "record": ".changes/2026-12-02-local-ci-test-waits-on-tick/proof.txt",
+      "remaining": "No loaded run crossed 20 s here; the slowed stub gh below stands in for the heavier load of the original failure."
+    },
+    {
+      "claim": "A tick slowed past 20 s fails the old test with the reported message and passes the new one.",
+      "verdict": "VERIFIED",
+      "check": "the test run with a stub gh that sleeps 3 s per call: at main it failed with 'timed out waiting for the tick to start #71'; with this change it passed",
+      "commit": "a1836ec",
+      "record": ".changes/2026-12-02-local-ci-test-waits-on-tick/proof.txt",
+      "remaining": "A one-off run, not a permanent test: it costs more than 20 s each time."
+    },
+    {
+      "claim": "A tick that dies before starting the job now fails the test at once with its exit code instead of after 20 s.",
+      "verdict": "VERIFIED",
+      "check": "the test run with LOCAL_CI_GH=/usr/bin/false failed at once with 'the tick to start #71: the process exited 1 first'",
+      "commit": "a1836ec",
+      "record": ".changes/2026-12-02-local-ci-test-waits-on-tick/proof.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "Every test in tests/test_local_ci.py passes.",
+      "verdict": "VERIFIED",
+      "check": "python3 -m unittest tests.test_local_ci passed",
+      "commit": "a1836ec",
+      "record": ".changes/2026-12-02-local-ci-test-waits-on-tick/proof.txt",
+      "remaining": "Run on a busy machine, not in CI; CI runs it on the PR."
+    }
+  ],
+  "next": [],
+  "release": {
+    "none": "test-only change"
+  }
+}

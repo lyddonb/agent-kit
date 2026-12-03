@@ -1,0 +1,5 @@
+Test started repeatedly beside a looping make record RECORD_WORKERS=8: PASS (every tick started #71 within the old deadline; none hung or exited early)
+Stub gh slowed 3 s per call, test at main: FAIL "timed out waiting for the tick to start #71"
+Stub gh slowed 3 s per call, with this change: PASS
+LOCAL_CI_GH=/usr/bin/false, with this change: FAIL at once with "the tick to start #71: the process exited 1 first" (expected)
+python3 -m unittest tests.test_local_ci, with this change: PASS
