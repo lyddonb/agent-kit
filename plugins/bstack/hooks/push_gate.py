@@ -33,6 +33,7 @@ class Push:
     refspecs: list[str] = field(default_factory=list)
     config: dict[str, str] = field(default_factory=dict)
     every_branch: bool = False
+    wide: list[str] = field(default_factory=list)
 
 
 def _strip_heredocs(command: str) -> str:
@@ -80,6 +81,9 @@ def _parse_push(args: list[str], cwd: str, config: dict, command: str) -> Push |
             return None
         if a in ("--all", "--mirror", "--branches"):
             push.every_branch = True
+            push.wide.append(a)
+        elif a == "--tags":
+            push.wide.append(a)
         elif a in VALUE_OPTS:
             if a == "--repo" and i + 1 < len(args):
                 push.remote = args[i + 1]
@@ -249,25 +253,27 @@ def decide(event: dict) -> dict | None:
     }}
 
 
-def leak_targets(event: dict) -> list[tuple[str, str]]:
+def leak_targets(event: dict) -> list[tuple[Push, str]]:
     command = str((event.get("tool_input") or {}).get("command", ""))
     if event.get("tool_name") != "Bash" or "push" not in command:
         return []
-    return [(push.cwd, destinations(push)[0]) for push in find_pushes(command, event.get("cwd") or ".")]
+    targets = []
+    for push in find_pushes(command, event.get("cwd") or "."):
+        repo = Repo(push.cwd, push.config)
+        targets.append((push, push.remote or repo.push_remote(repo.current())))
+    return targets
 
 
 def main() -> int:
     try:
         event = json.load(sys.stdin)
-        targets = leak_targets(event)
-        if targets:
-            leak_gate.guarded(leak_gate.push, event, targets)
         out = decide(event)
     except Exception as e:  # noqa: BLE001
         checks.warn(CHECK, f"skipped: {e}")
         return 0
     if out:
-        print(json.dumps(out))
+        print(json.dumps(out), flush=True)
+    leak_gate.guarded(lambda: leak_gate.push(event, leak_targets(event)))
     return 0
 
 
