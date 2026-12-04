@@ -529,6 +529,45 @@ class HistoryTest(Case):
         self.assertFlags(books.LEDGER, 6, "in commit", "HEAD~1")
 
 
+class FixInMessageTest(Case):
+    def setUp(self):
+        super().setUp()
+        git(self.dir, "init", "-q")
+        git(self.dir, "add", "-A")
+        git(self.dir, "commit", "-q", "-m", "base")
+
+    def test_a_card_in_a_file_says_remove_it_and_tell_the_user_if_committed(self):
+        self.write_q("card 4242424242424242")
+        self.assertFlags("questions.md", 1, "card number (Luhn-valid, 16 digits); remove it from the file; if it is already committed, tell the user")
+
+    def test_an_account_id_outside_evidence_says_where_a_receipt_number_belongs(self):
+        line = self.append_row(service="123456789012")
+        self.assertFlags(books.LEDGER, line, "account ID; remove it from the file; a 12-digit receipt or invoice number belongs in the evidence column")
+
+    def test_a_forbidden_file_name_says_rename_it(self):
+        self.write("inbox-4242424242424242.md", "x\n")
+        self.assertFlags("inbox-4242424242424242.md", 1, "in file name: looks like a card number (Luhn-valid, 16 digits); rename the file")
+
+    def test_a_forbidden_line_in_history_says_tell_the_user_before_a_push(self):
+        original = (self.dir / "questions.md").read_text()
+        self.commit_text("questions.md", original + "\ncard 4242424242424242\n")
+        self.assertTrue(any("in commit" in p and "history needs cleaning, so tell the user before anything is pushed" in p
+                            for p in self.problems("HEAD~1")), self.problems("HEAD~1"))
+
+    def test_an_edited_or_removed_ledger_line_says_restore_it_and_add_an_adjustment(self):
+        path = self.dir / books.LEDGER
+        lines = path.read_text().splitlines()
+        path.write_text("\n".join([lines[0], lines[1].replace("20.00", "21.00"), lines[2]]) + "\n")
+        fix = "restore the line as it is at HEAD and add an adjustment row instead"
+        self.assertFlags(books.LEDGER, 2, f"changed since HEAD: {fix}", "HEAD")
+        self.assertFlags(books.LEDGER, 4, f"removed since HEAD: {fix}", "HEAD")
+
+    def commit_text(self, rel, text):
+        self.write(rel, text)
+        git(self.dir, "add", "-A")
+        git(self.dir, "commit", "-q", "-m", "change")
+
+
 class YamlStrictTest(unittest.TestCase):
     def rejects(self, text, line=1):
         with self.assertRaises(books.YamlError, msg=text) as cm:

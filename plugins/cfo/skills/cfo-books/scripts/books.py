@@ -823,18 +823,24 @@ def _ledger_account_text(line: str) -> str | None:
     return ",".join(cells[:-1]) if len(cells) == len(SCHEMA) else None
 
 
+def forbidden_fix(kind: str) -> str:
+    if "account ID" in kind:
+        return "remove it from the file; a 12-digit receipt or invoice number belongs in the evidence column, which this rule skips"
+    return "remove it from the file; if it is already committed, tell the user, because history needs cleaning"
+
+
 def check_forbidden(books: Books) -> Iterator[Problem]:
     rows_by_line = {r.line: r for r in books.rows}
     for rel, text in books.texts.items():
         for kind in scan_line(rel):
-            yield Problem(rel, 1, f"forbidden content in file name: {kind}")
+            yield Problem(rel, 1, f"forbidden content in file name: {kind}; rename the file")
         for n, line in enumerate(text.split("\n"), 1):
             account_text = None
             if rel == LEDGER and n in rows_by_line:
                 cells = rows_by_line[n].cells
                 account_text = ",".join(v for k, v in cells.items() if k != "evidence")
             for kind in scan_line(line, account_text, rel.startswith(HASH_DIR)):
-                yield Problem(rel, n, f"forbidden content: {kind}")
+                yield Problem(rel, n, f"forbidden content: {kind}; {forbidden_fix(kind)}")
 
 
 def _base_problem(books: Books) -> Problem | None:
@@ -876,9 +882,9 @@ def check_append_only(books: Books) -> Iterator[Problem]:
         old, new = _lines(shown.stdout), _lines(data)
         for i, line in enumerate(old):
             if i >= len(new):
-                yield Problem(rel, i + 1, f"removed since {ref}")
+                yield Problem(rel, i + 1, f"removed since {ref}: restore the line as it is at {ref} and add an adjustment row instead")
             elif new[i] != line:
-                yield Problem(rel, i + 1, f"changed since {ref}")
+                yield Problem(rel, i + 1, f"changed since {ref}: restore the line as it is at {ref} and add an adjustment row instead")
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -905,7 +911,7 @@ def check_history(books: Books) -> Iterator[Problem]:
                 new_left -= 1
                 account_text = _ledger_account_text(raw[1:]) if path == LEDGER else None
                 for kind in scan_line(raw[1:], account_text, path.startswith(HASH_DIR)):
-                    yield Problem(path, new_line, f"forbidden content in commit {sha[:7]}: {kind}")
+                    yield Problem(path, new_line, f"forbidden content in commit {sha[:7]}: {kind}; history needs cleaning, so tell the user before anything is pushed")
                 new_line += 1
                 continue
             if raw.startswith("-"):
