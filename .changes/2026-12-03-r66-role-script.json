@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "goal": "Stop making every agent re-read how to look up a subagent's model: a script answers it, and the roles paragraph copied into 14 SKILL.md files keeps only the judgment calls.",
+  "changed": [
+    "beau-mode/scripts/role.py ROLE --tool TOOL prints the role's entry for a tool from the project's .agents/roles.yaml, then ~/.agents/roles.yaml: one line per entry, or inherit. Exit 2 on an unknown tool or a malformed file, naming the file.",
+    "plugins/bstack/snippets/roles.md shrinks from 1998 to 1560 bytes and is regenerated into 14 SKILL.md files (about 6.1 KB less loaded text in total). It keeps rejected models, cli: reviewers, and saying a review was not independent.",
+    "bstack 0.69.6 and R66's status line."
+  ],
+  "claims": [
+    {
+      "claim": "role.py gives the right answer for each roles-file shape: missing file, missing role, missing tool entry, scalar, block list, flow list, inherit, cli: entry, project over user, and falls through to the user file.",
+      "verdict": "VERIFIED",
+      "check": "12 tests run role.py as a subprocess against temp files passed by path; none reads a real ~/.agents",
+      "commit": "8ae9aa1",
+      "record": ".changes/2026-12-03-r66-role-script/run.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "role.py reads the file agentfiles writes today.",
+      "verdict": "VERIFIED",
+      "check": "ran once by hand against the real user file: reviewers prints the two models and the cli: spec on separate lines",
+      "commit": "8ae9aa1",
+      "record": ".changes/2026-12-03-r66-role-script/run.txt",
+      "remaining": "The parser is a small stdlib reader for the generated shape (no PyYAML on the user's machine is assumed); a hand-written file with anchors or multi-line strings exits 2."
+    },
+    {
+      "claim": "Every generated block is current and the kit's checks pass.",
+      "verdict": "VERIFIED",
+      "check": "make gen, then make check validate versions",
+      "commit": "8ae9aa1",
+      "record": ".changes/2026-12-03-r66-role-script/run.txt",
+      "remaining": "The full unit suite is left to the PR's CI."
+    },
+    {
+      "claim": "An agent that follows the shorter snippet picks the same model as before.",
+      "verdict": "UNCHECKED",
+      "check": "the script answers the lookup the old text described; no agent run compared behavior",
+      "commit": "8ae9aa1",
+      "record": "",
+      "remaining": "The context-prune charter's ablation covers whether agents still follow the shortened text."
+    },
+    {
+      "claim": "Run from a skill folder with --project naming the project file, role.py prefers the project entry; an unknown role, a tab indent or a broken file exits 2; {} roles, 4-space indents, a BOM, --- and quoted commas in flow lists parse",
+      "verdict": "VERIFIED",
+      "check": "tests.test_role: 18 tests OK, including one run with cwd in the arena skill folder; two-model review (Opus subagent, GPT via cursor-agent) reproduced each bug before the fix",
+      "commit": "2563cc8",
+      "record": "tests/test_role.py",
+      "remaining": ""
+    }
+  ],
+  "next": [
+    {
+      "item": "R67 and the other context-prune units",
+      "source": "ROADMAP.md R67 onward",
+      "why_now": "Each is independent of this one and its trigger is met.",
+      "impact": "Less always-loaded text per skill."
+    }
+  ],
+  "release": {
+    "note": "New role.py in beau-mode answers which model a subagent role uses; the roles paragraph in beau-mode and 13 other skills is shorter."
+  }
+}

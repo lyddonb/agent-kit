@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "id": "bstack@0.69.6",
+      "date": "2026-12-03",
+      "plugin": "bstack",
+      "version": "0.69.6",
+      "changes": [
+        "New `role.py ROLE --tool TOOL` in beau-mode prints which model a subagent role uses in your tool, from the project's `.agents/roles.yaml` then `~/.agents/roles.yaml`: one line per entry, or `inherit`. The roles paragraph that beau-mode and every skill with subagents carry shrinks to one command plus the judgment calls (a rejected model, a `cli:` reviewer, saying a review was not independent)."
+      ],
+      "try": "Run `python3 plugins/bstack/skills/beau-mode/scripts/role.py reviewers --tool claude-code`."
+    },
+    {
       "id": "cfo@0.7.0",
       "date": "2026-12-03",
       "plugin": "cfo",
