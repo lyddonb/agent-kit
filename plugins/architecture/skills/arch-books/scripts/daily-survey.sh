@@ -136,6 +136,7 @@ manage_agent() {
 # Every value that goes into the plist passes this one check before anything is printed.
 print_plist() {
   local value extra=""
+  [ -f "$CONTEXT_AUDIT" ] || { echo "context_audit.py is not beside this script in the kit (plugins/bstack/skills/context-audit/scripts/); install from an agent-kit checkout." >&2; exit 2; }
   for value in "$SELF" "$REPO" "$OWNER" "$PROJECTS" "$LAUNCH_AGENTS" "$TASKS_DIR" "$HOME_DIR" "$JOB_PATH" "$LOGFILE"; do
     [ -z "$value" ] || [[ $value =~ $SAFE_PATH_RE ]] || { echo "A value for the launch agent has a character a plist cannot hold safely: use plain letters, digits, spaces and . _ / ~ + @ : -" >&2; exit 2; }
   done
