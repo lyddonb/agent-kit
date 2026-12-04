@@ -3,6 +3,20 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## architecture 0.6.0 (2026-12-03)
+
+- `arch.py survey --sensors LIST` picks which sensors run. The default is still `schedule,activity`, and a default survey writes the same bytes as before.
+- New `liveness` sensor, off until you name it: one row per launchd or runner job a component claims, as `ok`, `failing` (stopped with a positive exit status), `not-loaded` (its plist is there and launchd does not list it), `quiet` (its log is older than the component's new `quiet_after_days`) or `unread`. `--launchd-list FILE` gives it the saved text of `launchctl list`; `arch.py` never runs `launchctl`.
+- `failing` opens one `job-failing` risk per component and `not-loaded` or `quiet` one `job-stopped` risk, only when the books' rubric has a row for that failure mode.
+- `--heartbeat` adds one `liveness` row for subject `survey` per UTC day, and `summary --json` reports its date as `observations.heartbeat`, so a brief can tell a week with no change from a job that stopped.
+- `daily-survey.sh --sensors LIST` stores the list in the agent at `--install`. With `liveness` in it the job runs `launchctl list` once, read-only, and ends `failed` when that list does not show its own agent. A list `arch.py` would reject exits 2 before anything is stored. Without `--sensors` the installed job runs as before.
+- Move the books' pinned kit commit to this release before you turn `liveness` on: an older `arch.py check` rejects its rows and `quiet_after_days`.
+- Try: `Run `launchctl list > /tmp/launchd.txt`, then `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,liveness --launchd-list /tmp/launchd.txt --dry-run` and read the `liveness by fact:` lines.`
+
+## bstack 0.69.3 (2026-12-03)
+
+- beau-help lists architecture 0.6.0, whose survey can say when a claimed scheduled job is failing, not loaded or quiet.
+
 ## bstack 0.69.2 (2026-12-03)
 
 - `debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing.
