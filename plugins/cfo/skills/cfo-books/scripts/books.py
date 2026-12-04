@@ -7,6 +7,7 @@ Usage:
     uv run --python 3.12 books.py summary BOOKS_DIR --month YYYY-MM [--as-of YYYY-MM-DD] [--json]
     uv run --python 3.12 books.py vercel BOOKS_DIR FOCUS_JSONL [--through YYYY-MM-DD] [--dry-run] [--json]
     uv run --python 3.12 books.py runs BOOKS_DIR REPO_DIR [--run RUN_ID] [--source NAME] [--dry-run] [--json]
+    uv run --python 3.12 books.py history BOOKS_DIR --tier N [--roles ROLES] [--json]
 
 `check` prints one `path:line: message` line per problem (path relative to BOOKS_DIR), then
 `ok, N rows, 0 problems` or `N problems`. Exit 0 when clean, 1 when there are problems,
@@ -33,6 +34,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
@@ -1336,38 +1338,146 @@ def summarize(books: Books, month: str, as_of: date) -> dict[str, Any]:
     }
 
 
-def _runs_summary(books: Books, month: str) -> dict[str, Any]:
-    """Runs sealed in the month, each actual with its adjustments applied. API-equivalent, never cash."""
+@dataclass(frozen=True)
+class RunRecord:
+    """One `run` row of ledger/runs.csv with its adjustment rows applied. Money is API-equivalent, never cash."""
+    source: str
+    run_id: str
+    sealed_date: str
+    tier: int | None
+    staffing: str
+    estimate_usd: Decimal | None
+    actual_usd: Decimal | None
+    estimate_tokens: int | None
+    actual_tokens: int | None
+    spend_entries: int
+    estimated_entries: int
+    adjustments: int
+    line: int
+
+
+def run_records(books: Books) -> list[RunRecord]:
     adjust: dict[tuple[str, str], list[Row]] = {}
     for r in books.run_rows:
         if r.cells["row_type"] == "adjustment":
             adjust.setdefault((r.cells["source"], r.cells["run_id"]), []).append(r)
-    rows: list[dict[str, Any]] = []
-    actual_total, cmp_est, cmp_act, compared = Decimal(0), Decimal(0), Decimal(0), 0
+    out: list[RunRecord] = []
     for r in books.run_rows:
         c = r.cells
-        if c["row_type"] != "run" or not c["sealed_date"].startswith(month):
+        if c["row_type"] != "run":
             continue
         adj = adjust.get((c["source"], c["run_id"]), [])
         actual = None if c["actual_usd"] == "" and not adj else (
             Decimal(c["actual_usd"] or 0) + sum((Decimal(a.cells["actual_usd"]) for a in adj), Decimal(0)))
         tokens = None if c["actual_tokens"] == "" and not any(a.cells["actual_tokens"] for a in adj) else (
             int(c["actual_tokens"] or 0) + sum(int(a.cells["actual_tokens"] or 0) for a in adj))
-        if actual is not None:
-            actual_total += actual
-            if c["estimate_usd"]:
+        out.append(RunRecord(
+            source=c["source"], run_id=c["run_id"], sealed_date=c["sealed_date"],
+            tier=int(c["tier"]) if c["tier"] else None, staffing=c["staffing"],
+            estimate_usd=Decimal(c["estimate_usd"]) if c["estimate_usd"] else None, actual_usd=actual,
+            estimate_tokens=int(c["estimate_tokens"]) if c["estimate_tokens"] else None, actual_tokens=tokens,
+            spend_entries=int(c["spend_entries"]), estimated_entries=int(c["estimated_entries"]),
+            adjustments=len(adj), line=r.line))
+    return out
+
+
+def _runs_summary(books: Books, month: str) -> dict[str, Any]:
+    """Runs sealed in the month, each actual with its adjustments applied. API-equivalent, never cash."""
+    rows: list[dict[str, Any]] = []
+    actual_total, cmp_est, cmp_act, compared = Decimal(0), Decimal(0), Decimal(0), 0
+    for rec in run_records(books):
+        if not rec.sealed_date.startswith(month):
+            continue
+        if rec.actual_usd is not None:
+            actual_total += rec.actual_usd
+            if rec.estimate_usd is not None:
                 compared += 1
-                cmp_est += Decimal(c["estimate_usd"])
-                cmp_act += actual
-        rows.append({"source": c["source"], "run_id": c["run_id"], "sealed_date": c["sealed_date"],
-                     "tier": int(c["tier"]) if c["tier"] else None,
-                     "estimate_usd": c["estimate_usd"] or None,
-                     "actual_usd": None if actual is None else _m(actual),
-                     "estimate_tokens": int(c["estimate_tokens"]) if c["estimate_tokens"] else None,
-                     "actual_tokens": tokens, "spend_entries": int(c["spend_entries"]),
-                     "estimated_entries": int(c["estimated_entries"]), "adjustments": len(adj), "line": r.line})
+                cmp_est += rec.estimate_usd
+                cmp_act += rec.actual_usd
+        rows.append({"source": rec.source, "run_id": rec.run_id, "sealed_date": rec.sealed_date,
+                     "tier": rec.tier,
+                     "estimate_usd": None if rec.estimate_usd is None else str(rec.estimate_usd),
+                     "actual_usd": None if rec.actual_usd is None else _m(rec.actual_usd),
+                     "estimate_tokens": rec.estimate_tokens,
+                     "actual_tokens": rec.actual_tokens, "spend_entries": rec.spend_entries,
+                     "estimated_entries": rec.estimated_entries, "adjustments": rec.adjustments, "line": rec.line})
     return {"count": len(rows), "actual_total": _m(actual_total),
             "compared": {"runs": compared, "estimate": _m(cmp_est), "actual": _m(cmp_act)}, "rows": rows}
+
+
+HISTORY_MIN_RUNS = 5
+
+
+def _role_set(staffing: str) -> tuple[str, ...]:
+    return tuple(sorted({part.split()[0] for part in staffing.split(";") if part.strip()}))
+
+
+def _history(books: Books, tier: int, roles: tuple[str, ...] | None, typical: Decimal | None = None) -> dict[str, Any]:
+    comparable = sorted((r for r in run_records(books)
+                         if r.tier == tier and r.estimate_usd and r.actual_usd is not None),
+                        key=lambda r: (r.sealed_date, r.run_id))
+    chosen, fallback = comparable, None
+    if roles is not None:
+        narrowed = [r for r in comparable if _role_set(r.staffing) == roles]
+        if len(narrowed) >= HISTORY_MIN_RUNS:
+            chosen = narrowed
+        else:
+            fallback = (f"fell back to tier {tier}: {len(narrowed)} runs have the role set {','.join(roles)},"
+                        f" {HISTORY_MIN_RUNS} are needed")
+    ratios = [(r.actual_usd / r.estimate_usd).quantize(CENT, rounding=ROUND_HALF_UP) for r in chosen]
+    exact = [r.actual_usd / r.estimate_usd for r in chosen]
+    out: dict[str, Any] = {
+        "tier": tier, "roles": None if roles is None else list(roles),
+        "scope": "roles" if chosen is not comparable else "tier", "fallback": fallback,
+        "count": len(chosen), "enough": len(chosen) >= HISTORY_MIN_RUNS,
+        "median_ratio": None, "lowest_ratio": None, "highest_ratio": None, "median_actual_usd": None, "typical_usd": None, "high_usd": None,
+        "runs": [{"run_id": r.run_id, "sealed_date": r.sealed_date, "estimate_usd": _m(r.estimate_usd),
+                  "actual_usd": _m(r.actual_usd), "ratio": str(ratio)}
+                 for r, ratio in zip(chosen, ratios)]}
+    if chosen:
+        median_actual = statistics.median([r.actual_usd for r in chosen])
+        base = median_actual if typical is None else typical
+        out.update(median_ratio=str(_q(statistics.median(exact))), lowest_ratio=str(min(ratios)),
+                   highest_ratio=str(max(ratios)), median_actual_usd=_m(median_actual),
+                   typical_usd=_m(base), high_usd=_m(base * max(ratios)))
+    return out
+
+
+def _usd_arg(text: str) -> str:
+    if not (_decimal(text) and not text.startswith("-")):
+        raise argparse.ArgumentTypeError(f"must be a dollar amount like 36.00, got {text!r}")
+    return text
+
+
+def render_history(h: dict[str, Any]) -> str:
+    if not h["enough"]:
+        return f"history: {h['count']} run{'' if h['count'] == 1 else 's'}, too few to calibrate"
+    out = [h["fallback"]] if h["fallback"] else []
+    out.extend(f"  {r['run_id']} (sealed {r['sealed_date']}): estimate ${r['estimate_usd']},"
+               f" actual ${r['actual_usd']}, ratio {r['ratio']}" for r in h["runs"])
+    out.append(f"Past tier {h['tier']} runs cost {h['median_ratio']} times their estimate,"
+               f" from {h['lowest_ratio']} to {h['highest_ratio']}, over {h['count']} runs")
+    out.append(f"median actual ${h['median_actual_usd']} per run")
+    out.append(f"typical ${h['typical_usd']}, high ${h['high_usd']} (typical times the highest ratio {h['highest_ratio']})")
+    return "\n".join(out)
+
+
+def cmd_history(args: argparse.Namespace) -> int:
+    books_dir = Path(args.books_dir)
+    if not books_dir.is_dir():
+        print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
+        return 2
+    roles = None if args.roles is None else tuple(sorted({r.strip() for r in args.roles.split(",") if r.strip()}))
+    books = load(books_dir)
+    problems = run_checks(books)
+    if problems:
+        for p in problems:
+            print(p)
+        print(f"{len(problems)} problems; no history from unchecked books")
+        return 1
+    result = _history(books, args.tier, roles, None if args.typical is None else Decimal(args.typical))
+    print(json.dumps(result, indent=2) if args.json else render_history(result))
+    return 0
 
 
 def render_summary(s: dict[str, Any]) -> str:
@@ -2279,6 +2389,14 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--dry-run", action="store_true", help="print the report and the rows, write nothing")
     rn.add_argument("--json", action="store_true")
     rn.set_defaults(func=cmd_runs)
+    hs = sub.add_parser("history", help="how far past estimates were from actuals, for runs of one tier")
+    hs.add_argument("books_dir", metavar="BOOKS_DIR")
+    hs.add_argument("--tier", required=True, type=int, choices=(1, 2, 3))
+    hs.add_argument("--roles", metavar="ROLES", help="narrow to runs staffed with exactly these roles, like judgment,code,reviewers")
+    hs.add_argument("--typical", metavar="USD", type=_usd_arg,
+                    help="the typical figure to scale, when it is not the median actual; prints typical times the highest ratio")
+    hs.add_argument("--json", action="store_true")
+    hs.set_defaults(func=cmd_history)
     args = parser.parse_args(argv)
     return args.func(args)
 

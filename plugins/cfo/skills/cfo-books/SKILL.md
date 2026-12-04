@@ -1,13 +1,13 @@
 ---
 name: cfo-books
-description: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions). Checks find schema errors, forbidden content such as card numbers, account IDs and API keys, and rewritten ledger history. Use before committing or opening a PR against the books, to add ledger rows, to book sealed agent-ledger runs (estimate beside actual), to get a month's spend numbers, when a books CI check fails, or when asked to "check the books", "validate the ledger" or "summarize the month".
+description: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions). Checks find schema errors, forbidden content such as card numbers, account IDs and API keys, and rewritten ledger history. Use before committing or opening a PR against the books, to add ledger rows, to book sealed agent-ledger runs (estimate beside actual), to see how far past estimates were from actuals, to get a month's spend numbers, when a books CI check fails, or when asked to "check the books", "validate the ledger" or "summarize the month".
 license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
 ---
 
-# CFO books: check, append, summary, claude-code, vercel, runs
+# CFO books: check, append, summary, claude-code, vercel, runs, history
 
 Run the checker before you commit anything to the books. The other cfo skills do this before they commit.
 
@@ -152,6 +152,19 @@ Reads the [agent-ledger](https://github.com/lyddonb/agent-ledger) runs in `REPO_
 - A sealed run with no spend entry and no charter estimate is counted under `no_spend` and not booked.
 - Evidence is `ledger-run:<source>:<run id>`. `source` is the name of `REPO_DIR`'s `origin` remote (or its folder name); `--source` overrides it. A run already in the book is skipped, so a rerun adds nothing. Rows go through the same path as `append`, so the full check runs first.
 - A sealed run takes no new entries, so a wrong figure is corrected in the books: append an `adjustment` row with `books.py append BOOKS_DIR ROWS_CSV --book runs`. It names the `source` and `run_id`, a `sealed_date` (the day of the correction), `actual_usd` as the change (negative lowers it), optionally `actual_tokens`, and evidence saying why. Summary applies it to the run's actual.
+
+## How far past estimates were
+
+```sh
+uv run --python 3.12 <skill dir>/scripts/books.py history BOOKS_DIR --tier N [--roles ROLES] [--json]
+```
+
+Compares estimate with actual over the runs in `ledger/runs.csv` that have a tier, an estimate and an actual, each actual with its adjustments applied. Ratio is actual divided by estimate, and money is API-equivalent. `--tier` is 1, 2 or 3. It prints one line per run (oldest first), then `Past tier N runs cost X times their estimate, from A to B, over N runs` the median actual per run, and `typical $T, high $H`: the high figure is the typical figure times the highest ratio. The typical figure is the median actual unless `--typical USD` gives one.
+
+- `--roles judgment,code,reviewers` narrows to runs whose staffing has exactly that role set (the first word of each `;`-separated part of `staffing`, ignoring order). It narrows only when five or more runs match. Otherwise it keeps the whole tier and the first line says it fell back and why.
+- With fewer than five comparable runs it prints `history: N runs, too few to calibrate` and exits 0. Nothing is guessed.
+- `--json` keys: `tier`, `roles`, `scope` (`tier` or `roles`), `fallback`, `count`, `enough`, `median_ratio`, `lowest_ratio`, `highest_ratio`, `median_actual_usd`, `typical_usd`, `high_usd`, `runs` (each with `run_id`, `sealed_date`, `estimate_usd`, `actual_usd`, `ratio`). Money and ratios are strings with two decimals.
+- `estimate-run` calls it to calibrate the high figure.
 
 ## Weekly Mac job for Claude Code usage and Vercel billing
 
