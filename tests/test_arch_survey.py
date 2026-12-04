@@ -1414,6 +1414,10 @@ class PinsTests(Case):
             "mixed": {"package.json": node(), "package-lock.json": "{}", "tools/pyproject.toml": '[project]\ndependencies = ["a"]\n'},
             "sublock": {"web/package.json": node(), "web/package-lock.json": "{}", "api/package.json": node()},
             "monorepo": {"package.json": node(), "package-lock.json": "{}", "packages/ui/package.json": node()},
+            "uvworkspace": {"pyproject.toml": '[tool.uv.workspace]\nmembers = ["packages/*"]\n[project]\ndependencies = ["a"]\n', "uv.lock": "",
+                            "packages/a/pyproject.toml": '[project]\ndependencies = ["b"]\n'},
+            "deeplock": {"package-lock.json": "{}", "a/b/c/package.json": node()},
+            "wronglockabove": {"uv.lock": "", "web/package.json": node(), "web/api/pyproject.toml": '[project]\ndependencies = ["b"]\n'},
         }
         halves = {
             "nodelocked:deps": ("locked", "manifests=1; unlocked=0"),
@@ -1440,7 +1444,10 @@ class PinsTests(Case):
             "nothing:deps": ("none", "manifests=0; unlocked=0"),
             "mixed:deps": ("unlocked", "manifests=2; unlocked=1"),
             "sublock:deps": ("unlocked", "manifests=2; unlocked=1"),
-            "monorepo:deps": ("unlocked", "manifests=2; unlocked=1"),
+            "monorepo:deps": ("locked", "manifests=2; unlocked=0"),
+            "uvworkspace:deps": ("locked", "manifests=2; unlocked=0"),
+            "deeplock:deps": ("locked", "manifests=1; unlocked=0"),
+            "wronglockabove:deps": ("unlocked", "manifests=2; unlocked=1"),
         }
         self.fleet(cases, halves)
 
@@ -1665,12 +1672,11 @@ class PinsTests(Case):
     def test_the_shallowest_folders_are_read_first(self):
         world = self.pinned()
         root = pins_repo(world, "alpha")
-        put(root, "package.json", '{"dependencies": {"a": "1"}}')
-        put(root, "package-lock.json", "{}")
+        put(root, "requirements.txt", "a>=1\n")
         for index in range(250):
-            put(root, f"deep/p{index:03d}/package.json", '{"dependencies": {"a": "1"}}')
+            put(root, f"deep/p{index:03d}/requirements.txt", "a==1\n")
         self.run_pins(world)
-        self.assertEqual(self.rows(world)["alpha:deps"][1], "manifests=200; unlocked=199", "the root manifest is among the 200 read")
+        self.assertEqual(self.rows(world)["alpha:deps"][1], "manifests=200; unlocked=1", "the root manifest is among the 200 read")
 
     def test_a_floating_action_opens_one_risk_and_an_unlocked_dependency_another(self):
         world = self.pinned()

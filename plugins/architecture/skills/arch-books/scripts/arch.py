@@ -56,6 +56,7 @@ FIRST_PARTY_OWNERS = ("actions", "github")
 SKIPPED_FOLDERS = ("node_modules", ".venv", ".git")
 NODE_LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock")
 PYTHON_LOCKS = ("uv.lock", "poetry.lock")
+LOCK_NAMES = frozenset(NODE_LOCKS + PYTHON_LOCKS)
 NODE_DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 MAX_PIN_DEPTH = 3
 MAX_PIN_FILES = 200
@@ -1583,7 +1584,7 @@ def is_manifest_name(name: str) -> bool:
     return name in ("package.json", "pyproject.toml") or name.startswith("requirements") and name.endswith(".txt")
 
 
-def judge_manifest(name: str, text: str, siblings: set) -> tuple | None:
+def judge_manifest(name: str, text: str, locks: set) -> tuple | None:
     if name == "package.json":
         try:
             tree = json.loads(text)
@@ -1592,10 +1593,10 @@ def judge_manifest(name: str, text: str, siblings: set) -> tuple | None:
         if not isinstance(tree, dict):
             return None
         declares = any(isinstance(tree.get(key), dict) and tree[key] for key in NODE_DEPENDENCY_KEYS)
-        return declares, declares and not siblings.intersection(NODE_LOCKS)
+        return declares, declares and not locks.intersection(NODE_LOCKS)
     if name == "pyproject.toml":
         declares = pyproject_declares(text)
-        return declares, declares and not siblings.intersection(PYTHON_LOCKS)
+        return declares, declares and not locks.intersection(PYTHON_LOCKS)
     lines = requirement_lines(text)
     return bool(lines), any("==" not in line for line in lines)
 
@@ -1695,17 +1696,18 @@ def read_workflows(root: Path, found: CloneFindings) -> None:
 
 
 def read_manifests(root: Path, found: CloneFindings) -> None:
-    pending = deque([(root, 0)])
+    pending = deque([(root, 0, frozenset())])
     seen = links = unreadable = capped = 0
     stopped = False
     while pending and not stopped:
-        folder, depth = pending.popleft()
+        folder, depth, above = pending.popleft()
         entries = sorted_entries(folder)
         if entries is None:
             unreadable += 1
             continue
         siblings: set = set()
         candidates = []
+        subfolders = []
         for entry in entries:
             if seen >= MAX_PIN_ENTRIES:
                 stopped = True
@@ -1715,17 +1717,19 @@ def read_manifests(root: Path, found: CloneFindings) -> None:
                 links += is_manifest_name(entry.name)
             elif entry.is_dir(follow_symlinks=False):
                 if entry.name not in SKIPPED_FOLDERS and depth < MAX_PIN_DEPTH:
-                    pending.append((Path(entry.path), depth + 1))
+                    subfolders.append(Path(entry.path))
             elif entry.is_file(follow_symlinks=False):
                 siblings.add(entry.name)
                 if is_manifest_name(entry.name):
                     candidates.append(entry)
+        locks = above | siblings.intersection(LOCK_NAMES)
+        pending.extend((subfolder, depth + 1, locks) for subfolder in subfolders)
         for entry in candidates:
             if found.reads >= MAX_PIN_FILES:
                 capped += 1
                 continue
             text = read_pin_text(Path(entry.path), found)
-            judged = judge_manifest(entry.name, text, siblings) if text is not None else None
+            judged = judge_manifest(entry.name, text, locks) if text is not None else None
             if judged is None:
                 unreadable += 1
                 continue
