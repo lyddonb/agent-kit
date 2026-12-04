@@ -1541,6 +1541,10 @@ def forecast(books: Books, month: str, as_of: date, extra: dict[int, Decimal]) -
     }
 
 
+def _runs(n: int) -> str:
+    return f"{n} run" if n == 1 else f"{n} runs"
+
+
 def render_forecast(f: dict[str, Any]) -> str:
     cash = f["cash"]
     out = [f"Cash for {f['month']} (stage 1, from the ledger; agent runs add to it only through billed spend entries):",
@@ -1552,7 +1556,7 @@ def render_forecast(f: dict[str, Any]) -> str:
         amount = "unknown amount" if r["amount_usd"] is None else f"${r['amount_usd']}"
         out.append(f"    {r['next']} (in {r['days']} days): {r['vendor']} {r['plan']}, {amount}, {r['cadence']}")
     out.append(f"  billed agent-run spend entries sealed in {f['month']}: {cash['billed_entries']}"
-               f" (from {cash['runs_sealed_in_month']} runs)")
+               f" (from {_runs(cash['runs_sealed_in_month'])})")
     out.append("")
     out.append("API-equivalent (stage 2, not cash, never added to the cash line):")
     for t in f["api_equivalent"]["tiers"]:
@@ -1562,8 +1566,8 @@ def render_forecast(f: dict[str, Any]) -> str:
         asked = f"asked {t['asked_per_week']} a week"
         asked += f" (observed + {t['extra_per_week']})" if t["extra_per_week"] != "0" else " (no --runs)"
         out.append(f"  tier {t['tier']}: observed {t['observed_per_week']} a week"
-                   f" ({t['runs_in_window']} runs in the {f['window_days']} days to {f['as_of']}), {asked};"
-                   f" median actual ${t['median_actual']} a run over {t['runs_priced']} runs;"
+                   f" ({_runs(t['runs_in_window'])} in the {f['window_days']} days to {f['as_of']}), {asked};"
+                   f" median actual ${t['median_actual']} a run over {_runs(t['runs_priced'])};"
                    f" ${t['monthly']} a month")
     return "\n".join(out)
 
