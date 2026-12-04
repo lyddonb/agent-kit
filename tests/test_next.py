@@ -106,5 +106,43 @@ class NextTest(unittest.TestCase):
         self.assertIn("roadmap", sections(one.stdout), "a failed section must not stop the ones after it")
 
 
+class NextOrderTest(unittest.TestCase):
+    """next.py run over stand-in scripts, so a child can write to stderr or die by a signal on demand."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        scripts = self.tmp / "skills/parallel-next/scripts"
+        scripts.mkdir(parents=True)
+        (self.tmp / "skills/waiting-on-me/scripts").mkdir(parents=True)
+        shutil.copy(NEXT, scripts / "next.py")
+        self.next = scripts / "next.py"
+        self.waiting = self.tmp / "skills/waiting-on-me/scripts/waiting.py"
+        self.inflight = scripts / "inflight.py"
+        self.roadmap = scripts / "roadmap.py"
+        for name, path in (("waiting", self.waiting), ("inflight", self.inflight), ("roadmap", self.roadmap)):
+            self.stand_in(path, f"import sys\nprint('{name}-out')\nsys.stdout.flush()\nprint('{name}-err', file=sys.stderr)\n")
+
+    def stand_in(self, path, body):
+        path.write_text(body)
+
+    def run_next(self):
+        return subprocess.run([sys.executable, str(self.next), str(self.tmp)], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=60)
+
+    def test_each_sections_stderr_follows_its_own_stdout(self):
+        done = self.run_next()
+        lines = done.stdout.splitlines()
+        self.assertEqual(lines, ["== waiting ==", "waiting-out", "waiting-err", "== inflight ==", "inflight-out",
+                                 "inflight-err", "== roadmap ==", "roadmap-out", "roadmap-err"],
+                         "with stdout and stderr on one pipe, each section must stay in order")
+
+    def test_a_child_killed_by_a_signal_is_not_a_success(self):
+        self.stand_in(self.inflight, "import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n")
+        done = self.run_next()
+        self.assertNotEqual(done.returncode, 0, "a section that died by a signal must not end in exit 0")
+        self.assertIn("roadmap-out", done.stdout, "a dead section must not stop the ones after it")
+
+
 if __name__ == "__main__":
     unittest.main()

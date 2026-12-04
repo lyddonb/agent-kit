@@ -11,6 +11,7 @@ Runs, in this order, over the same PATHs:
 
 and prints each one's output unchanged under a `== name ==` line. The exit code is the
 highest of the three, so 1 means one of them could not read something: read its section.
+A command killed by a signal counts as 128 plus the signal's number.
 """
 from __future__ import annotations
 
@@ -47,9 +48,13 @@ def main(argv: list[str] | None = None) -> int:
         done = subprocess.run(cmd, capture_output=True, text=True)
         print(f"== {name} ==")
         sys.stdout.write(done.stdout)
+        sys.stdout.flush()
         if done.stderr:
             sys.stderr.write(done.stderr)
-        code = max(code, done.returncode)
+            sys.stderr.flush()
+        if done.returncode < 0:
+            print(f"next.py: {name} was killed by signal {-done.returncode}", file=sys.stderr, flush=True)
+        code = max(code, 128 - done.returncode if done.returncode < 0 else done.returncode)
     return code
 
 
