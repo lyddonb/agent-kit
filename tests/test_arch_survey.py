@@ -1400,14 +1400,17 @@ class NoProcessTests(Case):
     PROCESS_FUNCTIONS = {name.split(".")[1] for name in PROCESS_STARTERS if name.startswith("os.")}
     PROCESS_ALLOWED_IN = {"_git", "run_due"}
     FORBIDDEN_MODULES = {"ctypes", "socket", "urllib", "http", "multiprocessing", "pty", "importlib"}
+    PROCESS_MODULES = {"os", "subprocess", "posix", "nt"}
 
     def test_the_guard_refuses_every_way_the_standard_library_starts_a_process(self):
         for name in ("subprocess.run", "subprocess.Popen", "os.system", "os.popen", "os.fork", "os.execv", "os.spawnv",
                      "os.posix_spawn", "os.forkpty", "pty.spawn"):
             self.assertIn(name, self.PROCESS_STARTERS, f"{name} is refused while the survey runs")
 
-    def test_arch_py_names_a_process_function_only_inside_the_two_functions_that_may_start_one(self):
-        tree = ast.parse(SCRIPT.read_text())
+    @classmethod
+    def process_problems(cls, source):
+        tree = ast.parse(source)
+        problems = []
         found = {}
 
         def walk(node, owner):
@@ -1415,29 +1418,53 @@ class NoProcessTests(Case):
                 owner = node.name
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
                 root, attr = node.value.id, node.attr
-                if root == "subprocess" or (root == "os" and attr in self.PROCESS_FUNCTIONS) or (root == "pty"):
+                if root in ("subprocess", "pty") or (root == "os" and attr in cls.PROCESS_FUNCTIONS):
                     found.setdefault(owner, []).append(f"{root}.{attr}")
-            if isinstance(node, ast.Name) and node.id in ("subprocess", "pty") and not isinstance(node.ctx, ast.Load):
-                found.setdefault(owner, []).append(node.id)
             for child in ast.iter_child_nodes(node):
                 walk(child, owner)
 
         walk(tree, None)
-        self.assertEqual(set(found) - self.PROCESS_ALLOWED_IN, set(), f"a process function is named outside the allow-list: {found}")
-        self.assertIn("_git", found, "the check does find the git helper that check and summary --base use")
-        self.assertIn("run_due", found, "and the one function of the context-audit sensor")
-        imported = set()
+        problems += [f"{owner or 'module level'} names {names}" for owner, names in found.items() if owner not in cls.PROCESS_ALLOWED_IN]
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
-                imported |= {alias.name.split(".")[0] for alias in node.names}
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                imported.add(node.module.split(".")[0])
+                for alias in node.names:
+                    root = alias.name.split(".")[0]
+                    if root in cls.FORBIDDEN_MODULES:
+                        problems.append(f"imports {root}")
+                    if alias.asname and root in cls.PROCESS_MODULES:
+                        problems.append(f"renames {root}")
+            elif isinstance(node, ast.ImportFrom):
+                root = (node.module or "").split(".")[0]
+                if root in cls.FORBIDDEN_MODULES | cls.PROCESS_MODULES or node.level:
+                    problems.append(f"imports from {root or 'a relative module'}")
             elif isinstance(node, ast.Name) and node.id in ("__import__", "eval", "exec"):
-                imported.add(node.id)
-        self.assertEqual(imported & (self.FORBIDDEN_MODULES | {"__import__", "eval", "exec"}), set(),
-                         "no module that opens a socket, loads native code or starts workers, and no dynamic import")
+                problems.append(f"uses {node.id}")
+        return problems, found
 
-    def test_a_survey_without_context_audit_starts_no_process_with_liveness_and_the_heartbeat_on(self):
+    def test_arch_py_names_a_process_function_only_inside_the_two_functions_that_may_start_one(self):
+        problems, found = self.process_problems(SCRIPT.read_text())
+        self.assertEqual(problems, [], "a process function, a renamed import or a risky module in arch.py")
+        self.assertIn("_git", found, "the check does find the git helper that check and summary --base use")
+        self.assertIn("run_due", found, "and the one function of the context-audit sensor")
+
+    def test_the_source_check_reports_each_plain_edit_that_would_start_a_process_or_hide_one(self):
+        source = SCRIPT.read_text()
+        reader = "def read_launchd_list(path: str, wanted: set) -> dict:\n"
+        edits = {
+            "os.fork in a reader": source.replace(reader, reader + "    os.fork()\n", 1),
+            "subprocess in a reader": source.replace(reader, reader + "    subprocess.run(['x'])\n", 1),
+            "a renamed subprocess": source.replace("import subprocess\n", "import subprocess as sp\n", 1),
+            "from subprocess import run": source.replace("import subprocess\n", "import subprocess\nfrom subprocess import run\n", 1),
+            "from os import system": source.replace("import subprocess\n", "import subprocess\nfrom os import system\n", 1),
+            "import ctypes": source.replace("import subprocess\n", "import subprocess\nimport ctypes\n", 1),
+            "import socket": source.replace("import subprocess\n", "import subprocess\nimport socket\n", 1),
+            "a dynamic import": source.replace(reader, reader + "    __import__('subprocess')\n", 1),
+        }
+        for name, edited in edits.items():
+            self.assertNotEqual(edited, source, f"{name}: the edit applied")
+            self.assertNotEqual(self.process_problems(edited)[0], [], f"{name}: the source check must report it")
+
+    def test_a_full_survey_starts_no_process(self):
         world = self.world(projects=PROJECTS)
         write_plist(world.agents, "stray.plist", "com.example.stray", Program="/bin/stray", RunAtLoad=True)
         write_task(world.tasks, "a-task")

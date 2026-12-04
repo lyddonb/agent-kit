@@ -1066,6 +1066,7 @@ class ScriptText(unittest.TestCase):
         self.assertEqual(len(re.findall(r"\bpush -q\b", self.code)), 1, "one place pushes")
 
     INTERRUPT_KILL = '  [ -z "$CHILD" ] || kill "$CHILD" 2>/dev/null || true'
+    NOT_LISTED_LINE = 'NOT_LISTED="launchctl list does not show this job\'s agent"'
     LIST_CALL = 'bg launchctl list >"$W/launchd.list" 2>"$W/launchd.err" || finish failed "launchctl list"'
     OWN_TARGETS = re.compile(r'launchctl (bootout|bootstrap|print|kickstart) ("\$DOMAIN/\$LABEL"|"\$DOMAIN" "\$PLIST")(?= |$|\))')
     VERBS = ("bootout", "bootstrap", "kickstart", "enable", "disable", "kill", "pkill", "killall", "load", "unload", "submit",
@@ -1085,9 +1086,9 @@ class ScriptText(unittest.TestCase):
         for word in cls.VERBS:
             if re.search(rf"(?<![\w.-]){word}(?![\w-])", outside):
                 problems.append(f"{word} appears outside manage_agent and the interrupt handler")
-        uses = [line.strip() for line in outside.splitlines() if re.search(r"\blaunchctl\b", re.sub(r'"[^"\n]*"', '""', line))]
-        if uses != [cls.LIST_CALL]:
-            problems.append(f"outside manage_agent the only launchctl call must be the list call, found {uses}")
+        uses = [line.strip() for line in outside.splitlines() if "launchctl" in line]
+        if uses != [cls.NOT_LISTED_LINE, cls.LIST_CALL]:
+            problems.append(f"outside manage_agent the only lines naming launchctl must be the message and the list call, found {uses}")
         for line in managing.group(0).splitlines():
             if re.search(r"\blaunchctl\b", line) and not cls.OWN_TARGETS.search(line):
                 problems.append(f"manage_agent names a target other than its own label, domain or plist: {line.strip()}")
@@ -1107,6 +1108,8 @@ class ScriptText(unittest.TestCase):
             "a pkill": self.code.replace("write_stamp() {", "write_stamp() {\n  pkill -f other", 1),
             "a killall": self.code.replace("write_stamp() {", "write_stamp() {\n  killall other", 1),
             "a stop outside": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl stop other", 1),
+            "a quoted command word": self.code.replace("write_stamp() {", "write_stamp() {\n  \"launchctl\" print system/x", 1),
+            "a command in a string": self.code.replace("write_stamp() {", "write_stamp() {\n  sh -c \"launchctl print x\"", 1),
             "a second list call": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl list other", 1),
             "another label in manage_agent": self.code.replace('launchctl print "$DOMAIN/$LABEL" >/dev/null', 'launchctl print "$DOMAIN/com.other.job" >/dev/null', 1),
             "another target in manage_agent": self.code.replace('launchctl kickstart "$DOMAIN/$LABEL"', 'launchctl kickstart "$DOMAIN/$OTHER"', 1),
