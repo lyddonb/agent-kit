@@ -8,9 +8,14 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - `books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions.
 - Try: `Run `books.py forecast BOOKS_DIR --runs 3=2`.`
 
-## bstack 0.69.4 (2026-12-03)
+## bstack 0.69.5 (2026-12-03)
 
 - beau-help lists cfo 0.7.0.
+
+## bstack 0.69.3 (2026-12-03)
+
+- The qualitydirector skill shrinks from 74.5 KB to under 7 KB. Each command's flags, columns, caps and validation rules now print from `quality.py help TOPIC` (topics: record, record-junit, books, fetch, ingest, local-runs, job-books, visibility, volume, pulls, summary, book-skills, leak-check, audit-ci, check), and `quality.py COMMAND --help` names the topics it needs. The skill keeps when to use each command, the order of a run and the judgment rules.
+- A test fails when the skill passes a 20 KB budget, or when the skill, its references or a help topic name a `--flag` the command does not take or a help topic that does not exist. The three approval rules stay in the skill.
 
 ## bstack 0.69.2 (2026-12-03)
 
