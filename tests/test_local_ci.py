@@ -778,6 +778,73 @@ class SameFilesTest(Harness):
         self.run_ci("tick")
         self.assertIn(moved, self.started(), "git says the two commits differ, so the head runs")
 
+    def test_a_partial_pass_is_marked_and_never_stands_in_for_the_same_files(self):
+        pr = self.add_pr(5, 'echo "docs tests only" > "$LOCAL_CI_PARTIAL"; echo ok')
+        self.run_ci("tick")
+        verdict = self.final(pr)[-1]
+        self.assertEqual(verdict["state"], "success")
+        self.assertRegex(verdict["description"], r"^passed in \d+s on testhost, partial run \(docs tests only\)$")
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertIn(merged, self.started(), "the full suite never ran on these files, so the branch head runs")
+
+    def test_a_partial_pass_that_scripts_ci_calls_safe_for_the_same_files_is_reused(self):
+        pr = self.add_pr(6, 'printf "docs tests only\\nsame-files: safe\\n" > "$LOCAL_CI_PARTIAL"; echo ok')
+        self.run_ci("tick")
+        self.assertIn("partial run (docs tests only)", self.final(pr)[-1]["description"])
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertNotIn(merged, self.started())
+        said = self.final(merged)[-1]["description"]
+        self.assertIn(f"same files as {pr[:7]}", said)
+        self.assertIn("partial run", said, "the reused verdict still says the run was partial")
+
+    def test_a_marker_that_is_not_a_small_plain_file_makes_the_pass_partial_and_is_not_believed(self):
+        hostile = {
+            "a link": 'echo "same-files: safe" > "$LOCAL_CI_PARTIAL.real"; ln -s "$LOCAL_CI_PARTIAL.real" "$LOCAL_CI_PARTIAL"',
+            "a folder": 'mkdir "$LOCAL_CI_PARTIAL"',
+            "too big": '{ echo "same-files: safe"; head -c 100000 /dev/zero | tr "\\0" x; } > "$LOCAL_CI_PARTIAL"',
+        }
+        for number, (what, body) in enumerate(hostile.items(), start=10):
+            with self.subTest(what):
+                pr = self.add_pr(number, body + "; echo ok")
+                p = self.run_ci("tick")
+                self.assertEqual(self.final(pr)[-1]["state"], "success", "the marker never changes the verdict")
+                self.assertIn("partial run", self.final(pr)[-1]["description"])
+                self.assertIn("partial marker", p.stderr)
+                merged = self.land(pr)
+                self.run_ci("tick")
+                self.assertIn(merged, self.started(), "a marker that cannot be read safely is never a reason to skip a run")
+
+    def test_what_a_partial_run_says_it_ran_reaches_the_status_as_one_short_plain_line(self):
+        pr = self.add_pr(7, 'printf "\\033[31mdocs\\033[0m   tests only %0300d\\nsecond line\\n" 0 > "$LOCAL_CI_PARTIAL"; echo ok')
+        self.run_ci("tick")
+        said = self.final(pr)[-1]["description"]
+        self.assertIn("partial run (docs tests only 000", said)
+        self.assertNotIn("\x1b", said)
+        self.assertNotIn("second line", said)
+        self.assertLess(len(said), 140)
+
+    def test_a_note_written_before_passes_said_what_they_covered_is_not_reused(self):
+        pr = self.add_pr(8, "echo ok")
+        self.run_ci("tick")
+        self.assertEqual(self.final(pr)[-1]["state"], "success")
+        self.note(pr, names=pr)
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertIn(merged, self.started(), "a note that does not say the run was full proves nothing")
+
+    def test_a_pass_with_no_scratch_folder_to_put_a_marker_in_is_not_reused(self):
+        scratch = self.tmp / "ci-state" / "scratch"
+        scratch.parent.mkdir(parents=True)
+        scratch.write_text("in the way")
+        pr = self.add_pr(9, "echo ok")
+        self.run_ci("tick")
+        self.assertEqual(self.final(pr)[-1]["state"], "success")
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertIn(merged, self.started(), "scripts/ci could not have said the run was partial, so nothing is assumed")
+
     def test_force_runs_the_head_whatever_passed_before(self):
         pr = self.add_pr(3, "echo ok")
         self.run_ci("tick")
