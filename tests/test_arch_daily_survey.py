@@ -39,6 +39,7 @@ QUESTIONS = "# Questions\n\n## Open\n\n## Answered\n"
 SYSTEMS = "version: 1\ncomponents: {}\n"
 PROJECTS = f"version: 1\nprojects:\n  SECRETPROJ:\n    state: active\n    paths: [~/code/secretproj]\n"
 NO_PROJECTS = "version: 1\nprojects: {}\n"
+OWN_LIST = "PID\tStatus\tLabel\n-\t0\tdev.agent-kit.arch-survey\n"
 SECRET_WORDS = ("secretlabel", "secretproj")
 
 STUB_GH = r"""#!/usr/bin/env python3
@@ -165,7 +166,7 @@ class DailySurvey(unittest.TestCase):
         self.extra_file = self.tmp / "extra-file"
         self.list_fail = self.tmp / "list-fail"
         self.launchd_list = self.tmp / "launchd-list.txt"
-        self.launchd_list.write_text("PID\tStatus\tLabel\n")
+        self.launchd_list.write_text(OWN_LIST)
         self.tmpdir = self.tmp / "tmpdir"
         self.tmpdir.mkdir()
         self.state_dir = self.tmp / "state"
@@ -624,7 +625,7 @@ class DailySurvey(unittest.TestCase):
         self.add_job()
         self.commit_to_books({"systems.yaml": self.CLAIM})
         self.main_sha = self.rev("main")
-        self.launchd_list.write_text(f"PID\tStatus\tLabel\n-\t{status}\tcom.example.SECRETLABEL\n999\t0\tcom.CANARYVENDOR.other\n")
+        self.launchd_list.write_text(f"{OWN_LIST}-\t{status}\tcom.example.SECRETLABEL\n999\t0\tcom.CANARYVENDOR.other\n")
 
     def launchctl_calls(self):
         lines = self.notes.read_text().splitlines() if self.notes.exists() else []
@@ -684,6 +685,31 @@ class DailySurvey(unittest.TestCase):
         self.assertEqual(self.arch_calls(), [], "arch.py never ran")
         self.assertFalse(self.stamp.exists(), "no stamp, so the next hour tries again")
         self.assertEqual(self.pr_creates(), [])
+
+    def test_a_list_that_does_not_show_this_jobs_own_agent_ends_failed_and_pushes_nothing(self):
+        self.claim_job()
+        wrong = {
+            "header only": "PID\tStatus\tLabel\n",
+            "cut off before the agents": "PID\tStatus\tLabel\n-\t0\tcom.apple.example\n",
+            "the label in the wrong column": "PID\tStatus\tLabel\ndev.agent-kit.arch-survey\t0\tcom.example.other\n",
+            "a longer label": "PID\tStatus\tLabel\n-\t0\tdev.agent-kit.arch-survey.extra\n",
+            "a shorter label": "PID\tStatus\tLabel\n-\t0\tdev.agent-kit.arch\n",
+        }
+        for name, text in wrong.items():
+            for extra in ((), ("--dry-run",)):
+                self.launchd_list.write_text(text + "-\t3\tcom.example.SECRETLABEL\n")
+                self.arch_calls_file.unlink(missing_ok=True)
+                r = self.run_job(*self.LIVE, *extra, scheduled=not extra)
+                self.assertEqual((r.returncode, self.state(r)), (1, "failed"), f"{name} {extra}: {r.stdout}{r.stderr}")
+                self.assertIn("arch-survey: failed (launchctl list does not show this job's agent)", r.stdout, f"{name} {extra}")
+                self.assertEqual((self.branches(), self.arch_calls(), self.pr_creates(), self.stamp.exists()), (["main"], [], [], False),
+                                 f"{name} {extra}: nothing was surveyed, pushed or stamped")
+
+    def test_a_list_with_this_jobs_own_agent_goes_on_to_survey_in_a_run_and_a_dry_run(self):
+        self.claim_job()
+        for extra in (("--dry-run",), ()):
+            r = self.run_job(*self.LIVE, *extra)
+            self.assertEqual((r.returncode, self.state(r)), (0, "dry-run" if extra else "pushed"), r.stdout + r.stderr)
 
     def test_print_plist_stores_the_sensors_and_a_bad_list_exits_two(self):
         r = subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
@@ -1037,7 +1063,7 @@ class ScriptText(unittest.TestCase):
         outside = self.code.replace(managing.group(0), "").replace(interrupt_kill, "")
         for word in ("bootout", "bootstrap", "kickstart", "enable", "disable", "kill", "unload", "stop", "start", "remove"):
             self.assertIsNone(re.search(rf"(?<![\w-]){word}(?![\w-])", outside), f"{word} must not appear outside manage_agent and the interrupt handler")
-        uses = [line.strip() for line in outside.splitlines() if re.search(r"\blaunchctl\b", line)]
+        uses = [line.strip() for line in outside.splitlines() if re.search(r"\blaunchctl\b", re.sub(r'"[^"\n]*"', '""', line))]
         self.assertEqual(uses, ['bg launchctl list >"$W/launchd.list" 2>"$W/launchd.err" || finish failed "launchctl list"'],
                          "outside manage_agent the only launchctl call reads the list")
         for word in ("bootout", "bootstrap", "kickstart"):

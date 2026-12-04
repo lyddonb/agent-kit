@@ -52,6 +52,7 @@ SENSORS_RE='^[a-z]+(,[a-z]+)*$'
 SAFE_PATH_RE='^[A-Za-z0-9_./~+@: -]+$'
 GIT_NAME="agent-kit architecture survey"
 GIT_EMAIL="agent-kit-survey@users.noreply.github.com"
+NOT_LISTED="launchctl list does not show this job's agent"
 CLOSED_REASON="this week's branch has a closed pull request; reopen it or delete the branch"
 
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -389,9 +390,12 @@ survey_args() {
 
 # The one place the job asks launchd anything. It only reads the list into a file in the temp folder,
 # with stderr beside it, and nothing from either file is printed or logged.
+# The installed job runs under launchd, so a true list always holds its own agent. A list without it
+# (a header only, a cut-off file, another launchd domain) would read every job as not loaded.
 read_launchd_list() {
   [ "$LIVENESS" = 1 ] || return 0
   bg launchctl list >"$W/launchd.list" 2>"$W/launchd.err" || finish failed "launchctl list"
+  LC_ALL=C awk -F '\t' -v own="$LABEL" '$3 == own { found = 1 } END { exit !found }' "$W/launchd.list" || finish failed "$NOT_LISTED"
 }
 
 run_check() {
