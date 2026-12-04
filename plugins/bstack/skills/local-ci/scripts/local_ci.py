@@ -9,26 +9,41 @@ one comment on the PR with the end of the log, edited in place on later runs.
 A job is (repo, sha, PR number or branch). Its status on GitHub is its state:
 none -> pending (posted when the run starts) -> success | failure | error. `error` means the run
 did not start (no scripts/ci, the checkout failed, or a PR head that conflicts with its base);
-`failure` means scripts/ci exited non-zero or timed out. A tick skips a sha that already has a
-finished `local-ci` status, and re-runs one whose `pending` is older than the timeout (a run that
-died), so ticks can repeat safely.
+`failure` means scripts/ci exited non-zero, or was stopped at the time limit TIME_LIMIT_RUNS times
+in a row. A tick skips a sha that already has a finished `local-ci` status, and re-runs one whose
+`pending` is older than the timeout (a run that died), so ticks can repeat safely.
+
+The time limit. A run that reaches --timeout is killed. That says the machine was slow or the
+script hung, not that a test failed, so the status stays `pending` with a description that starts
+`stopped for time` and gives the machine's load, and the next tick runs the head again while it is
+still the head. The count of stops since the sha's last verdict is read from its statuses on
+GitHub, so no tick has to remember it.
 
 The queue. A tick runs one job at a time and reads the queue from GitHub again before each one:
-the default branch head of every repo, then open PR heads, the oldest PR first. A PR head that
+open PR heads, the oldest PR first, then the default branch head of every repo: someone waits
+on a PR's verdict, and nobody on a branch head's. A PR head that
 conflicts with its base (git merge-tree, after the fetch) is not run: it gets an `error` status
 that says so, and its new head runs. `run` refuses a conflicted head the same way; --force runs
 the head as it is. A PR run whose PR gets a new head is stopped (the remote is asked every 30
 seconds) and the old head's `pending` becomes `error`; its new head runs after the PRs the tick
-has not yet run. A branch run always finishes. The tick gives up the machine's one slot after each job, and stops when a `run`
-or `fallback` is waiting for it, so that command goes next and the next tick goes on with the queue.
+has not yet run. A branch run always finishes, and no run is stopped to let another job in. The
+tick gives up the machine's one slot after each job, and stops when a `run` or `fallback` is
+waiting for it, so that command goes next and the next tick goes on with the queue.
 
 Same files. A branch head whose tree is the tree of a commit that already has a `success` status
 (a merge of a PR that was up to date with its base) is not run again: it gets `success` with a
 description naming that commit. A PR head always runs, and so does everything under --force.
+
+Partial runs. A scripts/ci that runs less than its whole suite says so by writing the file
+$LOCAL_CI_PARTIAL (a path in the run's scratch folder): its first line is what it ran. Such a pass
+is noted as partial and never reused for a branch head with the same files, unless the file also
+has the line `same-files: safe`. A pass is reused only when its note says the run was full or
+partial and safe: a note without that, a marker that cannot be read safely, and a run with no
+scratch folder all mean the branch head runs.
 replay.py, next to this file, replays a day of results.jsonl through the queue.
 
 Usage:
-  local_ci.py tick    --repo OWNER/NAME=CHECKOUT [--repo ...]   # every open PR head and the default branch head
+  local_ci.py tick    --repo OWNER/NAME=CHECKOUT [--repo ...]   # every open PR head, then the default branch head
   local_ci.py run     --repo OWNER/NAME=CHECKOUT (--pr N | --branch NAME) [--force]
   local_ci.py install --repo OWNER/NAME=CHECKOUT [--repo ...] [--interval SECONDS] [--priority standard|background]   # launchd agent, macOS
   local_ci.py uninstall | status | print-plist --repo ...
@@ -46,7 +61,7 @@ what checks it. A script with the line `# local-ci: explicit` (a deploy) runs on
 CHECKOUT is a local clone of the repo with an `origin` remote; local_ci.py only fetches into it and
 adds worktrees under its own state folder, so the clone's working tree is never touched.
 
-Test records. Each run gets two variables: LOCAL_CI_RECORD, a path outside the worktree, and
+Test records. Each run gets two more variables: LOCAL_CI_RECORD, a path outside the worktree, and
 QUALITY_PY, the qualitydirector's quality.py next to this skill. A scripts/ci that writes a test
 record there (quality.py record-junit --out "$LOCAL_CI_RECORD" -- pytest ...) has it published,
 with a manifest.json local_ci.py writes itself, to the ref refs/local-ci/records of the repo:
@@ -67,6 +82,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import datetime as dt
+import enum
 import fcntl
 import json
 import os
@@ -86,6 +102,9 @@ from typing import Callable, List, Optional
 CONTEXT = "local-ci"
 RECORDS_REF = "refs/local-ci/records"
 RECORD_LIMIT = 8 << 20
+PARTIAL_LIMIT = 4096
+PARTIAL_SAFE_LINE = "same-files: safe"
+RAN_LIMIT = 50
 QUALITY_PY = Path(__file__).resolve().parents[2] / "qualitydirector" / "scripts" / "quality.py"
 MARKER = "<!-- local-ci -->"
 LABEL = "dev.agent-kit.local-ci"
@@ -93,6 +112,8 @@ LOG_TAIL_LINES = 80
 COMMENT_LIMIT = 60000
 DESCRIPTION_LIMIT = 140
 DEFAULT_INTERVAL = 120
+TIME_LIMIT_RUNS = 2
+STOPPED_FOR_TIME = "stopped for time"
 PRIORITIES = {"standard": {"ProcessType": "Standard"},
               "background": {"ProcessType": "Background", "LowPriorityIO": True}}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -162,7 +183,8 @@ def git(repo: Path, *args: str) -> str:
 
 
 def discover(repo: Repo) -> List[Job]:
-    """The repo's default branch head, then its open PR heads, the oldest PR first."""
+    """The repo's default branch head, then its open PR heads, the oldest PR first. `turn` decides
+    which of them a tick takes first."""
     meta = gh(f"repos/{repo.github}")
     default = meta["default_branch"]
     jobs = []
@@ -193,10 +215,10 @@ def queue(repos: List[Repo], unreadable: set) -> List[Job]:
 
 
 def turn(jobs: list, started: dict) -> list:
-    """The order a tick takes `jobs` in: default branch heads, then PR heads, a PR this tick has
-    run fewer times before one it has run more. Otherwise the order given is kept. `started`
+    """The order a tick takes `jobs` in: PR heads, a PR this tick has run fewer times before one
+    it has run more, then default branch heads. Otherwise the order given is kept. `started`
     counts this tick's runs per (repo, PR). replay.py replays a day's arrivals through this."""
-    return sorted(jobs, key=lambda job: (job.pr is not None, started.get((job.repo.github, job.pr), 0)))
+    return sorted(jobs, key=lambda job: (job.pr is None, started.get((job.repo.github, job.pr), 0)))
 
 
 def conflicts(job: Job) -> bool:
@@ -224,10 +246,29 @@ def branch_job(repo: Repo, branch: str) -> Job:
     return Job(repo, head["sha"], f"refs/heads/{branch}", branch, None, branch)
 
 
+def statuses(job: Job, context: str = CONTEXT) -> List[dict]:
+    """The sha's statuses in one context, the newest first."""
+    listed = gh(f"repos/{job.repo.github}/commits/{job.sha}/statuses?per_page=100")
+    return [s for s in listed if s["context"] == context]
+
+
 def latest_status(job: Job, context: str = CONTEXT) -> Optional[dict]:
-    statuses = gh(f"repos/{job.repo.github}/commits/{job.sha}/statuses?per_page=100")
-    mine = [s for s in statuses if s["context"] == context]  # newest first
+    mine = statuses(job, context)
     return mine[0] if mine else None
+
+
+def stopped_for_time(status: dict) -> bool:
+    return status["state"] == "pending" and (status.get("description") or "").startswith(STOPPED_FOR_TIME)
+
+
+def stops_for_time(job: Job) -> int:
+    """How many runs of the sha were stopped at the time limit since its last verdict."""
+    count = 0
+    for status in statuses(job):
+        if status["state"] != "pending":
+            break
+        count += stopped_for_time(status)
+    return count
 
 
 def needs_run(job: Job, timeout: int) -> bool:
@@ -236,6 +277,8 @@ def needs_run(job: Job, timeout: int) -> bool:
         return True
     if latest["state"] != "pending":
         return False
+    if stopped_for_time(latest):
+        return True
     started = dt.datetime.fromisoformat(latest["updated_at"].replace("Z", "+00:00"))
     age = (dt.datetime.now(dt.timezone.utc) - started).total_seconds()
     return age > timeout + 300
@@ -296,32 +339,82 @@ def records_dir(repo: Repo) -> Path:
     return state_dir() / "records" / repo.github.replace("/", "__")
 
 
+class Coverage(enum.Enum):
+    """What a passing run of scripts/ci covered, by its own account. PARTIAL_SAFE is a partial
+    run that scripts/ci called enough for any commit with the same files."""
+    FULL = "full"
+    PARTIAL = "partial"
+    PARTIAL_SAFE = "partial-safe"
+
+    @property
+    def stands_for_same_files(self) -> bool:
+        return self is not Coverage.PARTIAL
+
+
+@dataclass(frozen=True)
+class Pass:
+    sha: str
+    coverage: Coverage
+
+    def note(self) -> str:
+        return f"{self.sha} {self.coverage.value}\n"
+
+    @staticmethod
+    def parse(note: str) -> "Optional[Pass]":
+        """None for anything but `<sha> <coverage>`: a note from before coverage was recorded
+        does not say the run was full, so it is not one to reuse."""
+        sha, _, covered = note.strip().partition(" ")
+        if not _SHA.fullmatch(sha) or covered not in {c.value for c in Coverage}:
+            return None
+        return Pass(sha, Coverage(covered))
+
+
+def read_coverage(job: Job, marker: Path) -> "tuple[Coverage, str]":
+    """What the run covered and, for a partial run, its own few words for what it ran. No marker
+    is a full run. The marker is the checked commit's output: one that cannot be read as a small
+    regular file is a partial run that is not safe to reuse, never a full one."""
+    data, why = read_regular(marker, PARTIAL_LIMIT, "partial marker")
+    if data is None:
+        if why == "no partial marker":
+            return Coverage.FULL, ""
+        print(f"{job.label}: {why}; the pass counts as partial and is not reused", file=sys.stderr)
+        return Coverage.PARTIAL, ""
+    text = ANSI.sub("", data.decode(errors="replace"))
+    lines = [" ".join("".join(c for c in line if c.isprintable()).split()) for line in text.splitlines()]
+    lines = [line for line in lines if line]
+    ran = next((line for line in lines if line != PARTIAL_SAFE_LINE), "")[:RAN_LIMIT]
+    return (Coverage.PARTIAL_SAFE if PARTIAL_SAFE_LINE in lines[1:] else Coverage.PARTIAL), ran
+
+
 def passed_note(repo: Repo, tree: str) -> Path:
-    """Names a commit of this repo whose tree is `tree` and whose run passed here."""
+    """Names a commit of this repo whose tree is `tree` and whose run passed here, and what that
+    run covered."""
     return state_dir() / "passed" / repo.github.replace("/", "__") / tree
 
 
-def note_pass(job: Job) -> None:
+def note_pass(job: Job, coverage: Coverage) -> None:
     try:
         note = passed_note(job.repo, git(job.repo.checkout, "rev-parse", f"{job.sha}^{{tree}}"))
         note.parent.mkdir(parents=True, exist_ok=True)
-        note.write_text(job.sha + "\n")
+        note.write_text(Pass(job.sha, coverage).note())
     except (OSError, RuntimeError) as e:
         print(f"{job.label}: pass not noted for reuse: {e}", file=sys.stderr)
 
 
-def passed_with_same_tree(job: Job) -> Optional[str]:
-    """Another commit with exactly this commit's files that has a `success` status on GitHub, or
-    None. The note only says where to look: git confirms the two trees are one and GitHub
-    confirms the verdict, so a note nobody should have written proves nothing."""
+def passed_with_same_tree(job: Job) -> Optional[Pass]:
+    """The pass of another commit with exactly this commit's files that can stand for this one:
+    it has a `success` status on GitHub, and its run was full or scripts/ci called it safe for
+    the same files. The note says where to look and what the run covered: git confirms the two
+    trees are one and GitHub confirms the verdict, so a note nobody should have written cannot
+    make a red or unrun commit green."""
     try:
         tree = git(job.repo.checkout, "rev-parse", f"{job.sha}^{{tree}}")
-        earlier = passed_note(job.repo, tree).read_text().strip()
-        if not _SHA.fullmatch(earlier) or earlier == job.sha:
+        earlier = Pass.parse(passed_note(job.repo, tree).read_text())
+        if earlier is None or earlier.sha == job.sha or not earlier.coverage.stands_for_same_files:
             return None
-        if git(job.repo.checkout, "rev-parse", f"{earlier}^{{tree}}") != tree:
+        if git(job.repo.checkout, "rev-parse", f"{earlier.sha}^{{tree}}") != tree:
             return None
-        latest = latest_status(replace(job, sha=earlier))
+        latest = latest_status(replace(job, sha=earlier.sha))
     except (OSError, RuntimeError):
         return None
     return earlier if latest is not None and latest["state"] == "success" else None
@@ -336,29 +429,38 @@ _SHA = re.compile(r"[0-9a-f]{40}")
 _STARTED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
-def read_record(path: Path) -> "tuple[Optional[bytes], str]":
-    """The record bytes and "", or None and why it is not published. Never follows a link or blocks on
-    a FIFO, and the bytes are read once from the file checked, so a later swap of the path changes nothing."""
+def read_regular(path: Path, limit: int, noun: str) -> "tuple[Optional[bytes], str]":
+    """The bytes of a file a run wrote and "", or None and why not (`no <noun>` when there is none).
+    Never follows a link or blocks on a FIFO, and the bytes are read once from the file checked, so a
+    later swap of the path changes nothing."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return None, "no record"
+        return None, f"no {noun}"
     except OSError as e:
-        return None, f"cannot open the record ({e.strerror})"
+        return None, f"cannot open the {noun} ({e.strerror})"
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return None, "the record is not a regular file"
+            return None, f"the {noun} is not a regular file"
         chunks, size = [], 0
         while chunk := os.read(fd, 1 << 16):
             size += len(chunk)
-            if size > RECORD_LIMIT:
-                return None, f"the record is over {RECORD_LIMIT >> 20} MB"
+            if size > limit:
+                most = f"{limit >> 20} MB" if limit >= 1 << 20 else f"{limit} bytes"
+                return None, f"the {noun} is over {most}"
             chunks.append(chunk)
     except OSError as e:
-        return None, f"cannot read the record ({e.strerror})"
+        return None, f"cannot read the {noun} ({e.strerror})"
     finally:
         os.close(fd)
-    data = b"".join(chunks)
+    return b"".join(chunks), ""
+
+
+def read_record(path: Path) -> "tuple[Optional[bytes], str]":
+    """The record bytes and "", or None and why it is not published."""
+    data, why = read_regular(path, RECORD_LIMIT, "record")
+    if data is None:
+        return None, why
     try:
         header = json.loads(data.split(b"\n", 1)[0])
     except ValueError:
@@ -514,7 +616,10 @@ def report(job: Job, state: str, description: str, log: Optional[Path]) -> None:
 
 def run_job(job: Job, timeout: int, force: bool = False) -> str:
     """Run one job and post its result. Returns the final state, with the reason in brackets when
-    the head got no verdict. Unless `force`, a conflicted PR head is not run, and a branch head
+    the head got no verdict: a run stopped at the time limit leaves `pending` for a later tick,
+    until TIME_LIMIT_RUNS in a row make it a failure.
+
+    Unless `force`, a conflicted PR head is not run, and a branch head
     whose files already passed as another commit takes that verdict without a run."""
     work = state_dir() / "work" / job.repo.github.replace("/", "__") / job.sha
     logs = state_dir() / "logs" / job.repo.github.replace("/", "__")
@@ -537,8 +642,9 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
         return f"error ({description})"
     earlier = None if force or job.pr is not None else passed_with_same_tree(job)
     if earlier is not None:
-        report(job, "success", f"same files as {earlier[:7]}, which passed on {host_name()}; not run again", None)
-        print(f"{job.label}: same files as {earlier[:7]}, which passed; not run again")
+        how = "" if earlier.coverage is Coverage.FULL else " in a partial run scripts/ci calls safe to reuse"
+        report(job, "success", f"same files as {earlier.sha[:7]}, which passed on {host_name()}{how}; not run again", None)
+        print(f"{job.label}: same files as {earlier.sha[:7]}, which passed{how}; not run again")
         return "success"
     post_status(job, "pending", f"running on {host_name()}")
     state, description = "error", ""
@@ -562,7 +668,8 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
         try:
             shutil.rmtree(scratch, ignore_errors=True)
             scratch.mkdir(parents=True)
-            env.update(LOCAL_CI_RECORD=str(scratch / "test-results.jsonl"), QUALITY_PY=str(QUALITY_PY))
+            env.update(LOCAL_CI_RECORD=str(scratch / "test-results.jsonl"), QUALITY_PY=str(QUALITY_PY),
+                       LOCAL_CI_PARTIAL=str(scratch / "partial"))
         except OSError as e:  # the run goes on without a record; its status never depends on one
             print(f"{job.label}: no record this run, cannot make {scratch}: {e}", file=sys.stderr)
         try:
@@ -573,18 +680,34 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
             description = "stopped: the PR got a new head, which runs instead"
             shown = None
             return f"error ({description})"
+        covered: Optional[Coverage] = None
+        ran = ""
         if "LOCAL_CI_RECORD" in env:
             try:
                 keep_record(job, scratch, started_at, utc_stamp(), code)
             except OSError as e:
                 print(f"{job.label}: test record not kept: {e}", file=sys.stderr)
+            if code == 0:
+                covered, ran = read_coverage(job, scratch / "partial")
             shutil.rmtree(scratch, ignore_errors=True)
         elapsed = took(time.monotonic() - started)
         if code == 0:
             state, description = "success", f"passed in {elapsed} on {host_name()}"
-            note_pass(job)
+            if covered is not None and covered is not Coverage.FULL:
+                description += f", partial run ({ran})" if ran else ", partial run"
+            if covered is not None:
+                note_pass(job, covered)
         elif code is None:
-            state, description = "failure", f"timed out after {took(timeout)} on {host_name()}"
+            run_number = stops_for_time(job) + 1
+            if run_number < TIME_LIMIT_RUNS:
+                state, shown = "pending", None
+                description = (f"{STOPPED_FOR_TIME} after {took(timeout)} on {host_name()} "
+                               f"(load {os.getloadavg()[0]:.0f} on {os.cpu_count()} cores): no verdict, "
+                               f"runs again while it is the head (run {run_number} of {TIME_LIMIT_RUNS})")
+                return f"pending ({description})"
+            state = "failure"
+            description = (f"timed out after {took(timeout)} on {host_name()} in {TIME_LIMIT_RUNS} runs "
+                           "in a row; not run again")
         else:
             state = "failure"
             description = f"failed in {elapsed} on {host_name()}: {last_line(log)}"
@@ -673,7 +796,8 @@ def cmd_tick(repos: List[Repo], timeout: int) -> int:
 def cmd_run(job: Job, timeout: int, force: bool) -> int:
     """Exit 0 only when the sha's verdict is success, whether this call ran it or found it. A
     finished verdict is reported without the slot, since asking for the slot stops a tick. Once
-    the slot is held, a pending can only be from a run that died or another machine: rerun it."""
+    the slot is held, a pending can only be from a run that died, a run stopped at the time limit
+    or another machine: rerun it."""
     def existing() -> Optional[int]:
         latest = None if force else latest_status(job)
         if latest is None or latest["state"] == "pending":

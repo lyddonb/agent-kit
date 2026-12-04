@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.70.0 (2026-12-03)
+
+- local-ci's tick now runs open pull request heads before default branch heads, so a pull request someone waits on no longer sits behind a run on the default branch. Pull requests keep their order (oldest first, repo by repo), and no run is stopped to let another in. The price: a default branch head waits for every pull request in line, and one that the next merge replaces before its turn gets no verdict of its own. `run --branch NAME` checks one now.
+- A local-ci run that reaches the time limit is no longer a red status. The status stays `pending` with a description that starts `stopped for time` and gives the machine's load, and the next tick runs that head again. A second stop in a row is the `failure` `timed out ... in 2 runs in a row; not run again`, with the log on the pull request.
+- A repo's `scripts/ci` can tell local-ci that a run covered less than the whole suite: it writes what it ran to the file `$LOCAL_CI_PARTIAL`. The status then ends in `partial run (...)`, and that pass is not reused for a default branch head with the same files, so the merge commit runs. Adding the line `same-files: safe` lets the pass be reused. A `scripts/ci` that writes nothing behaves as before. Passes noted before this version are not reused, which costs one extra default branch run per repo at most.
+- `replay.py` has a `v3` scheduler, the queue as it was before this version, to compare with `current`.
+- Try: `Run `python3 <local-ci skill folder>/scripts/replay.py sample > day.json`, then `python3 <local-ci skill folder>/scripts/replay.py replay day.json --scheduler v3 --scheduler current` and compare the PR heads column.`
+
 ## cfo 0.7.0 (2026-12-03)
 
 - `books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions.
