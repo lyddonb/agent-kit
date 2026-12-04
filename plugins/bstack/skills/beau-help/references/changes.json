@@ -1,6 +1,16 @@
 {
   "entries": [
     {
+      "id": "bstack@0.69.2",
+      "date": "2026-12-03",
+      "plugin": "bstack",
+      "version": "0.69.2",
+      "changes": [
+        "`debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing.",
+        "Opening a PR's steps 2 and 3 shrink to the rule's name, the allowed values and the command; the checker's message carries the fix."
+      ]
+    },
+    {
       "id": "architecture@0.5.0",
       "date": "2026-12-03",
       "plugin": "architecture",

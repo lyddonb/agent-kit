@@ -8,6 +8,13 @@
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
 - date: 2026-12-03
+  plugin: bstack
+  version: 0.69.2
+  changes:
+    - "`debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing."
+    - "Opening a PR's steps 2 and 3 shrink to the rule's name, the allowed values and the command; the checker's message carries the fix."
+
+- date: 2026-12-03
   plugin: architecture
   version: 0.5.0
   changes:
