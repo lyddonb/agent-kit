@@ -24,6 +24,13 @@
 
 - date: 2026-12-03
   plugin: bstack
+  version: 0.69.1
+  changes:
+    - "`debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails with the amend command that fixes it. `--observe` still reports without failing."
+    - "Opening a PR's steps 2 and 3 shrink to the rule's name, the allowed values and the command; the checker's message carries the fix."
+
+- date: 2026-12-03
+  plugin: bstack
   version: 0.69.0
   changes:
     - "New `context-audit` skill: measure the agent-facing text in your repos by how it loads (always, on invoke, on read), find which files agents never open from your Claude Code transcripts, turn every mechanical rule into a check through `correct`, and keep the rest only if a blinded ablation says it earns its place."
