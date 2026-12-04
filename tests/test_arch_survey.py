@@ -1758,6 +1758,57 @@ class PinsTests(Case):
                 half = arch.actions_fact(found) if victim_parts[0] == ".github" else arch.deps_fact(found)
                 self.assertEqual(half, "unread", "the half that lost its folder is unread, not clean")
 
+    def test_a_listing_cut_short_by_the_entry_budget_makes_its_half_unread(self):
+        cases = {
+            "manyworkflows": {f".github/workflows/w{index:02d}.yml": workflow(f"o/t@{SHA40}") for index in range(15)},
+            "sharedbudget": {**{f".github/workflows/w{index}.yml": workflow(f"o/t@{SHA40}") for index in range(8)},
+                             **{f"notes{index}.md": "x\n" for index in range(8)}},
+            "undercap": {f"notes{index}.md": "x\n" for index in range(4)},
+        }
+        with mock.patch.object(arch, "MAX_PIN_ENTRIES", 10):
+            world = self.fleet(cases, {
+                "manyworkflows:actions": ("unread", "sha=10; tag=0; branch=0; first_party_tag=0; files=10"),
+                "sharedbudget:deps": ("unread", "manifests=0; unlocked=0"),
+                "undercap:deps": ("none", "manifests=0; unlocked=0"),
+                "undercap:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=0"),
+            })
+            out = self.run_pins(world)
+        self.assertEqual(self.rows(world)["sharedbudget:actions"][0], "sha", "the workflows that fit in the budget are all read")
+        self.assertIn("workflows listing stopped at 10 entries", out, "the cut is counted in the report")
+        self.assertIn("clone listing stopped at 10 entries", out, "and so is the one that ran out of budget")
+
+    def test_a_folder_is_not_listed_past_the_entry_budget(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        for index in range(30):
+            put(root, f"many/n{index:02d}.md", "x\n")
+        pulled = []
+        real = os.scandir
+
+        class Counting:
+            def __init__(self, inner):
+                self.inner, self.count = inner, 0
+                pulled.append(self)
+
+            def __enter__(self):
+                self.inner.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return self.inner.__exit__(*exc)
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                entry = next(self.inner)
+                self.count += 1
+                return entry
+
+        with mock.patch.object(arch, "MAX_PIN_ENTRIES", 10), mock.patch.object(arch.os, "scandir", lambda path: Counting(real(path))):
+            arch.scan_clone_pins(root)
+        self.assertLessEqual(max(listing.count for listing in pulled), 11, "a folder gives up at most one entry past the budget")
+
     def test_the_file_and_depth_caps_hold(self):
         world = self.pinned()
         root = pins_repo(world, "alpha")

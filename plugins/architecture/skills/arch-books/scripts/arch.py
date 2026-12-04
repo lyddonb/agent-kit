@@ -21,6 +21,7 @@ import csv
 import errno
 import hashlib
 import io
+import itertools
 import json
 import os
 import plistlib
@@ -1699,6 +1700,7 @@ class CloneFindings:
     uses: dict = field(default_factory=lambda: {"sha": 0, "tag": 0, "branch": 0, "first_party_tag": 0})
     files: int = 0
     reads: int = 0
+    listed: int = 0
     manifests: int = 0
     unlocked: int = 0
     actions_incomplete: bool = False
@@ -1759,22 +1761,24 @@ def read_pin_text(folder: int, name: str, found: CloneFindings) -> str | None:
     return None if data is None else data.decode("utf-8", "replace")
 
 
-def sorted_entries(folder: int) -> list:
+def sorted_entries(folder: int, limit: int) -> tuple:
     with os.scandir(folder) as listing:
-        return sorted(listing, key=lambda entry: entry.name)
+        taken = list(itertools.islice(listing, limit + 1))
+    return sorted(taken[:limit], key=lambda entry: entry.name), len(taken) > limit
 
 
 def read_workflows(root: int, found: CloneFindings) -> None:
     with contextlib.ExitStack() as stack:
         try:
             folder = open_chain(stack, root, (".github", "workflows"))
-            entries = sorted_entries(folder)
+            entries, cut = sorted_entries(folder, MAX_PIN_ENTRIES - found.listed)
         except FileNotFoundError:
             return
         except OSError:
             found.actions_incomplete = True
             found.notes.append("the workflows folder is not a plain readable folder, not read")
             return
+        found.listed += len(entries)
         links = unreadable = capped = unread_uses = 0
         for entry in entries:
             if not entry.name.endswith((".yml", ".yaml")):
@@ -1799,7 +1803,8 @@ def read_workflows(root: int, found: CloneFindings) -> None:
                         found.uses[kind] += 1
     for count, why in ((links, "workflow symlinks, not followed"), (unreadable, "workflow files that could not be read"),
                        (capped, f"workflow files past the {MAX_PIN_FILES} file cap, not read"),
-                       (unread_uses, "uses entries that could not be read")):
+                       (unread_uses, "uses entries that could not be read"),
+                       (int(cut), f"workflows listing stopped at {MAX_PIN_ENTRIES} entries")):
         if count:
             found.actions_incomplete = True
             found.notes.append(f"{count} {why}")
@@ -1807,25 +1812,23 @@ def read_workflows(root: int, found: CloneFindings) -> None:
 
 def read_manifests(root: int, found: CloneFindings) -> None:
     pending = deque([((), frozenset())])
-    seen = links = unreadable = capped = 0
+    links = unreadable = capped = 0
     stopped = False
     while pending and not stopped:
         parts, above = pending.popleft()
         with contextlib.ExitStack() as stack:
             try:
                 folder = open_chain(stack, root, parts)
-                entries = sorted_entries(folder)
+                entries, cut = sorted_entries(folder, MAX_PIN_ENTRIES - found.listed)
             except OSError:
                 unreadable += 1
                 continue
+            found.listed += len(entries)
+            stopped = cut
             siblings: set = set()
             candidates = []
             subfolders = []
             for entry in entries:
-                if seen >= MAX_PIN_ENTRIES:
-                    stopped = True
-                    break
-                seen += 1
                 if entry.is_symlink():
                     links += is_manifest_name(entry.name)
                 elif entry.is_dir(follow_symlinks=False):
