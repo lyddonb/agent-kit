@@ -1550,7 +1550,7 @@ def newest_output(paths: tuple, today: date) -> date | None:
 def liveness_fact(standing: Standing, quiet_after: int | None, today: date) -> str:
     if standing.loaded is False:
         return "not-loaded"
-    if standing.loaded and not standing.running and standing.status != 0:
+    if standing.loaded and not standing.running and standing.status > 0:
         return "failing"
     if quiet_after is not None and standing.last_output is not None and (today - standing.last_output).days > quiet_after:
         return "quiet"

@@ -930,7 +930,10 @@ class LivenessTests(Case):
         cases = {
             "running-bad": ({}, ("123", "78"), "ok", "exit=78; running=yes; loaded=yes; last_output=none"),
             "stopped-bad": ({}, ("-", "78"), "failing", "exit=78; running=no; loaded=yes; last_output=none"),
-            "stopped-signal": ({}, ("-", "-9"), "failing", "exit=-9; running=no; loaded=yes; last_output=none"),
+            "killed": ({}, ("-", "-9"), "ok", "exit=-9; running=no; loaded=yes; last_output=none"),
+            "terminated": ({}, ("-", "-15"), "ok", "exit=-15; running=no; loaded=yes; last_output=none"),
+            "failed-once": ({}, ("-", "1"), "failing", "exit=1; running=no; loaded=yes; last_output=none"),
+            "killed-and-quiet": ({"StandardOutPath": touch(folder / "kq", 30)}, ("-", "-9"), "quiet", "exit=-9; running=no; loaded=yes; last_output=2026-10-29"),
             "stopped-clean": ({}, ("-", "0"), "ok", "exit=0; running=no; loaded=yes; last_output=none"),
             "absent": ({}, None, "not-loaded", "exit=none; running=no; loaded=no; last_output=none"),
             "no-log-never-quiet": ({}, ("-", "0"), "ok", "exit=0; running=no; loaded=yes; last_output=none"),
