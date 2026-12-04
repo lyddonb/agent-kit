@@ -1898,8 +1898,8 @@ def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, ques
     added = [obs for obs in current
              if (inspection.observations.get((obs.sensor, obs.subject)) or {}).get("fact") != obs.fact]
     if reading.heartbeat:
-        seen = inspection.observations.get(HEARTBEAT)
-        if seen is None or seen["date"] < today:
+        beat = inspection.observations.get(HEARTBEAT)
+        if beat is None or beat["date"] < today:
             judged = sum(1 for obs in current if obs.sensor == "liveness" and obs.fact != GONE)
             added.append(Obs(*HEARTBEAT, HEARTBEAT_FACT, f"jobs={judged}; list={'yes' if reading.launchd is not None else 'no'}"))
     taken = {(risk.component, risk.failure_mode) for risk in inspection.risks.values()}
@@ -2056,8 +2056,6 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
         raise Unusable(f"--window-days must be from 1 to {MAX_WINDOW_DAYS}")
     named = parse_sensors(args.sensors)
     names = sensors_on(named, bool(args.context_audit))
-    if args.context_audit and not Path(args.context_audit).is_file():
-        raise Unusable("--context-audit names no file; pass the path of the context-audit skill's context_audit.py")
     if args.launchd_list is not None and "liveness" not in names:
         raise Unusable("--launchd-list needs the liveness sensor; add it to --sensors")
     if args.heartbeat and "liveness" not in names:
