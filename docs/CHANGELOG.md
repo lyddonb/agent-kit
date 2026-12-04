@@ -3,6 +3,13 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.69.7 (2026-12-03)
+
+- `next.py PATH...` prints what waits on you, what is in flight and the open roadmap items in one report: it runs `waiting.py`, `inflight.py` and `roadmap.py` in that order and shows each one's output unchanged. A workspace's agent file can name this one command.
+- A `git commit` or `git push` in a public GitHub repo now runs `quality.py leak-check` on what it adds, when you set the path of your private quality books (`BSTACK_LEAK_BOOKS`, or `books:` in `~/.agents/leak.yaml`). A hit is logged to your weekly flags run as a `leak-gate` observation. It never blocks, runs after the commit and push gates have answered, and with no books set it does nothing and says so once.
+- `quality.py leak-check --public-name NAME` stops matching a private repo's name, slug and repo link, for a repo you have decided may be named in public; its commits, tests, jobs, steps and run links still match. The leak gate passes the names listed under `public_names:` in `~/.agents/leak.yaml`.
+- Try: `Run `python3 plugins/bstack/skills/parallel-next/scripts/next.py <your repos folder>`.`
+
 ## cfo 0.7.0 (2026-12-03)
 
 - `books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions.
