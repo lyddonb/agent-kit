@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Daily Mac job: survey this Mac's launchd jobs and project branch activity into the architecture
-# books, and hand the new rows to the week's brief pull request.
+# Daily Mac job: survey this Mac's launchd jobs, project branch activity and which repos are due for
+# a context audit into the architecture books, and hand the new rows to the week's brief pull request.
 #
 # launchd starts it every hour. It does work at most once per local day, from 05:00, until one run
 # ends nothing-to-add or pushed. It clones the books repo fresh, runs arch.py survey and arch.py
@@ -37,6 +37,7 @@ set -Eeuo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SELF="$HERE/$(basename "${BASH_SOURCE[0]}")"
 ARCH_PY="$HERE/arch.py"
+CONTEXT_AUDIT="$HERE/../../../../bstack/skills/context-audit/scripts/context_audit.py"
 LABEL=dev.agent-kit.arch-survey
 TZNAME=${ARCH_TZ:-America/Denver}
 BRANCH_RE='^arch/brief-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
@@ -135,6 +136,7 @@ manage_agent() {
 # Every value that goes into the plist passes this one check before anything is printed.
 print_plist() {
   local value extra=""
+  [ -f "$CONTEXT_AUDIT" ] || { echo "context_audit.py is not beside this script in the kit (plugins/bstack/skills/context-audit/scripts/); install from an agent-kit checkout." >&2; exit 2; }
   for value in "$SELF" "$REPO" "$OWNER" "$PROJECTS" "$LAUNCH_AGENTS" "$TASKS_DIR" "$HOME_DIR" "$JOB_PATH" "$LOGFILE"; do
     [ -z "$value" ] || [[ $value =~ $SAFE_PATH_RE ]] || { echo "A value for the launch agent has a character a plist cannot hold safely: use plain letters, digits, spaces and . _ / ~ + @ : -" >&2; exit 2; }
   done
@@ -365,7 +367,7 @@ report_survey() {
 }
 
 survey_args() {
-  SURVEY=(survey "$B" --projects "$PROJECTS" --owner "$OWNER")
+  SURVEY=(survey "$B" --projects "$PROJECTS" --owner "$OWNER" --context-audit "$CONTEXT_AUDIT")
   [ -z "$LAUNCH_AGENTS" ] || SURVEY+=(--launch-agents "$LAUNCH_AGENTS")
   [ -z "$TASKS_DIR" ] || SURVEY+=(--tasks-dir "$TASKS_DIR")
   [ -z "$HOME_DIR" ] || SURVEY+=(--home "$HOME_DIR")
@@ -404,6 +406,7 @@ run_job() {
   gate
   [ -f "$PROJECTS" ] && [ -r "$PROJECTS" ] || finish failed "the --projects file is missing or unreadable"
   [ -f "$ARCH_PY" ] || finish failed "arch.py not found"
+  [ -f "$CONTEXT_AUDIT" ] || finish failed "context_audit.py not found"
 
   git_safe clone -q "${ARCH_CLONE_URL:-https://github.com/$REPO.git}" "$B" >/dev/null 2>&1 || finish failed "clone"
   pick_branch

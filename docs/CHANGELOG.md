@@ -3,6 +3,17 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## architecture 0.5.0 (2026-12-03)
+
+- `arch.py survey --context-audit SCRIPT` asks the context-audit skill's `due` about each repo of an active project and records one `context-audit` row per repo: `ok`, `due` or `unread`. A repo that turns `due` (no audit record, a last audit over 90 days old, or agent text grown more than 20% since) adds one question that names the repo and why. It is never a risk: the audit and its edits belong to that repo.
+- The daily survey job always passes the kit's `context_audit.py`, so the architect raises a due audit without a reinstall. A missing script ends the run `failed` instead of turning the sensor off.
+- This sensor is the survey's one exception to starting no process. Its `git` runs with command-scope config that a clone's own config cannot override, so a clone's `core.fsmonitor` or hooks never run.
+- Try: `Run `arch.py survey BOOKS --projects FILE --owner LOGIN --context-audit <kit>/plugins/bstack/skills/context-audit/scripts/context_audit.py --dry-run` and read the `repos by context audit:` lines.`
+
+## bstack 0.69.1 (2026-12-03)
+
+- beau-help lists architecture 0.5.0, whose daily survey asks when a repo is due for a context audit.
+
 ## bstack 0.69.0 (2026-12-03)
 
 - New `context-audit` skill: measure the agent-facing text in your repos by how it loads (always, on invoke, on read), find which files agents never open from your Claude Code transcripts, turn every mechanical rule into a check through `correct`, and keep the rest only if a blinded ablation says it earns its place.

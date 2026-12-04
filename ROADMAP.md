@@ -1242,6 +1242,7 @@ keeps running as it is.
 commits from anyone or anything other than its owner's own sessions, whichever comes first.
 
 ### R63. The daily survey says when a repo is due for a context audit
+**Done 2026-12-03** in architecture 0.5.0 (this entry's pull request). `arch.py survey --context-audit SCRIPT` runs `due` once per repo of each active project and writes one `context-audit` row per repo (`ok`, `due`, `unread`). A repo that turns `due` adds one question naming the repo and the reasons, never a risk. The daily job always passes the kit's `context_audit.py`, so it is on without a reinstall. It is the survey's one sensor that starts a process; the child's git runs with command-scope config that a clone's own config cannot override, and a test proves a clone's `core.fsmonitor` does not run.
 **What:** `arch.py survey` runs `context_audit.py due` on every active project's checkouts and
 writes one observation per repo. A repo due for an audit (no record, a record older than 90
 days, or always-loaded or invoked text grown more than 20% since) becomes a question in the
@@ -1255,7 +1256,6 @@ belong to the owning repo.
 **Done when:** on fixture checkouts with one repo never audited, one audited last week and one
 whose AGENTS.md doubled since, the survey writes exactly two due observations, and a second run
 the same day adds nothing.
-**Why not done:** asked for on 2026-12-03 with R62; it is a new sensor, so it is its own pull request.
 **Prioritize when:** now (Beau asked for it, 2026-12-03). Unlike R56's sensors it reads a script's
 exit code, not prose, so the noise argument that holds R56 does not apply.
 

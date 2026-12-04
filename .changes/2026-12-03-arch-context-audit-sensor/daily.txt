@@ -1,0 +1,4 @@
+uv run --quiet --python 3.12 python -m unittest tests.test_arch_daily_survey (on b0515e0)
+Ran 60 tests in 210.735s
+
+OK
