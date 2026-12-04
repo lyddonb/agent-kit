@@ -1812,7 +1812,7 @@ def read_workflows(root: int, found: CloneFindings) -> None:
 
 def read_manifests(root: int, found: CloneFindings) -> None:
     pending = deque([((), frozenset())])
-    links = unreadable = capped = 0
+    links = folder_links = unreadable = capped = 0
     stopped = False
     while pending and not stopped:
         parts, above = pending.popleft()
@@ -1829,10 +1829,12 @@ def read_manifests(root: int, found: CloneFindings) -> None:
             candidates = []
             subfolders = []
             for entry in entries:
+                walked = entry.name not in SKIPPED_FOLDERS and len(parts) < MAX_PIN_DEPTH
                 if entry.is_symlink():
                     links += is_manifest_name(entry.name)
+                    folder_links += walked and not is_manifest_name(entry.name) and entry.is_dir()
                 elif entry.is_dir(follow_symlinks=False):
-                    if entry.name not in SKIPPED_FOLDERS and len(parts) < MAX_PIN_DEPTH:
+                    if walked:
                         subfolders.append(parts + (entry.name,))
                 elif entry.is_file(follow_symlinks=False):
                     siblings.add(entry.name)
@@ -1857,6 +1859,8 @@ def read_manifests(root: int, found: CloneFindings) -> None:
         if count:
             found.deps_incomplete = True
             found.notes.append(f"{count} {why}")
+    if folder_links:
+        found.notes.append(f"{folder_links} folder symlinks, not followed")
 
 
 def scan_clone_pins(root: Path) -> CloneFindings:

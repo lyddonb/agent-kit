@@ -1809,6 +1809,42 @@ class PinsTests(Case):
             arch.scan_clone_pins(root)
         self.assertLessEqual(max(listing.count for listing in pulled), 11, "a folder gives up at most one entry past the budget")
 
+    def test_a_symlinked_manifest_is_not_read_and_leaves_its_half_unread(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        outside = put(world.root / "elsewhere", "package.json", '{"dependencies": {"a": "1"}}')
+        os.symlink(outside, root / "package.json")
+        reads = []
+        real = arch.read_small
+        with mock.patch.object(arch, "read_small", lambda path, limit, **kwargs: reads.append(path) or real(path, limit, **kwargs)):
+            out = self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"], ("unread", "manifests=0; unlocked=0"), "the target's dependencies are not counted")
+        self.assertNotIn("package.json", [Path(path).name for path in reads], "and the link is never opened")
+        self.assertIn("1 manifest symlinks, not followed", out)
+
+    def test_a_symlinked_folder_is_not_followed_and_does_not_make_the_half_unread(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "package-lock.json", "{}")
+        put(root, "pkgs/a/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "pkgs/a/package-lock.json", "{}")
+        outside = world.root / "elsewhere"
+        put(outside, "package.json", '{"dependencies": {"a": "1"}}')
+        os.symlink(outside, root / "web")
+        os.symlink(outside, root / "pkgs" / "linked")
+        os.symlink(outside, root / "node_modules")
+        os.symlink(outside / "package.json", root / "README.md")
+        deep = root / "a" / "b" / "c"
+        deep.mkdir(parents=True)
+        os.symlink(outside, deep / "toodeep")
+        out = self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"], ("locked", "manifests=2; unlocked=0"), "the fact is what the rest of the tree says")
+        self.assertIn("2 folder symlinks, not followed", out, "the two walked-past links are counted, with no name")
+        self.assertNotIn("elsewhere", out)
+        self.assertNotIn("linked", out)
+        self.assertNotIn("1 manifest symlinks", out, "a link to a file that is not a manifest is nothing")
+
     def test_the_file_and_depth_caps_hold(self):
         world = self.pinned()
         root = pins_repo(world, "alpha")
