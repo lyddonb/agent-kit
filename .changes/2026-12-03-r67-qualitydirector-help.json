@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "goal": "Move qualitydirector's command, column and validation reference out of the 74.5 KB SKILL.md into quality.py's own help, so the skill loads only when to use each command, the order of a run and the judgment rules, and a test stops it growing back or naming a flag the script lacks.",
+  "changed": [
+    "plugins/bstack/skills/qualitydirector/scripts/quality.py: a help subcommand with 15 topics (HELP_TOPICS) and an epilog on each subcommand's --help that names its topics.",
+    "plugins/bstack/skills/qualitydirector/SKILL.md: 74.5 KB to under 7 KB; a command table, the order of a run and the judgment rules stay.",
+    "plugins/bstack/skills/qualitydirector/references/weekly-brief.md: each step points at its help topic.",
+    "tests/test_quality_skill_budget.py: the byte budget, the flag check and the topic checks.",
+    "ROADMAP.md, kit.yaml, changes.yaml and generated files: R67 status, bstack 0.69.1."
+  ],
+  "claims": [
+    {
+      "claim": "The size test fails on the SKILL.md of origin/main and passes after.",
+      "verdict": "VERIFIED",
+      "check": "the test ran with the old SKILL.md copied back in: it failed on the byte budget (74555 bytes over 20000); with the new file it passes",
+      "commit": "1c5441a",
+      "record": ".changes/2026-12-03-r67-qualitydirector-help/tests.txt",
+      "remaining": "The flag check was shown failing by appending an invented flag to SKILL.md, not on a past commit."
+    },
+    {
+      "claim": "Every moved fact is in quality.py help, and the help runs.",
+      "verdict": "VERIFIED",
+      "check": "the topics were cut from the old SKILL.md by heading, with only cross-references rewritten; 16 phrases from 12 topics were found in the help output; every subcommand's --help prints its epilog",
+      "commit": "1c5441a",
+      "record": ".changes/2026-12-03-r67-qualitydirector-help/help.txt",
+      "remaining": "No model has yet run the shorter skill end to end."
+    },
+    {
+      "claim": "Every command the skill names runs as written.",
+      "verdict": "VERIFIED",
+      "check": "make validate checks each command and flag in SKILL.md and references against quality.py's argparse: 0 errors",
+      "commit": "1c5441a",
+      "record": ".changes/2026-12-03-r67-qualitydirector-help/tests.txt",
+      "remaining": "Network commands (fetch) were not run."
+    }
+  ],
+  "next": [
+    {
+      "item": "R68: move the cfo and arch books snippet and error-message tables the same way.",
+      "source": "ROADMAP.md R68",
+      "why_now": "R67 is its template; R68 also waits on R63 merging.",
+      "impact": "Fewer always-loaded bytes in the cfo skills."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.69.1"
+  }
+}
