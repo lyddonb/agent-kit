@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "goal": "Make the context audit repeat without anyone remembering it: the Head of Architecture's daily survey notices when a repo is due for an audit and asks Beau in the weekly brief, without ever doing the audit itself.",
+  "changed": [
+    "plugins/architecture/skills/arch-books/scripts/arch.py: survey --context-audit SCRIPT, a third sensor that runs context_audit.py due once per repo of each active project, writes one context-audit row per repo and asks one question when a repo turns due.",
+    "plugins/architecture/skills/arch-books/scripts/daily-survey.sh: always passes the kit's context_audit.py; --install and --print-plist refuse without it.",
+    "tests/test_arch_survey.py (ContextAuditTests, 9 tests) and tests/test_arch_daily_survey.py (1 test).",
+    "references/survey.md, references/daily-job.md, SKILL.md, ROADMAP.md R63; release files for architecture 0.5.0 and bstack 0.69.1."
+  ],
+  "claims": [
+    {
+      "claim": "On fixture clones with one repo never audited, one audited last week and one whose AGENTS.md doubled since, the survey writes exactly two due rows and two questions, opens no risk, and a second run the same day changes no file.",
+      "verdict": "VERIFIED",
+      "check": "uv run --python 3.12 python -m unittest -v tests.test_arch_survey.ContextAuditTests: 9 tests pass",
+      "commit": "9515a82",
+      "record": ".changes/2026-12-03-arch-context-audit-sensor/tests.txt",
+      "remaining": "Thresholds are context_audit.py's defaults (90 days, 20% and 1 KB); the survey passes no others."
+    },
+    {
+      "claim": "A clone's own git config cannot make the sensor's git run a program.",
+      "verdict": "VERIFIED",
+      "check": "the fixture arms core.fsmonitor and core.hooksPath in a clone, shows plain git ls-files runs the fsmonitor, and the survey's run does not; with the command-scope override removed from audit_env the test fails",
+      "commit": "9515a82",
+      "record": ".changes/2026-12-03-arch-context-audit-sensor/tests.txt",
+      "remaining": "Proven for git 2.39; older git ignores GIT_CONFIG_GLOBAL, which the daily job already assumes."
+    },
+    {
+      "claim": "On the real books and projects file the sensor checks every active project's repo and reports each one due with no audit record.",
+      "verdict": "VERIFIED",
+      "check": "arch.py survey on the private books with --context-audit and --dry-run: every active repo due with reasons=no-record, would add 0 risks, books unchanged. The first run read every repo unread because a relative script path broke under the child's working folder; fixed and covered by test_a_relative_script_path_works",
+      "commit": "9515a82",
+      "record": ".changes/2026-12-03-arch-context-audit-sensor/dry-run.txt",
+      "remaining": "The installed daily job has not run this code yet; it runs from the agent-kit main checkout once this merges and main is pulled."
+    },
+    {
+      "claim": "The daily job passes the script, fails a run without it, and refuses to install without it.",
+      "verdict": "VERIFIED",
+      "check": "uv run --python 3.12 python -m unittest tests.test_arch_daily_survey: passes, including test_a_copy_without_the_kit_beside_it_refuses_the_plist_and_fails_the_run",
+      "commit": "b0515e0",
+      "record": ".changes/2026-12-03-arch-context-audit-sensor/daily.txt",
+      "remaining": "None."
+    },
+    {
+      "claim": "The architecture, register, risk, daily-job and context-audit suites pass.",
+      "verdict": "VERIFIED",
+      "check": "uv run --python 3.12 python -m unittest tests.test_arch_survey tests.test_arch_risk tests.test_arch_register tests.test_arch_daily_survey tests.test_context_audit: 250 tests pass",
+      "commit": "482ee7d",
+      "record": ".changes/2026-12-03-arch-context-audit-sensor/suite.txt",
+      "remaining": "The rest of the suite is left to the PR's validate check."
+    }
+  ],
+  "next": [
+    {
+      "item": "Move the books' CI pin to this branch's head (paired architecture pull request), then pull agent-kit main on the Mac",
+      "source": "inferred: books.yml pins an agent-kit commit whose check rejects context-audit rows",
+      "why_now": "Until the pin moves, the first brief pull request with a context-audit row fails its books check.",
+      "impact": "The daily job's rows reach the weekly brief instead of a red pull request."
+    },
+    {
+      "item": "Run the context-audit skill in each due repo and stamp it",
+      "source": "the R62 skill; the first survey will ask about every active repo",
+      "why_now": "No repo has an audit record, so the first brief asks about all of them at once.",
+      "impact": "Beau decides which repo gets audited first; each stamped repo stops asking."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml architecture@0.5.0"
+  }
+}

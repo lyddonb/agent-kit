@@ -975,6 +975,19 @@ class DailySurvey(unittest.TestCase):
         refused = self.plist_run("--projects", "p.yaml", cwd=odd)
         self.assertEqual(refused.returncode, 2, "a relative path under an unsafe working directory is refused, not emitted")
 
+    def test_a_copy_without_the_kit_beside_it_refuses_the_plist_and_fails_the_run(self):
+        alone = self.tmp / "alone"
+        alone.mkdir()
+        shutil.copy(SCRIPT, alone / "daily-survey.sh")
+        shutil.copy(SCRIPT.parent / "arch.py", alone / "arch.py")
+        r = subprocess.run([BASH, str(alone / "daily-survey.sh"), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
+                            "--print-plist"], env=self.env, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (2, ""), "install time, not the first hourly run, says the sensor's script is missing")
+        self.assertIn("context_audit.py is not beside this script", r.stderr)
+        r = subprocess.run([BASH, str(alone / "daily-survey.sh"), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER],
+                           env=self.env, capture_output=True, text=True)
+        self.assertIn("arch-survey: failed (context_audit.py not found)", r.stdout, r.stdout + r.stderr)
+
     def test_usage_does_not_depend_on_the_wording_of_a_later_comment(self):
         copy = self.tmp / "copy"
         copy.mkdir()

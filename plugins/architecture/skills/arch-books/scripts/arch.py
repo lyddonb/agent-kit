@@ -51,6 +51,18 @@ HEARTBEAT_FACT = "ran"
 GONE = "gone"
 RISK_KINDS = ("launchd", "runner")
 DEFAULT_SENSORS = ("schedule", "activity")
+CONTEXT_AUDIT = "context-audit"
+CONTEXT_AUDIT_FACTS = ("ok", "due", "unread", "gone")
+AUDIT_TIMEOUT = 300
+AUDIT_REASONS = {
+    "no-record": "no audit record",
+    "unreadable-record": "an audit record it could not read",
+    "old": "a last audit more than 90 days old",
+    "always-grew": "always-loaded text grown more than 20% since the last audit",
+    "index-grew": "skill index text grown more than 20% since the last audit",
+    "invoke-grew": "invoked text grown more than 20% since the last audit",
+    "unknown": "a reason it did not recognize",
+}
 KINDS = ("launchd", "runner", "task")
 RUNNER_PREFIX = "actions.runner."
 SCHEDULE_KEYS = ("KeepAlive", "RunAtLoad", "StartCalendarInterval", "StartInterval", "WatchPaths")
@@ -1414,33 +1426,42 @@ def read_ref_logs(heads: Path, limit: int) -> RefLogs:
     return RefLogs(newest, symlinks, others, truncated)
 
 
+class Clone(NamedTuple):
+    path: Path
+    shown: str
+    origin: str
+
+
+def owned_clone(raw: str, position: int, home: Path, owner: str) -> Clone | str:
+    path = expand_path(raw, home)
+    if path is None:
+        return f"path {position}: path is not absolute or ~/"
+    shown = home_relative(path, home, position)
+    if not path.is_dir():
+        return f"{shown}: path is missing"
+    kind = link_kind(path / ".git")
+    if kind is None:
+        return f"{shown}: the folder itself holds no .git"
+    if kind != "dir":
+        return f"{shown}: .git is a pointer, not followed"
+    config = read_small(path / ".git" / "config", MAX_CONFIG_BYTES)
+    origin = origin_from_config(config) if config is not None else None
+    if origin is None or not origin_is(origin, owner):
+        return f"{shown}: origin is not {owner}'s"
+    return Clone(path, shown, origin)
+
+
 def scan_project(project: Project, home: Path, owner: str, today: date, window_days: int) -> Activity:
     last = ""
     read = 0
     skips: list = []
     limit = stamp_limit(today)
     for position, raw in enumerate(project.paths, 1):
-        path = expand_path(raw, home)
-        if path is None:
-            skips.append(f"path {position}: path is not absolute or ~/")
+        clone = owned_clone(raw, position, home, owner)
+        if isinstance(clone, str):
+            skips.append(clone)
             continue
-        shown = home_relative(path, home, position)
-        if not path.is_dir():
-            skips.append(f"{shown}: path is missing")
-            continue
-        git_dir = path / ".git"
-        kind = link_kind(git_dir)
-        if kind is None:
-            skips.append(f"{shown}: the folder itself holds no .git")
-            continue
-        if kind != "dir":
-            skips.append(f"{shown}: .git is a pointer, not followed")
-            continue
-        config = read_small(git_dir / "config", MAX_CONFIG_BYTES)
-        origin = origin_from_config(config) if config is not None else None
-        if origin is None or not origin_is(origin, owner):
-            skips.append(f"{shown}: origin is not {owner}'s")
-            continue
+        shown, git_dir = clone.shown, clone.path / ".git"
         folders = [git_dir / "logs", git_dir / "logs" / "refs", git_dir / "logs" / "refs" / "heads"]
         kinds = [link_kind(folder) for folder in folders]
         if "link" in kinds:
@@ -1538,7 +1559,7 @@ def liveness_fact(standing: Standing, quiet_after: int | None, today: date) -> s
     return "unread"
 
 
-def standing_of(entry: Entry | None, listed: bool, last_output: date | None) -> Standing:
+def standing_of(entry: Entry | None, listed: bool, has_plist: bool, last_output: date | None) -> Standing:
     if not listed:
         return Standing(None, None, None, last_output)
     if entry is None:
@@ -1553,6 +1574,81 @@ def standing_detail(standing: Standing) -> str:
     status = "none" if standing.status is None else str(standing.status)
     last = "none" if standing.last_output is None else standing.last_output.isoformat()
     return f"exit={status}; running={word(standing.running)}; loaded={word(standing.loaded)}; last_output={last}"
+
+
+def repo_of(origin: str) -> str | None:
+    name = origin.rstrip("/").rsplit("/", 1)[-1]
+    name = name[:-4] if name.endswith(".git") else name
+    return name if _PROJECT.fullmatch(name) else None
+
+
+def audit_reasons(why: str) -> list:
+    if why == "no .agents/context-audit.json":
+        return ["no-record"]
+    if why.startswith(".agents/context-audit.json unreadable"):
+        return ["unreadable-record"]
+    reasons = []
+    for part in why.split("; "):
+        grew = re.fullmatch(r"(always|index|invoke) text grew from [0-9]+ to [0-9]+ bytes", part)
+        if grew:
+            reasons.append(f"{grew[1]}-grew")
+        elif re.fullmatch(r"last audit [0-9-]+ is [0-9]+ days old \(limit [0-9]+\)", part):
+            reasons.append("old")
+        elif not re.fullmatch(r"audited [0-9-]+", part):
+            reasons.append("unknown")
+    return reasons
+
+
+def audit_env() -> dict:
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="2",
+               GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="false",
+               GIT_CONFIG_KEY_1="core.hooksPath", GIT_CONFIG_VALUE_1=os.devnull)
+    return env
+
+
+def run_due(script: Path, checkout: Path, today: str) -> tuple[str, list]:
+    command = [sys.executable, "-I", str(script), "due", str(checkout), "--today", today, "--json"]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", env=audit_env(),
+                              cwd=script.parent, timeout=AUDIT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return "unread", ["timeout"]
+    except OSError:
+        return "unread", ["not-started"]
+    try:
+        results = json.loads(done.stdout)
+    except ValueError:
+        results = None
+    answer = results[0] if isinstance(results, list) and len(results) == 1 and isinstance(results[0], dict) else {}
+    due, why = answer.get("due"), answer.get("why")
+    if not isinstance(due, bool) or not isinstance(why, str) or done.returncode != int(due):
+        return "unread", ["no-answer"]
+    return ("due", audit_reasons(why) or ["unknown"]) if due else ("ok", [])
+
+
+def scan_audits(script: Path, projects: dict, home: Path, owner: str, today: str) -> tuple[list, list]:
+    observations: list = []
+    skips: list = []
+    seen: set = set()
+    for pid in sorted(projects):
+        if projects[pid].state != "active":
+            continue
+        for position, raw in enumerate(projects[pid].paths, 1):
+            clone = owned_clone(raw, position, home, owner)
+            if isinstance(clone, str):
+                continue
+            repo = repo_of(clone.origin)
+            if repo is None:
+                skips.append(f"project {pid}: {clone.shown}: its origin names no repo the books can hold")
+                continue
+            if repo in seen:
+                skips.append(f"project {pid}: {clone.shown}: {repo} was already checked")
+                continue
+            seen.add(repo)
+            fact, reasons = run_due(script, clone.path, today)
+            observations.append(Obs(CONTEXT_AUDIT, repo, fact, f"reasons={','.join(reasons) or 'none'}"))
+    return observations, skips
 
 
 def component_for(key: str) -> str:
@@ -1582,21 +1678,31 @@ def add_bullets(text: str, bullets: list) -> str:
     return "\n".join(lines[:last + 1] + padding + bullets + lines[last + 1:])
 
 
-def question_bullets(text: str, today: str, flagged: list) -> list:
+def question_bullets(text: str, today: str, asks: list) -> list:
     lines = text.split("\n")
     start, end = open_section(lines)
     open_text = "\n".join(lines[start:end])
     number = max((int(found) for found in re.findall(r"Q([0-9]+)", text) if len(found) <= 18), default=0)
     bullets = []
-    for pid, state, fact, detail in flagged:
-        key = f"activity:{pid}:{fact}"
+    for key, title, body in asks:
         if key in open_text:
             continue
         number += 1
-        guess = "dormant" if fact == "active-quiet" else "active"
-        bullets.append(f"- **Q{number} ({today}) Is {pid} still {state}?** The survey saw {detail}. "
-                       f"Best guess: {guess}. Key: `{key}`.")
+        bullets.append(f"- **Q{number} ({today}) {title}** {body} Key: `{key}`.")
     return bullets
+
+
+def activity_ask(pid: str, state: str, fact: str, detail: str) -> tuple:
+    guess = "dormant" if fact == "active-quiet" else "active"
+    return f"activity:{pid}:{fact}", f"Is {pid} still {state}?", f"The survey saw {detail}. Best guess: {guess}."
+
+
+def audit_ask(repo: str, detail: str) -> tuple:
+    codes = detail.removeprefix("reasons=").split(",")
+    words = ", ".join(AUDIT_REASONS.get(code, AUDIT_REASONS["unknown"]) for code in codes)
+    return (f"{CONTEXT_AUDIT}:{repo}:due", f"Run a context audit in {repo}?",
+            f"The survey saw {words}. The audit and its edits belong to {repo}: run the `context-audit` skill "
+            "there, in a session you start. Best guess: yes.")
 
 
 def csv_bytes(columns: tuple, rows: list) -> bytes:
@@ -1610,8 +1716,9 @@ def csv_bytes(columns: tuple, rows: list) -> bytes:
 class Reading:
     def __init__(self, names: tuple, systems: Systems, projects: dict, launch_agents: Path, tasks_dir: Path,
                  home: Path, owner: str, today: date, window_days: int, launchd_list: str | None = None,
-                 heartbeat: bool = False):
+                 heartbeat: bool = False, audit_script: Path | None = None):
         self.names = names
+        self.audit_script = audit_script
         self.heartbeat = heartbeat
         self.launchd_list = launchd_list
         self.systems = systems
@@ -1647,16 +1754,6 @@ class Reading:
         wanted = {key.partition(":")[2] for key in self.systems.claims if key.partition(":")[0] in RISK_KINDS}
         return read_launchd_list(self.launchd_list, wanted)
 
-    def skips(self) -> list:
-        out: list = []
-        if "agents" in self.__dict__:
-            out += self.agents[1]
-        if "tasks" in self.__dict__:
-            out += self.tasks[1]
-        if "activities" in self.__dict__:
-            out += [f"project {pid}: {skip}" for pid in sorted(self.activities) for skip in self.activities[pid].skipped]
-        return out
-
 
 class Sensor(NamedTuple):
     name: str
@@ -1666,19 +1763,27 @@ class Sensor(NamedTuple):
     observe: Callable
     subject_problem: Callable
     risk_for: Callable
+    ask_for: Callable
 
 
-def observe_schedule(reading: Reading) -> list:
-    return classify_jobs(reading.found, reading.systems)
+def observe_schedule(reading: Reading) -> tuple[list, list]:
+    return classify_jobs(reading.found, reading.systems), reading.agents[1] + reading.tasks[1]
 
 
-def observe_activity(reading: Reading) -> list:
-    return [Obs("activity", pid, activity.fact,
-                f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}")
-            for pid, activity in sorted(reading.activities.items())]
+def observe_activity(reading: Reading) -> tuple[list, list]:
+    found = sorted(reading.activities.items())
+    return ([Obs("activity", pid, activity.fact,
+                 f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}")
+             for pid, activity in found],
+            [f"project {pid}: {skip}" for pid, activity in found for skip in activity.skipped])
 
 
-def observe_liveness(reading: Reading) -> list:
+def observe_context_audit(reading: Reading) -> tuple[list, list]:
+    found, skips = scan_audits(reading.audit_script, reading.projects, reading.home, reading.owner, reading.today.isoformat())
+    return found, [f"context audit, {skip}" for skip in skips]
+
+
+def observe_liveness(reading: Reading) -> tuple[list, list]:
     systems = reading.systems
     jobs = reading.agents[0]
     listing = reading.launchd
@@ -1689,10 +1794,10 @@ def observe_liveness(reading: Reading) -> list:
             continue
         plist = jobs.get(key)
         last = newest_output(plist.logs if plist else (), reading.today)
-        standing = standing_of(None if listing is None else listing.get(label), listing is not None, last)
+        standing = standing_of(None if listing is None else listing.get(label), listing is not None, plist is not None, last)
         fact = liveness_fact(standing, systems.quiet_after(key), reading.today)
         out.append(Obs("liveness", key, fact, standing_detail(standing)))
-    return out
+    return out, reading.agents[1]
 
 
 def liveness_subject_problem(subject: str) -> str | None:
@@ -1736,14 +1841,33 @@ def no_risk(obs: Obs, systems: Systems, today: str) -> None:
     return None
 
 
+def activity_question(obs: Obs, reading: Reading) -> tuple | None:
+    if obs.fact not in ("active-quiet", "dormant-busy"):
+        return None
+    return activity_ask(obs.subject, reading.projects[obs.subject].state, obs.fact, obs.detail)
+
+
+def audit_question(obs: Obs, reading: Reading) -> tuple | None:
+    return audit_ask(obs.subject, obs.detail) if obs.fact == "due" else None
+
+
+def no_question(obs: Obs, reading: Reading) -> None:
+    return None
+
+
 SENSORS = {sensor.name: sensor for sensor in (
     Sensor("schedule", "jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):",
-           SCHEDULE_FACTS, every_fact(SCHEDULE_FACTS), observe_schedule, schedule_subject_problem, schedule_risk),
+           SCHEDULE_FACTS, every_fact(SCHEDULE_FACTS), observe_schedule, schedule_subject_problem, schedule_risk,
+           no_question),
     Sensor("activity", "projects by fact:", ACTIVITY_FACTS, every_fact(ACTIVITY_FACTS), observe_activity,
-           activity_subject_problem, no_risk),
+           activity_subject_problem, no_risk, activity_question),
     Sensor("liveness", "liveness by fact:", LIVENESS_FACTS + (HEARTBEAT_FACT,), liveness_facts_for, observe_liveness,
-           liveness_subject_problem, liveness_risk),
+           liveness_subject_problem, liveness_risk, no_question),
+    Sensor(CONTEXT_AUDIT, "repos by context audit:", CONTEXT_AUDIT_FACTS, every_fact(CONTEXT_AUDIT_FACTS),
+           observe_context_audit, activity_subject_problem, no_risk, audit_question),
 )}
+FLAGGED_SENSORS = (CONTEXT_AUDIT,)
+NAMED_SENSORS = tuple(name for name in SENSORS if name not in FLAGGED_SENSORS)
 
 
 def parse_sensors(text: str | None) -> tuple:
@@ -1751,16 +1875,22 @@ def parse_sensors(text: str | None) -> tuple:
         return DEFAULT_SENSORS
     names = text.split(",")
     for name in names:
-        if name not in SENSORS:
-            raise Unusable(f"--sensors names {sanitize(name) or 'nothing'}, which is not a sensor; use a comma-separated list of {', '.join(SENSORS)}")
+        if name not in NAMED_SENSORS:
+            raise Unusable(f"--sensors names {sanitize(name) or 'nothing'}, which is not a sensor; use a comma-separated list of {', '.join(NAMED_SENSORS)}")
     if len(set(names)) != len(names):
         raise Unusable("--sensors names a sensor twice")
-    return tuple(name for name in SENSORS if name in names)
+    return tuple(name for name in NAMED_SENSORS if name in names)
+
+
+def sensors_on(named: tuple, audit: bool) -> tuple:
+    return tuple(name for name in SENSORS if name in named or (audit and name == CONTEXT_AUDIT))
 
 
 def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, questions: str, today: str) -> dict:
     systems = inspection.systems
-    current = [obs for name in reading.names for obs in SENSORS[name].observe(reading)]
+    seen = [SENSORS[name].observe(reading) for name in reading.names]
+    current = [obs for found, _ in seen for obs in found]
+    skips = list(dict.fromkeys(skip for _, found in seen for skip in found))
     produced = {(obs.sensor, obs.subject) for obs in current}
     for key in sorted(inspection.observations):
         if key[0] in reading.names and key != HEARTBEAT and key not in produced and inspection.observations[key]["fact"] != GONE:
@@ -1791,9 +1921,8 @@ def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, ques
                           "failure_mode": mode, "evidence": evidence})
         risk_rows.append({**blank, "risk_id": risk_id, "date": today, "event": "open",
                           "consequence": str(scores[0]), "likelihood": str(scores[1]), "detection": str(scores[2])})
-    flagged = [(obs.subject, reading.projects[obs.subject].state, obs.fact, obs.detail) for obs in added
-               if obs.sensor == "activity" and obs.fact in ("active-quiet", "dormant-busy")]
-    bullets = question_bullets(questions, today, flagged)
+    asks = [ask for obs in added if obs.sensor in SENSORS and (ask := SENSORS[obs.sensor].ask_for(obs, reading))]
+    bullets = question_bullets(questions, today, asks)
     obs_rows = [{"date": today, "sensor": o.sensor, "subject": o.subject, "fact": o.fact, "detail": o.detail}
                 for o in added]
     observations = files.observations
@@ -1802,7 +1931,7 @@ def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, ques
         observations = (observations or b"") + header + csv_bytes(OBS_COLUMNS, obs_rows)
     new = BookFiles(files.risks + csv_bytes(RISK_COLUMNS, risk_rows), files.rubric, observations, files.systems)
     return {"current": current, "added": added, "risk_rows": risk_rows, "bullets": bullets, "files": new,
-            "names": reading.names, "questions": add_bullets(questions, bullets) if bullets else questions}
+            "names": reading.names, "skips": skips, "questions": add_bullets(questions, bullets) if bullets else questions}
 
 
 def render_report(plan: dict, skips: list, today: str, window_days: int, dry_run: bool) -> str:
@@ -1925,13 +2054,18 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
         raise Unusable(f"--owner {sanitize(args.owner)} is not a GitHub login")
     if not 1 <= args.window_days <= MAX_WINDOW_DAYS:
         raise Unusable(f"--window-days must be from 1 to {MAX_WINDOW_DAYS}")
-    names = parse_sensors(args.sensors)
+    named = parse_sensors(args.sensors)
+    names = sensors_on(named, bool(args.context_audit))
+    if args.context_audit and not Path(args.context_audit).is_file():
+        raise Unusable("--context-audit names no file; pass the path of the context-audit skill's context_audit.py")
     if args.launchd_list is not None and "liveness" not in names:
         raise Unusable("--launchd-list needs the liveness sensor; add it to --sensors")
     if args.heartbeat and "liveness" not in names:
         raise Unusable("--heartbeat needs the liveness sensor; add it to --sensors")
     launch_agents = Path(args.launch_agents) if args.launch_agents else home / "Library" / "LaunchAgents"
     tasks_dir = Path(args.tasks_dir) if args.tasks_dir else home / ".claude" / "scheduled-tasks"
+    if args.context_audit and not Path(args.context_audit).is_file():
+        raise Unusable("--context-audit names no file; pass the path of the context-audit skill's context_audit.py")
     today = utc_today()
     files = read_books(args.books)
     projects = read_projects(read_input(args.projects), args.projects)
@@ -1948,14 +2082,15 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
         return 1, out + f"{len(inspection.problems)} problems; the books fail check, so the survey wrote nothing\n"
     if UNLISTED not in inspection.rubric:
         raise Unusable(f"{RUBRIC} has no {UNLISTED} row; add one before surveying")
+    audit_script = Path(args.context_audit).resolve() if args.context_audit else None
     reading = Reading(names, inspection.systems, projects, launch_agents, tasks_dir, home, args.owner, today, args.window_days,
-                      args.launchd_list, args.heartbeat)
+                      args.launchd_list, args.heartbeat, audit_script)
     plan = plan_survey(files, inspection, reading, questions, today.isoformat())
     after = inspect_books(plan["files"], project_ids=set(projects))
     if after.problems:
         out = "".join(f"{problem}\n" for problem in after.problems)
         return 1, out + f"{len(after.problems)} problems in the books the survey would write, so it wrote nothing\n"
-    report = render_report(plan, reading.skips(), today.isoformat(), args.window_days, args.dry_run)
+    report = render_report(plan, plan["skips"], today.isoformat(), args.window_days, args.dry_run)
     root = Path(args.books)
     changes = [(name, before, now) for name, before, now in
                ((QUESTIONS, questions_data, plan["questions"].encode("utf-8")),
@@ -2141,7 +2276,7 @@ def main(argv: list[str] | None = None) -> int:
     summary.add_argument("--json", action="store_true")
     summary.add_argument("--base", metavar="REF", help="refuse books whose rows at REF were edited or deleted; judge rows by the rubric at REF")
     summary.set_defaults(func=cmd_summary)
-    survey = sub.add_parser("survey", help="append observations, open risks and add questions from two rule-only sensors")
+    survey = sub.add_parser("survey", help="append observations, open risks and add questions from rule-only sensors")
     survey.add_argument("books", metavar="BOOKS")
     survey.add_argument("--projects", metavar="FILE", required=True, help="the projects file, read only")
     survey.add_argument("--owner", metavar="LOGIN", required=True, help="the GitHub login whose clones the activity sensor may read")
@@ -2149,9 +2284,10 @@ def main(argv: list[str] | None = None) -> int:
     survey.add_argument("--tasks-dir", metavar="DIR", help="folder of scheduled-task folders; default HOME/.claude/scheduled-tasks")
     survey.add_argument("--home", metavar="DIR", help="home folder for ~ in project paths; default the current user's")
     survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a branch move this recent counts as activity, 1 to 60; default 30")
-    survey.add_argument("--sensors", metavar="LIST", help=f"comma-separated sensors to run, from {', '.join(SENSORS)}; default {','.join(DEFAULT_SENSORS)}")
+    survey.add_argument("--sensors", metavar="LIST", help=f"comma-separated sensors to run, from {', '.join(NAMED_SENSORS)}; default {','.join(DEFAULT_SENSORS)}")
     survey.add_argument("--launchd-list", metavar="FILE", help="the text of launchctl list, read as a file; arch.py never runs launchctl; needs the liveness sensor")
     survey.add_argument("--heartbeat", action="store_true", help="add a liveness survey row once per UTC day, so a brief can tell a quiet week from a dead job; needs the liveness sensor")
+    survey.add_argument("--context-audit", metavar="SCRIPT", help="the context-audit skill's context_audit.py; runs its due on each active project's clones, the one sensor that starts a process")
     survey.add_argument("--dry-run", action="store_true", help="print the report and write nothing")
     survey.set_defaults(func=cmd_survey)
     risk = sub.add_parser("risk", help="append one row for one event in a risk's life, judged by the same rules as check")

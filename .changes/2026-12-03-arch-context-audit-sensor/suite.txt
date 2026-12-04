@@ -1,0 +1,5 @@
+uv run --python 3.12 python -m unittest tests.test_arch_survey tests.test_arch_risk tests.test_arch_register tests.test_arch_daily_survey tests.test_context_audit
+Ran 250 tests in 368.419s
+
+OK
+
