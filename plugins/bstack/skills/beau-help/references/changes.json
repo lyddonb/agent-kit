@@ -1,6 +1,27 @@
 {
   "entries": [
     {
+      "id": "architecture@0.5.0",
+      "date": "2026-12-03",
+      "plugin": "architecture",
+      "version": "0.5.0",
+      "changes": [
+        "`arch.py survey --context-audit SCRIPT` asks the context-audit skill's `due` about each repo of an active project and records one `context-audit` row per repo: `ok`, `due` or `unread`. A repo that turns `due` (no audit record, a last audit over 90 days old, or agent text grown more than 20% since) adds one question that names the repo and why. It is never a risk: the audit and its edits belong to that repo.",
+        "The daily survey job always passes the kit's `context_audit.py`, so the architect raises a due audit without a reinstall. A missing script ends the run `failed` instead of turning the sensor off.",
+        "This sensor is the survey's one exception to starting no process. Its `git` runs with command-scope config that a clone's own config cannot override, so a clone's `core.fsmonitor` or hooks never run."
+      ],
+      "try": "Run `arch.py survey BOOKS --projects FILE --owner LOGIN --context-audit <kit>/plugins/bstack/skills/context-audit/scripts/context_audit.py --dry-run` and read the `repos by context audit:` lines."
+    },
+    {
+      "id": "bstack@0.69.1",
+      "date": "2026-12-03",
+      "plugin": "bstack",
+      "version": "0.69.1",
+      "changes": [
+        "beau-help lists architecture 0.5.0, whose daily survey asks when a repo is due for a context audit."
+      ]
+    },
+    {
       "id": "bstack@0.69.0",
       "date": "2026-12-03",
       "plugin": "bstack",
