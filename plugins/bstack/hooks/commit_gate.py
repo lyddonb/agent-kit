@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import checks  # noqa: E402
+import leak_gate  # noqa: E402
 
 CHECK = "commit-gate"
 COMMIT = re.compile(r"(?:^|[;&|(`]|\$\()[ \t]*(?:(?:sudo|env|command|exec)[ \t]+)*(?:\w+=\S*[ \t]+)*"
@@ -121,7 +122,10 @@ def decide(event: dict) -> dict | None:
 
 def main() -> int:
     try:
-        out = decide(json.load(sys.stdin))
+        event = json.load(sys.stdin)
+        if event.get("tool_name") == "Bash" and is_commit(str((event.get("tool_input") or {}).get("command", ""))):
+            leak_gate.guarded(leak_gate.commit, event)
+        out = decide(event)
     except Exception as e:  # noqa: BLE001
         checks.warn(CHECK, f"skipped: {e}")
         return 0

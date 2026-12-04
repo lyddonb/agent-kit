@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import checks  # noqa: E402
+import leak_gate  # noqa: E402
 
 CHECK = "push-gate"
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", "|&"}
@@ -248,9 +249,20 @@ def decide(event: dict) -> dict | None:
     }}
 
 
+def leak_targets(event: dict) -> list[tuple[str, str]]:
+    command = str((event.get("tool_input") or {}).get("command", ""))
+    if event.get("tool_name") != "Bash" or "push" not in command:
+        return []
+    return [(push.cwd, destinations(push)[0]) for push in find_pushes(command, event.get("cwd") or ".")]
+
+
 def main() -> int:
     try:
-        out = decide(json.load(sys.stdin))
+        event = json.load(sys.stdin)
+        targets = leak_targets(event)
+        if targets:
+            leak_gate.guarded(leak_gate.push, event, targets)
+        out = decide(event)
     except Exception as e:  # noqa: BLE001
         checks.warn(CHECK, f"skipped: {e}")
         return 0
