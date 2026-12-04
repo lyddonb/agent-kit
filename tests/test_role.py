@@ -22,7 +22,7 @@ GENERATED = textwrap.dedent("""\
         - sonnet
         - cli:cursor-agent:gpt-5.6-sol-high
         cursor: [a-model, "b-model"]  # flow list
-      planner:
+      explorer:
         claude-code: "quoted"
     version: 1
 """)
@@ -49,7 +49,7 @@ class RoleTest(unittest.TestCase):
 
     def test_missing_role_prints_inherit(self):
         f = self.write("u.yaml", GENERATED)
-        r = self.run_role("nonesuch", user=f)
+        r = self.run_role("code", tool="pi", user=self.write("j.yaml", "roles:\n  judgment:\n    pi: opus\n"))
         self.assertEqual((r.returncode, r.stdout), (0, "inherit\n"))
 
     def test_missing_tool_entry_prints_inherit(self):
@@ -64,7 +64,7 @@ class RoleTest(unittest.TestCase):
 
     def test_quoted_scalar(self):
         f = self.write("u.yaml", GENERATED)
-        self.assertEqual(self.run_role("planner", user=f).stdout, "quoted\n")
+        self.assertEqual(self.run_role("explorer", user=f).stdout, "quoted\n")
 
     def test_block_list_with_cli_entry(self):
         f = self.write("u.yaml", GENERATED)
@@ -99,6 +99,38 @@ class RoleTest(unittest.TestCase):
         r = self.run_role("code", user=f)
         self.assertEqual(r.returncode, 2)
         self.assertIn("bad.yaml", r.stderr)
+
+    def test_unknown_role_exits_2_instead_of_inheriting(self):
+        r = self.run_role("reviewer", user=self.write("u.yaml", GENERATED))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("unknown role", r.stderr)
+
+    def test_project_file_is_required(self):
+        r = subprocess.run([sys.executable, str(ROLE_PY), "code", "--tool", "claude-code"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--project", r.stderr)
+
+    def test_an_empty_role_map_does_not_break_other_roles(self):
+        f = self.write("u.yaml", "roles:\n  code: {}\n  judgment:\n    claude-code: opus\n    cursor: []\n")
+        self.assertEqual(self.run_role("judgment", user=f).stdout, "opus\n")
+        self.assertEqual(self.run_role("code", user=f).stdout, "inherit\n")
+        self.assertEqual(self.run_role("judgment", tool="cursor", user=f).stdout, "inherit\n")
+
+    def test_hand_edited_shapes_parse(self):
+        f = self.write("u.yaml", "\ufeff---\nroles:\n    code:\n        claude-code: [\"m,preview\", 'x, y', z]\n")
+        self.assertEqual(self.run_role("code", user=f).stdout, "m,preview\nx, y\nz\n")
+
+    def test_tab_indentation_is_named(self):
+        r = self.run_role("code", user=self.write("t.yaml", "roles:\n\tcode:\n"))
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("tab", r.stderr)
+
+    def test_run_from_a_skill_folder_reads_the_project_file_it_is_given(self):
+        p = self.write("p.yaml", "roles:\n  code:\n    claude-code: project-model\n")
+        u = self.write("u2.yaml", "roles:\n  code:\n    claude-code: user-model\n")
+        r = subprocess.run([sys.executable, str(ROLE_PY), "code", "--tool", "claude-code", "--project", str(p), "--user", str(u)],
+                           capture_output=True, text=True, cwd=ROLE_PY.parent.parent.parent / "arena")
+        self.assertEqual(r.stdout, "project-model\n")
 
 
 if __name__ == "__main__":
