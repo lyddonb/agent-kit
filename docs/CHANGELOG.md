@@ -13,9 +13,14 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - Move the books' pinned kit commit to this release before you turn `liveness` on: an older `arch.py check` rejects its rows and `quiet_after_days`.
 - Try: `Run `launchctl list > /tmp/launchd.txt`, then `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,liveness --launchd-list /tmp/launchd.txt --dry-run` and read the `liveness by fact:` lines.`
 
-## bstack 0.69.3 (2026-12-03)
+## bstack 0.69.4 (2026-12-03)
 
 - beau-help lists architecture 0.6.0, whose survey can say when a claimed scheduled job is failing, not loaded or quiet.
+
+## bstack 0.69.3 (2026-12-03)
+
+- The qualitydirector skill shrinks from 74.5 KB to under 7 KB. Each command's flags, columns, caps and validation rules now print from `quality.py help TOPIC` (topics: record, record-junit, books, fetch, ingest, local-runs, job-books, visibility, volume, pulls, summary, book-skills, leak-check, audit-ci, check), and `quality.py COMMAND --help` names the topics it needs. The skill keeps when to use each command, the order of a run and the judgment rules.
+- A test fails when the skill passes a 20 KB budget, or when the skill, its references or a help topic name a `--flag` the command does not take or a help topic that does not exist. The three approval rules stay in the skill.
 
 ## bstack 0.69.2 (2026-12-03)
 
