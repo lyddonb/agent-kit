@@ -1,60 +1,87 @@
 {
   "version": 1,
-  "goal": "One command for what's next, and a leak-check that runs from the commit and push gates in observe mode, with the replay's fire rate under 2%.",
+  "goal": "One command for what's next, and a leak-check that runs from the commit and push gates in observe mode, never blocking and never weakening the other gates, with the replay's fire rate under 2%.",
   "changed": [
-    "next.py in parallel-next runs waiting.py, inflight.py and roadmap.py in order and prints each output unchanged under a `== name ==` line; the exit code is the highest of the three.",
-    "leak_gate.py, called from commit_gate.py and push_gate.py: in a public GitHub repo it runs quality.py leak-check on what a commit or push adds, and logs a hit to the flags run. It never blocks. The books path comes from BSTACK_LEAK_BOOKS or ~/.agents/leak.yaml; with neither it does nothing and says so once.",
-    "bstack 0.69.4, a leak-gate row in docs/ARCHITECTURE.md, and a line in parallel-next's SKILL.md."
+    "next.py in parallel-next runs waiting.py, inflight.py and roadmap.py in order and prints each output unchanged under a `== name ==` line; the exit code is the highest of the three, and a child killed by a signal counts as 128 plus the signal.",
+    "leak_gate.py, called from commit_gate.py and push_gate.py after each gate has printed its own answer: in a public GitHub repo it runs quality.py leak-check on what a commit or push adds, with 5 seconds in all, and logs a hit to the flags run. It never blocks. The books path comes from BSTACK_LEAK_BOOKS or ~/.agents/leak.yaml; with neither it does nothing and says so once.",
+    "Review fixes to the gate: leak-check runs from the skill's folder under a pinned Python 3.12 (never the repo's .venv or uv.toml); git runs with every filter the repo names emptied; the books path and leak-check's errors are never printed; untracked files that are not ignored are always checked, up to 256 KB each; a push checks each ref it names, and --all, --mirror and --tags are reported as not scanned; failed visibility lookups are kept ten minutes.",
+    "quality.py leak-check --public-name NAME (repeatable) stops matching a private repo's name, slug and repo link; the gate passes `public_names:` from the leak config.",
+    "inflight.py runs git with core.fsmonitor and hooks off.",
+    "bstack 0.69.5, the leak-gate row in docs/ARCHITECTURE.md, and a line in parallel-next's SKILL.md."
   ],
   "claims": [
     {
-      "claim": "next.py's output equals the three commands' output on a fixture workspace.",
+      "claim": "next.py's output equals the three commands' output on a fixture workspace, keeps each section's stderr after its stdout, and does not exit 0 when a child dies by a signal.",
       "verdict": "VERIFIED",
-      "check": "tests/test_next.py compares each section with that script run alone over a two-repo fixture, flags included, and the exit code with the highest of the three (16 tests pass, tests.txt)",
-      "commit": "6ad3a24",
+      "check": "tests/test_next.py: section equality over a two-repo fixture, and two tests over stand-in scripts that failed before the fix (stderr out of order; SIGKILL gave exit 0) and pass after (tests.txt)",
+      "commit": "3b63499",
       "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
       "remaining": "Fixture only: a real workspace's in-flight hours change between runs, so equality there is not a stable check."
     },
     {
-      "claim": "A commit or push in a public repo that adds a private-repo string is logged and allowed; clean, private-repo, no-books and off cases log nothing.",
+      "claim": "A commit or push in a public repo that adds a private-repo string is logged and allowed, including new untracked files and any ref a push names; clean, ignored, private-repo, no-books and off cases log nothing.",
       "verdict": "VERIFIED",
-      "check": "tests/test_leak_gate.py (13 tests) with real repos, a fake gh and ledger and the quality tests' books; then the commit hook run by hand against real books and real gh, which logged one leak-gate observation in about 3 seconds and printed nothing",
-      "commit": "11e8bfe",
+      "check": "tests/test_leak_gate.py with real repos, a fake gh and ledger and the quality tests' books; the untracked-file, branch, src:dst and tag push tests failed before the fix and pass after (tests.txt)",
+      "commit": "7d7c974",
       "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
-      "remaining": "Push of a ref other than HEAD, and `git add && git commit` in one command, read the wrong diff."
+      "remaining": "`--all`, `--mirror` and `--tags` pushes are reported as not scanned rather than scanned. An annotated tag's own message is not read."
     },
     {
-      "claim": "A repo's own git config cannot run code through the gate.",
+      "claim": "push-gate's ask stands and arrives fast when gh hangs, and the leak check never delays it past its 5 second budget.",
       "verdict": "VERIFIED",
-      "check": "the test fails with the core.fsmonitor override removed from leak_gate.py and passes with it (run by hand), and is in the 16 passing tests of tests.txt",
-      "commit": "11e8bfe",
+      "check": "test_a_hanging_gh_never_delays_push_gates_ask: a gh that forks `sleep 60`, push-gate in enforce, a push to HEAD:main twice; before the fix the first run took 17 s, after it each run is under 7.5 s, prints the ask, and gh is called once (the failure is cached)",
+      "commit": "7d7c974",
+      "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
+      "remaining": "The flags-run write after a hit (ledger, up to 16 s) is outside the budget; it runs only on a hit and stays under the 30 s hook limit."
+    },
+    {
+      "claim": "A repo cannot run code through the gate or inflight: not its fsmonitor, hooks, clean or process filters, .venv python or uv.toml.",
+      "verdict": "VERIFIED",
+      "check": "test_a_repos_own_config_runs_nothing, test_a_repos_clean_filter_never_runs, test_the_repos_own_python_and_uv_config_are_never_used (also run with the hook under /usr/bin/python3 3.9, the uv path this Mac uses) and test_inflight's fsmonitor test each failed before the fix and pass after",
+      "commit": "7d7c974",
+      "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "The hook never prints the books path or leak-check's own error text.",
+      "verdict": "VERIFIED",
+      "check": "test_a_bad_books_path_is_never_printed: a missing books folder and books that fail check; before the fix the path was in stderr",
+      "commit": "7d7c974",
+      "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "leak-check --public-name drops a private repo's name, slug and repo link and keeps its run links, commits, tests, jobs and steps.",
+      "verdict": "VERIFIED",
+      "check": "LeakPublicNameTest in tests/test_quality_visibility.py (invented repo names); the gate test reads public_names from a config file in block and inline form",
+      "commit": "ceae79a",
       "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
       "remaining": ""
     },
     {
       "claim": "The gate's replay over 30 days of pushes stays under a 2% fire rate.",
-      "verdict": "NOT VERIFIED",
-      "check": "replay over 220 pushes and 570 commits of the two public repos, target written in the PR first: 3.2% of pushes and 3.0% of commits fire",
-      "commit": "11e8bfe",
+      "verdict": "VERIFIED",
+      "check": "Target written before the first replay: under 2%. First replay: 3.2% of pushes and 3.0% of commits, every fire one private repo's name. Beau ruled on 2026-12-03 that this name may be public; rerun with --public-name for it, given on the command line: 0 of 222 pushes and 0 of 583 commits fire (3.2% and 2.9% without it on the same window)",
+      "commit": "ceae79a",
       "record": ".changes/2026-12-03-r70-next-and-leak-gate/replay.txt",
-      "remaining": "Every fire is a real mention of a private repo's name. Counting only slugs, links and the other kinds gives 0.9% and 0.4%, measured after the fact. Whether a bare name is a leak is Beau's call."
+      "remaining": "The target was met only after the ruling. With the allowance no commit in either repo's whole history fires, so the gate's real-commit evidence is the fixture tests."
     }
   ],
   "next": [
     {
-      "item": "Decide whether a bare private-repo name in public text is a leak, then set the gate's name matching to match",
-      "source": "inferred, from the replay in this PR",
-      "why_now": "It is the whole gap between 3.2% and 0.9%, and R70's done-when needs the rate under 2%.",
-      "impact": "Beau stops seeing a flags lesson for each public mention of a private repo he means to name, or keeps seeing them and decides to scrub the public text."
+      "item": "Add the ruled name to `public_names:` in ~/.agents/leak.yaml",
+      "source": "inferred, from Beau's 2026-12-03 ruling and this PR",
+      "why_now": "Until it is there, the installed gate still logs each public mention of that repo.",
+      "impact": "Beau stops seeing a flags lesson for a name he has said may be public."
     },
     {
       "item": "Shrink the workspace agent file's three what's-next commands to next.py",
       "source": "ROADMAP.md R70",
-      "why_now": "next.py exists once this merges and bstack 0.69.4 is installed.",
+      "why_now": "next.py exists once this merges and bstack 0.69.5 is installed.",
       "impact": "Agents run one command with fewer flags to get wrong."
     }
   ],
   "release": {
-    "see": "changes.yaml bstack 0.69.4"
+    "see": "changes.yaml bstack 0.69.5"
   }
 }
