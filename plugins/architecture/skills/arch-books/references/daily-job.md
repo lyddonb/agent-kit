@@ -12,7 +12,9 @@ bash scripts/daily-survey.sh --install --repo OWNER/NAME --projects FILE --owner
 
 Every value that goes into the launch agent (the script path, the three flags, the optional folders, the job's `PATH` and the log path) must be plain letters, digits, spaces and `. _ / ~ + @ : -`. A relative `--projects` is made absolute from the folder you run in, and that folder is checked too. Anything else exits 2 with a message before any plist text is printed, so the plist is never invalid XML.
 
-`--scheduled` is what launchd runs. It works at most once per local day (default America/Denver, `ARCH_TZ` overrides), from 05:00, until one run ends `nothing-to-add` or `pushed`. Its stamp is `arch-survey.done` in `~/Library/Application Support/agent-kit` and holds that date. It skips a dark wake and tries again next hour. Before 05:00 or once done it prints nothing. A stamp that cannot be written turns the run into `failed`, so the next hour tries again.
+Two clocks, each with its own job. Local time (default America/Denver, `ARCH_TZ` overrides) decides only when the job wakes (once per local day, from 05:00, the stamp) and the name of the week's branch (`arch/brief-<coming Sunday>`). Every date the job records is UTC, the survey's own: the dates in the rows, in the commit subject and in the log's run line. The job never computes a UTC date itself. It reads it from the `survey DATE` line the survey printed in that run, and a run that cannot read it ends `failed` with nothing committed or pushed. On a local evening the stamp and the branch can name one day while the rows, the subject and the run line name the next.
+
+`--scheduled` is what launchd runs. It works at most once per local day, from 05:00, until one run ends `nothing-to-add` or `pushed`. Its stamp is `arch-survey.done` in `~/Library/Application Support/agent-kit` and holds that date. It skips a dark wake and tries again next hour. Before 05:00 or once done it prints nothing. A stamp that cannot be written turns the run into `failed`, so the next hour tries again.
 
 ## One run
 
@@ -29,7 +31,7 @@ The job clones the books fresh into a temp folder and ends in exactly one state.
 
 Steps:
 
-1. Pick the branch. The first row of this table that matches wins. "From this repo" means the pull request's head repo is the books repo, and every name must match `arch/brief-YYYY-MM-DD`; the coming Sunday is today when today is Sunday.
+1. Pick the branch. The first row of this table that matches wins. "From this repo" means the pull request's head repo is the books repo, and every name must match `arch/brief-YYYY-MM-DD`; the coming Sunday, by local time, is today when today is Sunday.
 
    | If | Then |
    |---|---|
@@ -38,13 +40,13 @@ Steps:
    | A remote `arch/brief-<coming Sunday>` branch's most recent pull request is closed and not merged | `failed`: "this week's branch has a closed pull request; reopen it or delete the branch". The job never reuses it and never opens a second pull request |
    | Otherwise | A new `arch/brief-<coming Sunday>` from `origin/main`. A same-named remote branch already merged into `main` is recut from `main` |
 
-2. Run `arch.py survey` with `--projects` and `--owner`, then `arch.py check CLONE --base origin/main`. A non-zero exit is `failed`, and nothing is committed.
-3. Read `git status` into a file. A failed `git status` is `failed`. No change is `nothing-to-add`. A change to any path other than `observations.csv`, `risks.csv` and `questions.md` is `failed`. Otherwise the job adds those paths by name and commits `Survey DATE: N observations, M risks, K questions`, with the counts read from the survey's own `added N observations, M risks, K questions` line.
+2. Run `arch.py survey` with `--projects` and `--owner`. Read the survey's date and its counts from its report, then print the run line `arch-survey: DATE branch BRANCH dry_run N` with the survey's date. A report without the date line or the counts line is `failed`. Then run `arch.py check CLONE --base origin/main`. A non-zero exit is `failed`, and nothing is committed.
+3. Read `git status` into a file. A failed `git status` is `failed`. No change is `nothing-to-add`. A change to any path other than `observations.csv`, `risks.csv` and `questions.md` is `failed`. Otherwise the job adds those paths by name and commits `Survey DATE: N observations, M risks, K questions`, with the date from the survey's own `survey DATE` line and the counts from its `added N observations, M risks, K questions` line.
 4. Check the commit: `git diff --name-only HEAD~1 HEAD` must list at least one file and only those three names, else `failed` and nothing is pushed.
 5. Push `HEAD:refs/heads/BRANCH` as a plain fast-forward, once. A refusal is `rejected` and is not retried inside the run, which costs up to an hour: a second try would meet the same refusal, and the next hourly run starts from the new tip. If another writer moved the branch, the next run picks it up as it is; a survey of an unchanged system adds nothing, so waiting loses no row.
 6. When the branch has commits ahead of `origin/main` and a new pull request is due (the branch came from rows 2 or 4 of the table), open one titled `Architecture brief DATE: survey rows (brief pending)`. This runs on the `nothing-to-add` path too, so a pull request that failed to open after a push is opened by the next run. A failure to open it is `failed` with no stamp.
 
-`--dry-run` clones, picks the branch, runs `survey --dry-run`, then runs `check` on the books as cloned, prints the counts it would add and the branch, and ends `dry-run`. It pushes and opens nothing, and writes no stamp. A books repo that fails `check` as cloned ends `failed`.
+`--dry-run` clones, picks the branch, runs `survey --dry-run`, prints the run line with the survey's date, runs `check` on the books as cloned, prints the counts it would add and the branch, and ends `dry-run`. It pushes and opens nothing, and writes no stamp. A books repo that fails `check` as cloned ends `failed`.
 
 ## What it can reach
 
@@ -60,4 +62,4 @@ Output holds a state name, counts, dates, the branch name and, after a push, the
 
 ## Test hooks
 
-`ARCH_CLONE_URL` (clone from here instead of GitHub), `ARCH_PYTHON`, `ARCH_JOB_PATH`, `ARCH_TZ`, `ARCH_NOW` (the local date-time to use as now), `ARCH_STATE_DIR`, `ARCH_PMSET`, and the flags `--launch-agents`, `--tasks-dir` and `--home`, which go to `arch.py`. `tests/test_arch_daily_survey.py` drives the script under `/bin/bash` (macOS's own bash 3.2) against a local bare repo with a stub `gh`, a fake `launchctl` and a temp home.
+`ARCH_CLONE_URL` (clone from here instead of GitHub), `ARCH_PYTHON`, `ARCH_JOB_PATH`, `ARCH_TZ`, `ARCH_NOW` (the local date-time to use as now; it moves the wake time and the branch name, never a recorded date), `ARCH_STATE_DIR`, `ARCH_PMSET`, and the flags `--launch-agents`, `--tasks-dir` and `--home`, which go to `arch.py`. `tests/test_arch_daily_survey.py` drives the script under `/bin/bash` (macOS's own bash 3.2) against a local bare repo with a stub `gh`, a fake `launchctl` and a temp home.

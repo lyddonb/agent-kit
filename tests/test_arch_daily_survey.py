@@ -1,7 +1,9 @@
 """End-to-end tests for daily-survey.sh against a local bare repo and a stub `gh`. Nothing here reaches
 GitHub, the real launchctl or the real LaunchAgents folder: every command the job runs is a stub on the
 test PATH, and HOME is a temp folder."""
+import csv
 import importlib.util
+import io
 import json
 import os
 import plistlib
@@ -317,7 +319,7 @@ class DailySurvey(unittest.TestCase):
         r = self.run_job()
         self.assertEqual(self.state(r), "pushed", r.stdout + r.stderr)
         subject = self.git(self.origin, "log", "-1", "--format=%s", BRANCH)
-        match = re.fullmatch(r"Survey 2026-11-26: (\d+) observations, (\d+) risks, (\d+) questions", subject)
+        match = re.fullmatch(r"Survey \d{4}-\d{2}-\d{2}: (\d+) observations, (\d+) risks, (\d+) questions", subject)
         self.assertTrue(match, subject)
         obs, risks, questions = (int(g) for g in match.groups())
         self.assertEqual(len(self.show(BRANCH, "observations.csv").splitlines()) - 1, obs,
@@ -327,6 +329,26 @@ class DailySurvey(unittest.TestCase):
         self.assertIn(f"({obs} observations, {risks} risks, {questions} questions on {BRANCH})", r.stdout)
         self.assertTrue(set(self.git(self.origin, "diff", "--name-only", "main", BRANCH).split())
                         <= {"observations.csv", "risks.csv", "questions.md"})
+
+    def test_every_recorded_date_is_the_surveys_own_utc_date_whatever_the_local_clock_says(self):
+        self.add_job()
+        evening = "2026-11-22T20:00"
+        self.env["ARCH_NOW"] = evening
+        dry = self.run_job("--dry-run")
+        self.assertEqual((dry.returncode, self.state(dry)), (0, "dry-run"), dry.stdout + dry.stderr)
+        dry_line = re.search(r"^arch-survey: (\d{4}-\d{2}-\d{2}) branch \S+ dry_run 1$", dry.stdout, re.M)
+        self.assertTrue(dry_line, f"the dry run prints a line carrying the survey's date\n{dry.stdout}")
+        r = self.run_job()
+        self.assertEqual(self.state(r), "pushed", r.stdout + r.stderr)
+        run_line = re.search(r"^arch-survey: (\d{4}-\d{2}-\d{2}) branch (\S+) dry_run 0$", r.stdout, re.M)
+        self.assertTrue(run_line, f"the run prints one line with the survey's date, the branch and dry_run\n{r.stdout}")
+        subject_date = re.match(r"Survey (\d{4}-\d{2}-\d{2}):", self.git(self.origin, "log", "-1", "--format=%s", run_line.group(2))).group(1)
+        rows = list(csv.DictReader(io.StringIO(self.show(run_line.group(2), "observations.csv"))))
+        self.assertTrue(rows, "the run added observation rows")
+        row_dates = {row["date"] for row in rows}
+        self.assertEqual(({subject_date}, {subject_date}, {subject_date}), ({run_line.group(1)}, {dry_line.group(1)}, row_dates),
+                         "the run line, the dry-run line, the commit subject and every added row's date agree")
+        self.assertNotEqual(evening[:10], subject_date, "the premise: the local date is not the survey's UTC date")
 
     def test_a_survey_that_adds_nothing_pushes_nothing(self):
         self.no_projects()
