@@ -3,6 +3,11 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.69.2 (2026-12-03)
+
+- `debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing.
+- Opening a PR's steps 2 and 3 shrink to the rule's name, the allowed values and the command; the checker's message carries the fix.
+
 ## architecture 0.5.0 (2026-12-03)
 
 - `arch.py survey --context-audit SCRIPT` asks the context-audit skill's `due` about each repo of an active project and records one `context-audit` row per repo: `ok`, `due` or `unread`. A repo that turns `due` (no audit record, a last audit over 90 days old, or agent text grown more than 20% since) adds one question that names the repo and why. It is never a risk: the audit and its edits belong to that repo.

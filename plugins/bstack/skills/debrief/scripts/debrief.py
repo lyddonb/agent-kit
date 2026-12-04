@@ -38,6 +38,9 @@ the base branch and full history, `fetch-depth: 0`). It compares HEAD with where
 
     fails   when a file outside the bookkeeping files changed and no record was added
     checks  every record the pull request added or edited
+    lints   every commit on REF..HEAD (merge commits skipped): a Conventional Commits subject and
+            exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, none <reason>);
+            a `Verified:` line typed outside the trailer block is not read by git, so it fails
 
 A pull request that touches only bookkeeping files (see BOOKKEEPING) needs no record. With
 `--observe` it prints what it would have failed and exits 0, for a repo trying the check out.
@@ -82,6 +85,11 @@ INFERRED = "inferred"
 # verify-work's receipt.py and scaffold-product's check-product.py have the same list.
 BOOKKEEPING = (".audit", ".changes", ".evidence", "docs/phases", "docs/plans", "docs/DECISIONS.md", "ROADMAP.md",
                "HUMAN_TASKS.md", "IDEAS.md")
+COMMIT_TYPES = ("feat", "fix", "docs", "refactor", "test", "chore", "perf", "ci", "build", "style", "revert")
+SUBJECT = re.compile(rf"^(?:{'|'.join(COMMIT_TYPES)})(?:\([^()]+\))?!?: \S.*(?<!\.)$")
+STAMP = re.compile(r"^(?:receipt \S+|verify-work|tests|none \S.*)$")
+STAMP_LINE = re.compile(r"^Verified:", re.IGNORECASE | re.MULTILINE)
+FIX = "git -c trailer.ifexists=replace commit --amend --no-edit --trailer 'Verified: tests'"
 EXEMPT = f"{DIR}/exempt"
 WILDCARD = re.compile(r"[*?\[]")
 
@@ -415,6 +423,38 @@ def base_paths(root: Path, base: str) -> Tuple[Optional[List[Path]], int]:
     return [root / p for p in touched if is_record(p)], rc
 
 
+def commit_problems(root: Path, rev_range: str) -> Optional[List[str]]:
+    """One problem per commit in `rev_range` (merge commits skipped) whose subject isn't Conventional
+    Commits or whose message doesn't carry exactly one `Verified:` trailer. None when git can't list it."""
+    shallow = git(root, "rev-parse", "--is-shallow-repository")
+    listed = git(root, "log", "--no-merges", "--format=%h", rev_range)
+    if listed.returncode != 0 or shallow.stdout.strip() != "false":
+        return None
+    head = git(root, "rev-parse", "--short", "HEAD").stdout.strip()
+    problems: List[str] = []
+    for sha in listed.stdout.split():
+        fix = FIX if sha == head else (f"GIT_SEQUENCE_EDITOR=\"sed -i.bak 's/^pick {sha}/edit {sha}/'\" git rebase -i {sha}^, "
+                                       f"then {FIX}, then git rebase --continue")
+        message = git(root, "show", "-s", "--format=%s%x00%B", sha)
+        stamps = git(root, "show", "-s", "--format=%(trailers:key=Verified,valueonly,separator=%x00)", sha)
+        if message.returncode != 0 or stamps.returncode != 0:
+            return None
+        subject, body = message.stdout.split("\0", 1)
+        if not SUBJECT.match(subject):
+            problems.append(f"{sha}: subject {subject!r} is not `type(scope): subject` with type one of "
+                            f"{', '.join(COMMIT_TYPES)}, no trailing period")
+        values = [v for v in stamps.stdout.rstrip("\n").split("\0") if v.strip()]
+        if not values and STAMP_LINE.search(body):
+            problems.append(f"{sha}: a `Verified:` line sits outside the trailer block, so git does not read it; "
+                            f"fix with `{fix}`")
+        elif len(values) != 1:
+            problems.append(f"{sha}: {len(values)} `Verified:` trailers, need exactly 1; fix with `{fix}`")
+        elif not STAMP.match(values[0].strip()):
+            problems.append(f"{sha}: `Verified: {values[0].strip()}` is not receipt <run-id>, verify-work, tests "
+                            f"or none <reason>; fix with `{fix}`")
+    return problems
+
+
 def cmd_check(args: argparse.Namespace, root: Path) -> int:
     owed = 0
     if args.base:
@@ -429,6 +469,15 @@ def cmd_check(args: argparse.Namespace, root: Path) -> int:
         return 2
     else:
         paths = [Path(f) for f in args.files] or record_paths(root)
+    if args.base:
+        found = commit_problems(root, f"{args.base}..HEAD")
+        if found is None:
+            print(f"cannot list the commits between {args.base!r} and HEAD in full; a shallow clone needs "
+                  f"`fetch-depth: 0`", file=sys.stderr)
+            return 2
+        for line in found:
+            print(f"commit {line}", file=sys.stderr)
+        owed += len(found)
     bad = 0
     for path in paths:
         _, errors = parse(root, path)
