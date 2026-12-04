@@ -1336,36 +1336,69 @@ def summarize(books: Books, month: str, as_of: date) -> dict[str, Any]:
     }
 
 
-def _runs_summary(books: Books, month: str) -> dict[str, Any]:
-    """Runs sealed in the month, each actual with its adjustments applied. API-equivalent, never cash."""
+@dataclass(frozen=True)
+class RunRecord:
+    """One `run` row of ledger/runs.csv with its adjustment rows applied. Money is API-equivalent, never cash."""
+    source: str
+    run_id: str
+    sealed_date: str
+    tier: int | None
+    staffing: str
+    estimate_usd: Decimal | None
+    actual_usd: Decimal | None
+    estimate_tokens: int | None
+    actual_tokens: int | None
+    spend_entries: int
+    estimated_entries: int
+    adjustments: int
+    line: int
+
+
+def run_records(books: Books) -> list[RunRecord]:
     adjust: dict[tuple[str, str], list[Row]] = {}
     for r in books.run_rows:
         if r.cells["row_type"] == "adjustment":
             adjust.setdefault((r.cells["source"], r.cells["run_id"]), []).append(r)
-    rows: list[dict[str, Any]] = []
-    actual_total, cmp_est, cmp_act, compared = Decimal(0), Decimal(0), Decimal(0), 0
+    out: list[RunRecord] = []
     for r in books.run_rows:
         c = r.cells
-        if c["row_type"] != "run" or not c["sealed_date"].startswith(month):
+        if c["row_type"] != "run":
             continue
         adj = adjust.get((c["source"], c["run_id"]), [])
         actual = None if c["actual_usd"] == "" and not adj else (
             Decimal(c["actual_usd"] or 0) + sum((Decimal(a.cells["actual_usd"]) for a in adj), Decimal(0)))
         tokens = None if c["actual_tokens"] == "" and not any(a.cells["actual_tokens"] for a in adj) else (
             int(c["actual_tokens"] or 0) + sum(int(a.cells["actual_tokens"] or 0) for a in adj))
-        if actual is not None:
-            actual_total += actual
-            if c["estimate_usd"]:
+        out.append(RunRecord(
+            source=c["source"], run_id=c["run_id"], sealed_date=c["sealed_date"],
+            tier=int(c["tier"]) if c["tier"] else None, staffing=c["staffing"],
+            estimate_usd=Decimal(c["estimate_usd"]) if c["estimate_usd"] else None, actual_usd=actual,
+            estimate_tokens=int(c["estimate_tokens"]) if c["estimate_tokens"] else None, actual_tokens=tokens,
+            spend_entries=int(c["spend_entries"]), estimated_entries=int(c["estimated_entries"]),
+            adjustments=len(adj), line=r.line))
+    return out
+
+
+def _runs_summary(books: Books, month: str) -> dict[str, Any]:
+    """Runs sealed in the month, each actual with its adjustments applied. API-equivalent, never cash."""
+    rows: list[dict[str, Any]] = []
+    actual_total, cmp_est, cmp_act, compared = Decimal(0), Decimal(0), Decimal(0), 0
+    for rec in run_records(books):
+        if not rec.sealed_date.startswith(month):
+            continue
+        if rec.actual_usd is not None:
+            actual_total += rec.actual_usd
+            if rec.estimate_usd is not None:
                 compared += 1
-                cmp_est += Decimal(c["estimate_usd"])
-                cmp_act += actual
-        rows.append({"source": c["source"], "run_id": c["run_id"], "sealed_date": c["sealed_date"],
-                     "tier": int(c["tier"]) if c["tier"] else None,
-                     "estimate_usd": c["estimate_usd"] or None,
-                     "actual_usd": None if actual is None else _m(actual),
-                     "estimate_tokens": int(c["estimate_tokens"]) if c["estimate_tokens"] else None,
-                     "actual_tokens": tokens, "spend_entries": int(c["spend_entries"]),
-                     "estimated_entries": int(c["estimated_entries"]), "adjustments": len(adj), "line": r.line})
+                cmp_est += rec.estimate_usd
+                cmp_act += rec.actual_usd
+        rows.append({"source": rec.source, "run_id": rec.run_id, "sealed_date": rec.sealed_date,
+                     "tier": rec.tier,
+                     "estimate_usd": None if rec.estimate_usd is None else str(rec.estimate_usd),
+                     "actual_usd": None if rec.actual_usd is None else _m(rec.actual_usd),
+                     "estimate_tokens": rec.estimate_tokens,
+                     "actual_tokens": rec.actual_tokens, "spend_entries": rec.spend_entries,
+                     "estimated_entries": rec.estimated_entries, "adjustments": rec.adjustments, "line": rec.line})
     return {"count": len(rows), "actual_total": _m(actual_total),
             "compared": {"runs": compared, "estimate": _m(cmp_est), "actual": _m(cmp_act)}, "rows": rows}
 
