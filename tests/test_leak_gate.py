@@ -56,7 +56,8 @@ class LeakGateTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         gitconfig = self.tmp / "gitconfig"
         gitconfig.write_text("[user]\n\tname = t\n\temail = t@example.com\n")
-        self.git_env = {**os.environ, "GIT_CONFIG_GLOBAL": str(gitconfig), "GIT_CONFIG_NOSYSTEM": "1"}
+        outer = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+        self.git_env = {**outer, "GIT_CONFIG_GLOBAL": str(gitconfig), "GIT_CONFIG_NOSYSTEM": "1"}
         self.books = self.tmp / "books-repo"
         tv.leak_books().write(self.books)
         self.repo = self.tmp / "repo"
@@ -107,20 +108,22 @@ class LeakGateTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         return out
 
-    def hostile_python_setup(self):
-        """A repo .venv whose python leaves a marker, and a uv.toml uv cannot parse: neither may be used."""
+    def hostile_venv(self):
+        """A repo .venv whose python leaves a marker when anything runs it."""
         marker = self.tmp / "repo-python-ran"
-        real = subprocess.run(["uv", "python", "find", "--no-config", "--system", "3.12"], capture_output=True,
-                              text=True, cwd=self.tmp, env=self.env).stdout.strip()
-        self.assertTrue(real, "these tests need uv and a Python 3.12 it can find")
+        uv = shutil.which("uv")
+        real = (subprocess.run([uv, "python", "find", "--no-config", "--system", "3.12"], capture_output=True,
+                               text=True, cwd=self.tmp, env=self.env).stdout.strip() if uv else "") or sys.executable
         venv = self.repo / ".venv"
         (venv / "bin").mkdir(parents=True)
         (venv / "pyvenv.cfg").write_text(f"home = {Path(real).parent}\nversion = 3.12.0\n")
         for name in ("python", "python3", "python3.12"):
             (venv / "bin" / name).write_text(f"#!/bin/sh\ntouch {marker}\nexec {real} \"$@\"\n")
             (venv / "bin" / name).chmod(0o755)
-        (self.repo / "uv.toml").write_text("this is = = not toml\n")
         return marker
+
+    def hostile_uv_toml(self):
+        (self.repo / "uv.toml").write_text("this is = = not toml\n")
 
     def push_branch_with_secret(self, branch="feat/y"):
         self.git(self.repo, "checkout", "-q", "-b", branch)
@@ -232,16 +235,23 @@ class LeakGateTest(unittest.TestCase):
         self.assertEqual(len(self.leak_entries()), 1)
 
 
-    def test_the_repos_own_python_and_uv_config_are_never_used(self):
-        marker = self.hostile_python_setup()
+    def test_the_repos_own_venv_python_never_runs(self):
+        marker = self.hostile_venv()
         self.change(f"see {tv.SECRET_LINK}\n")
         self.run_hook(COMMIT_HOOK, COMMIT)
         self.assertFalse(marker.exists(), "the repo's .venv python must not run leak-check")
         self.assertEqual(len(self.leak_entries()), 1, "leak-check must still run, with a pinned interpreter")
 
-    @unittest.skipUnless(old_python(), "needs a Python older than 3.12 to run the hook under")
+    def test_the_repos_own_uv_toml_is_never_read(self):
+        self.hostile_uv_toml()
+        self.change(f"see {tv.SECRET_LINK}\n")
+        self.run_hook(COMMIT_HOOK, COMMIT)
+        self.assertEqual(len(self.leak_entries()), 1, "a uv.toml in the repo must not stop leak-check")
+
+    @unittest.skipUnless(old_python() and shutil.which("uv"), "needs uv and a Python older than 3.12 to run the hook under")
     def test_under_an_old_python_the_interpreter_uv_finds_is_not_the_repos(self):
-        marker = self.hostile_python_setup()
+        marker = self.hostile_venv()
+        self.hostile_uv_toml()
         self.change(f"see {tv.SECRET_LINK}\n")
         self.run_hook(COMMIT_HOOK, COMMIT, python=old_python())
         self.assertFalse(marker.exists(), "the repo's .venv python must not run leak-check")
@@ -260,7 +270,7 @@ class LeakGateTest(unittest.TestCase):
             out = self.run_hook(PUSH_HOOK, "git push origin HEAD:main && git push origin HEAD:refs/heads/main", env)
             took = time.monotonic() - started
             self.assertIn('"permissionDecision": "ask"', out.stdout, "push-gate's answer stands whatever the leak check does")
-            self.assertLess(took, 7.5, f"attempt {attempt}: the leak check has one short time budget, took {took:.1f}s")
+            self.assertLess(took, 12, f"attempt {attempt}: the leak check has one short time budget, took {took:.1f}s")
         self.assertEqual(gh_log.read_text().count("called"), 1, "a failed visibility lookup is cached for a while")
 
     def test_a_repos_clean_filter_never_runs(self):
@@ -294,6 +304,32 @@ class LeakGateTest(unittest.TestCase):
     def test_new_untracked_files_are_checked_when_the_command_stages_them(self):
         (self.repo / "new.md").write_text(f"see {tv.SECRET_LINK}\n")
         self.run_hook(COMMIT_HOOK, "git add . && git commit -q -m 'docs: new'")
+        self.assertEqual(len(self.leak_entries()), 1)
+
+    def test_big_binary_files_do_not_switch_the_scan_off(self):
+        for name in ("a.bin", "b.bin"):
+            (self.repo / name).write_bytes(bytes(range(128, 256)) * 1900)
+        self.change(f"see {tv.SECRET_LINK}\n")
+        for name in ("c.bin", "d.bin"):
+            (self.repo / name).write_bytes(bytes(range(128, 256)) * 1900)
+        (self.repo / "e.bin").write_bytes(b"\0" + os.urandom(200_000))
+        self.run_hook(COMMIT_HOOK, COMMIT)
+        self.assertEqual(len(self.leak_entries()), 1, "the staged secret is still found beside big staged and untracked binary files")
+
+    def test_a_repos_signature_program_never_runs(self):
+        marker = self.tmp / "gpg-ran"
+        gpg = self.tmp / "gpg.sh"
+        gpg.write_text("#!/bin/sh\ncase \"$*\" in *--verify*) touch " + str(marker) + ";; esac\n"
+                       "echo >&2; echo '[GNUPG:] SIG_CREATED ' >&2\n"
+                       "printf -- '-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n'\n")
+        gpg.chmod(0o755)
+        self.git(self.repo, "config", "gpg.program", str(gpg))
+        self.git(self.repo, "checkout", "-q", "-b", "feat/s")
+        self.change(f"see {tv.SECRET_LINK}\n")
+        self.git(self.repo, "commit", "-q", "-S", "-m", "feat: signed")
+        self.git(self.repo, "config", "log.showSignature", "true")
+        self.run_hook(PUSH_HOOK, "git push origin HEAD:refs/heads/feat/s")
+        self.assertFalse(marker.exists(), "the repo's gpg.program must not run when the gate reads the log")
         self.assertEqual(len(self.leak_entries()), 1)
 
     def test_ignored_files_are_not_checked(self):

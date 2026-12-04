@@ -71,7 +71,7 @@ try:
 except ImportError:
     sys.exit("inflight.py: needs the waiting-on-me skill installed beside parallel-next (it reads repos with its waiting.py)")
 
-SAFE_GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+SAFE_GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false"]
 HOT_WINDOW = 30
 HOT_SHARE = 0.4
 HOT_MIN_COMMITS = 10

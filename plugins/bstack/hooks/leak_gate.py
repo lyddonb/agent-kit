@@ -27,6 +27,7 @@ CHECK = "leak-gate"
 QUALITY = Path(__file__).resolve().parent.parent / "skills" / "qualitydirector" / "scripts" / "quality.py"
 BUDGET = 5.0
 MAX_TEXT = 900_000
+MAX_BYTES = 900_000
 MAX_NEW_FILE = 256_000
 VISIBILITY_TTL = 24 * 3600
 FAILED_LOOKUP_TTL = 600
@@ -37,7 +38,7 @@ PUBLIC_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,99}")
 _BOOKS_LINE = re.compile(r"^books:\s*'(.*)'\s*$")
 _LIST_KEY = re.compile(r"^public_names:\s*(.*)$")
 _ITEM = re.compile(r"""^\s+-\s+(['"]?)(.*?)\1\s*$""")
-SAFE_GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+SAFE_GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false"]
 
 
 class OutOfTime(Exception):
@@ -119,7 +120,7 @@ def public_names() -> list[str]:
 
 
 class Git:
-    """git in the repo with its own config made inert: no fsmonitor, no hooks, and every filter it names emptied."""
+    """git in the repo with its own config made inert: no fsmonitor, hooks or signature checks, and every filter it names emptied."""
 
     def __init__(self, cwd: str, budget: Budget):
         self.cwd, self.budget = cwd, budget
@@ -153,8 +154,14 @@ def new_files(git: Git) -> str:
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_NEW_FILE:
                 continue
-            text = path.read_bytes().decode("utf-8", "replace")
+            data = path.read_bytes()
         except OSError:
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if "\0" in text:
             continue
         parts.append(text)
         size += len(text)
@@ -195,7 +202,7 @@ def push_text(git: Git, remote: str, sources: list[str]) -> str | None:
         if not sha or sha in seen:
             continue
         seen.add(sha)
-        parts.append(git("log", "--format=%B", f"{base}..{sha}") or "")
+        parts.append(git("log", "--no-show-signature", "--format=%B", f"{base}..{sha}") or "")
         parts.append(added_lines(git("diff", f"{base}...{sha}", "--no-ext-diff", "--no-textconv", "-U0") or ""))
     return "\n".join(parts)[:MAX_TEXT]
 
@@ -211,6 +218,8 @@ def is_public(slug: str, budget: Budget) -> bool:
     cache = checks.load_state(CHECK, "visibility")
     seen = cache.get(slug)
     if seen and time.time() - seen[1] < (VISIBILITY_TTL if seen[0] is not None else FAILED_LOOKUP_TTL):
+        if seen[0] is None:
+            checks.warn(CHECK, "skipped: GitHub did not say whether this repo is public (asked again within 10 minutes)")
         return bool(seen[0])
     answer = None
     gh = shutil.which("gh")
@@ -227,6 +236,8 @@ def is_public(slug: str, budget: Budget) -> bool:
             raise
     cache[slug] = [answer, time.time()]
     checks.save_state(CHECK, "visibility", cache)
+    if answer is None:
+        checks.warn(CHECK, "skipped: GitHub did not say whether this repo is public")
     return bool(answer)
 
 
@@ -255,10 +266,14 @@ def leak_kinds(text: str, books: Path, budget: Budget) -> list[str] | None:
         checks.warn(CHECK, "skipped: leak-check needs Python 3.12 (install uv)")
         return None
     names = [f"--public-name={n}" for n in public_names()]
+    text = text.replace("\ufffd", "?").encode("utf-8", "replace")[:MAX_BYTES].decode("utf-8", "ignore")
     out = run([python, "-I", str(QUALITY), "leak-check", str(books), "-", *names], budget,
               cwd=str(QUALITY.parent), text_in=text)
     if out.returncode not in (0, 1):
         checks.warn(CHECK, f"skipped: leak-check could not run (exit {out.returncode}); run it by hand on the books")
+        return None
+    if re.search(r"^-: unreadable: ", out.stdout, re.M):
+        checks.warn(CHECK, "skipped: leak-check could not read what this would publish")
         return None
     return HIT.findall(out.stdout)
 
