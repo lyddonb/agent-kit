@@ -3,6 +3,16 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.68.4 (2026-12-03)
+
+- beau-help lists architecture 0.4.1, whose daily job dates its commit and log line from the survey's own UTC date.
+
+## architecture 0.4.1 (2026-12-03)
+
+- The daily survey job's commit subject and its run line in the log now carry the UTC date the survey printed, the same date as the rows it adds. Before, they carried the local date, so on a local evening they named the day before the rows. Local time still decides when the job wakes and the name of the week's branch.
+- A survey that exits non-zero ends `failed (survey exited N on BRANCH)`. The run line prints only after the survey's date is known.
+- `references/weekly-brief.md` step 3 no longer says an old newest survey row means the daily job has not run. The survey writes a row only when a fact changes, so the brief says either nothing changed or the job did not run or failed, and asks you to run the job's `--status`.
+
 ## bstack 0.68.3 (2026-12-01)
 
 - beau-help lists architecture 0.4.0, whose daily job runs the survey on the Mac without a session.

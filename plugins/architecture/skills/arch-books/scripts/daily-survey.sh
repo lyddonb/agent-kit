@@ -56,7 +56,7 @@ STAMP="${ARCH_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/arch-surve
 REPO=""; PROJECTS=""; OWNER=""; LAUNCH_AGENTS=""; TASKS_DIR=""; HOME_DIR=""
 DRY_RUN=0; PRINT_PLIST=0; SCHEDULED=0; ACTION=run
 W=""; B=""; CHILD=""; PR_STATE=""; TODAY=""; HOUR=""; SUNDAY=""; BRANCH=""; NEED_PR=0
-OBS=0; RISKS=0; QS=0
+OBS=0; RISKS=0; QS=0; SURVEY_DATE=""
 
 usage() { sed -n '/^# Usage:/,/^# End of usage\.$/p' "$SELF" | sed '$d' | sed 's/^# \{0,3\}//' >&2; exit 2; }
 
@@ -350,6 +350,20 @@ read_counts() {
   OBS=${BASH_REMATCH[1]}; RISKS=${BASH_REMATCH[2]}; QS=${BASH_REMATCH[3]}
 }
 
+# Sets SURVEY_DATE from the survey's own first line: the one UTC date every row of this run carries.
+read_survey_date() {
+  local line
+  line=$(sed -n '1p' "$W/survey.out")
+  [[ $line =~ ^survey\ ([0-9]{4}-[0-9]{2}-[0-9]{2}),\ window\  ]] || return 1
+  SURVEY_DATE=${BASH_REMATCH[1]}
+}
+
+report_survey() {
+  read_counts || finish failed "no counts line in the survey report"
+  read_survey_date || finish failed "no date line in the survey report"
+  echo "arch-survey: $SURVEY_DATE branch $BRANCH dry_run $DRY_RUN"
+}
+
 survey_args() {
   SURVEY=(survey "$B" --projects "$PROJECTS" --owner "$OWNER")
   [ -z "$LAUNCH_AGENTS" ] || SURVEY+=(--launch-agents "$LAUNCH_AGENTS")
@@ -393,21 +407,20 @@ run_job() {
 
   git_safe clone -q "${ARCH_CLONE_URL:-https://github.com/$REPO.git}" "$B" >/dev/null 2>&1 || finish failed "clone"
   pick_branch
-  echo "arch-survey: $TODAY branch $BRANCH dry_run $DRY_RUN"
 
   survey_args
   local code=0
   if [ "$DRY_RUN" = 1 ]; then
     bg "${PY[@]}" "$ARCH_PY" "${SURVEY[@]}" --dry-run >"$W/survey.out" 2>"$W/survey.err" || code=$?
-    [ "$code" = 0 ] || finish failed "survey exited $code"
-    read_counts || finish failed "no counts line in the survey report"
+    [ "$code" = 0 ] || finish failed "survey exited $code on $BRANCH"
+    report_survey
     run_check
     finish dry-run "would add $OBS observations, $RISKS risks, $QS questions to $BRANCH; nothing pushed, no pull request opened"
   fi
 
   bg "${PY[@]}" "$ARCH_PY" "${SURVEY[@]}" >"$W/survey.out" 2>"$W/survey.err" || code=$?
-  [ "$code" = 0 ] || finish failed "survey exited $code"
-  read_counts || finish failed "no counts line in the survey report"
+  [ "$code" = 0 ] || finish failed "survey exited $code on $BRANCH"
+  report_survey
   run_check
 
   local rec path stray=0 add=()
@@ -424,7 +437,7 @@ run_job() {
   fi
 
   g add -- "${add[@]}"
-  g commit -q -m "Survey $TODAY: $OBS observations, $RISKS risks, $QS questions" \
+  g commit -q -m "Survey $SURVEY_DATE: $OBS observations, $RISKS risks, $QS questions" \
     -m "Added by the Mac job (agent-kit plugins/architecture daily-survey.sh)." >/dev/null 2>&1 || finish failed "commit"
   local committed=0 other=0
   g diff --name-only -z HEAD~1 HEAD >"$W/commit-files.out" 2>/dev/null || finish failed "could not read the commit"

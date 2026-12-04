@@ -53,13 +53,13 @@ A summary BOOKS --json --base origin/main > SCRATCH/summary.json
 
 `SCRATCH` is a new folder outside every repo (`mktemp -d`). This is the only source of numbers. If it exits non-zero, do not write a brief: report the exact message and stop.
 
-Find the newest date in `observations.latest`. That is how old the survey is. If it is more than two days before today, the daily job has not run: the headline says so, with that date, before anything else.
+Find the newest date in `observations.latest`. That is how old the newest survey row is. The survey writes a row only when a fact changes, so a quiet week looks the same as a week where the daily job did not run, or ran and failed. If the newest row is more than two days before today (UTC), either nothing changed or the daily job did not run or failed, and the books cannot tell which. The headline says so in those words, with that date, before anything else, and asks the owner to run the job's `--status` on the Mac. Never write that the job has not run or has failed.
 
 ## 4. Write the brief
 
 Write `BOOKS/briefs/YYYY-MM-DD.md` (the branch's date) from `BOOKS/briefs/TEMPLATE.md`, keeping every section in its order and writing "None." in an empty one.
 
-- **Headline:** the one thing that most needs the owner, or that nothing does. A stale survey, a refused command or a source that could not be read goes in the same sentence.
+- **Headline:** the one thing that most needs the owner, or that nothing does. An old newest survey row (with the either-or wording of step 3), a refused command or a source that could not be read goes in the same sentence.
 - **What was read, and what was not:** the newest survey date, and each source the survey does not read. Never let silence read as "checked".
 - **Risks:** live risks in the order `summary` prints them. A P0 or P1 gets a paragraph: what fails, who notices, and what the role proposes.
 - **Questions:** each open question by id with its best guess, newest first. A new question is added to `questions.md` under `## Open` with the next unused number, in the format its rules give, only for a decision that is the owner's.
