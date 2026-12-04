@@ -2065,6 +2065,219 @@ class ContextAuditTests(Case):
         self.assertIn("--context-audit names no file", err)
         self.assertEqual(world.snapshot(), before)
 
+AUDIT_GOLDEN = [
+    {
+        "step": 'first',
+        "report": (
+            'survey 2026-11-28, window 30 days\n'
+            'jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n'
+            '  unlisted: launchd:com.example.stray  program=stray; schedule=RunAtLoad\n'
+            '  unlisted: task:weekly-report  program=none; schedule=unseen\n'
+            'projects by fact:\n'
+            '  consistent: alpha  last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '  consistent: beta  last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '  consistent: gamma  last_ref_move=2026-01-01; read=1; skipped=0\n'
+            'repos by context audit:\n'
+            '  ok: fresh  reasons=none\n'
+            '  due: never  reasons=no-record\n'
+            '  due: doubled  reasons=always-grew\n'
+            'skipped: nothing\n'
+            'added 8 observations, 1 risks, 2 questions\n'
+            '  observation schedule launchd:com.example.stray unlisted\n'
+            '  observation schedule task:weekly-report unlisted\n'
+            '  observation activity alpha consistent\n'
+            '  observation activity beta consistent\n'
+            '  observation activity gamma consistent\n'
+            '  observation context-audit never due\n'
+            '  observation context-audit fresh ok\n'
+            '  observation context-audit doubled due\n'
+            '  risk A1 launchd-com-example-stray-56a71036\n'
+            '  question Q2\n'
+            '  question Q3\n'),
+        "observations": (
+            'date,sensor,subject,fact,detail\n'
+            '2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n'
+            '2026-11-28,schedule,task:weekly-report,unlisted,program=none; schedule=unseen\n'
+            '2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '2026-11-28,activity,beta,consistent,last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '2026-11-28,activity,gamma,consistent,last_ref_move=2026-01-01; read=1; skipped=0\n'
+            '2026-11-28,context-audit,never,due,reasons=no-record\n'
+            '2026-11-28,context-audit,fresh,ok,reasons=none\n'
+            '2026-11-28,context-audit,doubled,due,reasons=always-grew\n'),
+        "risks": (
+            'risk_id,date,event,component,failure_mode,consequence,likelihood,detection,evidence,question,note\n'
+            'A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n'
+            'A1,2026-11-28,open,,,3,3,3,,,\n'),
+        "questions": (
+            '# Questions\n'
+            '\n'
+            '## Open\n'
+            '\n'
+            '- **Q2 (2026-11-28) Run a context audit in never?** The survey saw no audit record. The audit and its edits belong to never: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:never:due`.\n'
+            '- **Q3 (2026-11-28) Run a context audit in doubled?** The survey saw always-loaded text grown more than 20% since the last audit. The audit and its edits belong to doubled: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:doubled:due`.\n'
+            '\n'
+            '## Answered\n'
+            '\n'
+            '- **Q1 (2026-01-01) Old?** Answer: yes.\n'),
+    },
+    {
+        "step": 'second',
+        "report": (
+            'survey 2026-11-28, window 30 days\n'
+            'jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n'
+            '  unlisted: launchd:com.example.stray  program=stray; schedule=RunAtLoad\n'
+            '  unlisted: task:weekly-report  program=none; schedule=unseen\n'
+            'projects by fact:\n'
+            '  consistent: alpha  last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '  consistent: beta  last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '  consistent: gamma  last_ref_move=2026-01-01; read=1; skipped=0\n'
+            'repos by context audit:\n'
+            '  ok: fresh  reasons=none\n'
+            '  due: never  reasons=no-record\n'
+            '  due: doubled  reasons=always-grew\n'
+            'skipped: nothing\n'
+            'added 0 observations, 0 risks, 0 questions\n'),
+        "observations": (
+            'date,sensor,subject,fact,detail\n'
+            '2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n'
+            '2026-11-28,schedule,task:weekly-report,unlisted,program=none; schedule=unseen\n'
+            '2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '2026-11-28,activity,beta,consistent,last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '2026-11-28,activity,gamma,consistent,last_ref_move=2026-01-01; read=1; skipped=0\n'
+            '2026-11-28,context-audit,never,due,reasons=no-record\n'
+            '2026-11-28,context-audit,fresh,ok,reasons=none\n'
+            '2026-11-28,context-audit,doubled,due,reasons=always-grew\n'),
+        "risks": (
+            'risk_id,date,event,component,failure_mode,consequence,likelihood,detection,evidence,question,note\n'
+            'A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n'
+            'A1,2026-11-28,open,,,3,3,3,,,\n'),
+        "questions": (
+            '# Questions\n'
+            '\n'
+            '## Open\n'
+            '\n'
+            '- **Q2 (2026-11-28) Run a context audit in never?** The survey saw no audit record. The audit and its edits belong to never: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:never:due`.\n'
+            '- **Q3 (2026-11-28) Run a context audit in doubled?** The survey saw always-loaded text grown more than 20% since the last audit. The audit and its edits belong to doubled: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:doubled:due`.\n'
+            '\n'
+            '## Answered\n'
+            '\n'
+            '- **Q1 (2026-01-01) Old?** Answer: yes.\n'),
+    },
+    {
+        "step": 'landed-and-gone',
+        "report": (
+            'survey 2026-11-28, window 30 days\n'
+            'jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n'
+            '  unlisted: launchd:com.example.stray  program=stray; schedule=RunAtLoad\n'
+            '  unlisted: task:weekly-report  program=none; schedule=unseen\n'
+            'projects by fact:\n'
+            '  consistent: alpha  last_ref_move=2026-11-20; read=1; skipped=1\n'
+            '  consistent: beta  last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '  consistent: gamma  last_ref_move=2026-01-01; read=1; skipped=0\n'
+            'repos by context audit:\n'
+            '  ok: never  reasons=none\n'
+            '  due: doubled  reasons=always-grew\n'
+            '  gone: fresh  not found\n'
+            'skipped:\n'
+            '  project alpha: ~/code/fresh: path is missing\n'
+            'added 2 observations, 0 risks, 0 questions\n'
+            '  observation context-audit never ok\n'
+            '  observation context-audit fresh gone\n'),
+        "observations": (
+            'date,sensor,subject,fact,detail\n'
+            '2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n'
+            '2026-11-28,schedule,task:weekly-report,unlisted,program=none; schedule=unseen\n'
+            '2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '2026-11-28,activity,beta,consistent,last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '2026-11-28,activity,gamma,consistent,last_ref_move=2026-01-01; read=1; skipped=0\n'
+            '2026-11-28,context-audit,never,due,reasons=no-record\n'
+            '2026-11-28,context-audit,fresh,ok,reasons=none\n'
+            '2026-11-28,context-audit,doubled,due,reasons=always-grew\n'
+            '2026-11-28,context-audit,never,ok,reasons=none\n'
+            '2026-11-28,context-audit,fresh,gone,not found\n'),
+        "risks": (
+            'risk_id,date,event,component,failure_mode,consequence,likelihood,detection,evidence,question,note\n'
+            'A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n'
+            'A1,2026-11-28,open,,,3,3,3,,,\n'),
+        "questions": (
+            '# Questions\n'
+            '\n'
+            '## Open\n'
+            '\n'
+            '- **Q2 (2026-11-28) Run a context audit in never?** The survey saw no audit record. The audit and its edits belong to never: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:never:due`.\n'
+            '- **Q3 (2026-11-28) Run a context audit in doubled?** The survey saw always-loaded text grown more than 20% since the last audit. The audit and its edits belong to doubled: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:doubled:due`.\n'
+            '\n'
+            '## Answered\n'
+            '\n'
+            '- **Q1 (2026-01-01) Old?** Answer: yes.\n'),
+    },
+    {
+        "step": 'without-flag',
+        "report": (
+            'survey 2026-11-28, window 30 days\n'
+            'jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n'
+            '  unlisted: launchd:com.example.stray  program=stray; schedule=RunAtLoad\n'
+            '  unlisted: task:weekly-report  program=none; schedule=unseen\n'
+            'projects by fact:\n'
+            '  consistent: alpha  last_ref_move=2026-11-20; read=1; skipped=1\n'
+            '  consistent: beta  last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '  consistent: gamma  last_ref_move=2026-01-01; read=1; skipped=0\n'
+            'skipped:\n'
+            '  project alpha: ~/code/fresh: path is missing\n'
+            'added 0 observations, 0 risks, 0 questions\n'),
+        "observations": (
+            'date,sensor,subject,fact,detail\n'
+            '2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n'
+            '2026-11-28,schedule,task:weekly-report,unlisted,program=none; schedule=unseen\n'
+            '2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '2026-11-28,activity,beta,consistent,last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '2026-11-28,activity,gamma,consistent,last_ref_move=2026-01-01; read=1; skipped=0\n'
+            '2026-11-28,context-audit,never,due,reasons=no-record\n'
+            '2026-11-28,context-audit,fresh,ok,reasons=none\n'
+            '2026-11-28,context-audit,doubled,due,reasons=always-grew\n'
+            '2026-11-28,context-audit,never,ok,reasons=none\n'
+            '2026-11-28,context-audit,fresh,gone,not found\n'),
+        "risks": (
+            'risk_id,date,event,component,failure_mode,consequence,likelihood,detection,evidence,question,note\n'
+            'A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n'
+            'A1,2026-11-28,open,,,3,3,3,,,\n'),
+        "questions": (
+            '# Questions\n'
+            '\n'
+            '## Open\n'
+            '\n'
+            '- **Q2 (2026-11-28) Run a context audit in never?** The survey saw no audit record. The audit and its edits belong to never: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:never:due`.\n'
+            '- **Q3 (2026-11-28) Run a context audit in doubled?** The survey saw always-loaded text grown more than 20% since the last audit. The audit and its edits belong to doubled: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:doubled:due`.\n'
+            '\n'
+            '## Answered\n'
+            '\n'
+            '- **Q1 (2026-01-01) Old?** Answer: yes.\n'),
+    },
+]
+
+
+class ContextAuditKeptTests(Case):
+    audited_repo = ContextAuditTests.audited_repo
+    audit_world = ContextAuditTests.audit_world
+
+    def test_with_the_flag_every_step_writes_the_bytes_and_the_report_the_survey_wrote_before_the_registry(self):
+        world = self.audit_world()
+        write_plist(world.agents, "stray.plist", "com.example.stray", Program="stray", RunAtLoad=True)
+        write_task(world.tasks, "weekly-report")
+        flag = ("--context-audit", str(AUDIT_SCRIPT))
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        for golden in AUDIT_GOLDEN:
+            if golden["step"] == "landed-and-gone":
+                subprocess.run([sys.executable, str(AUDIT_SCRIPT), "stamp", str(world.home / "code" / "never"), "--date", "2026-11-28"],
+                               check=True, capture_output=True, env={**env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+                shutil.rmtree(world.home / "code" / "fresh")
+            code, out, err = world.survey(*(() if golden["step"] == "without-flag" else flag))
+            self.assertEqual(code, 0, f"{golden['step']}: the survey succeeds\n{out}{err}")
+            self.assertEqual(out, golden["report"], f"{golden['step']}: the report")
+            self.assertEqual((world.read("rubric.csv"), world.read("systems.yaml")), (RUBRIC, SYSTEMS_EMPTY), f"{golden['step']}: the other books files")
+            for name, key in (("observations.csv", "observations"), ("risks.csv", "risks"), ("questions.md", "questions")):
+                self.assertEqual(world.read(name), golden[key], f"{golden['step']}: {name}")
+
 
 if __name__ == "__main__":
     unittest.main()
