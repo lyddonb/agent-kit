@@ -11,7 +11,7 @@
       "claim": "The lint fails a subject that is not Conventional Commits, zero or two Verified trailers, a value outside the allowed ones, and a Verified line outside the trailer block, and passes the allowed values, scopes, breaking marks and merge commits",
       "verdict": "VERIFIED",
       "check": "python3 -m unittest tests.test_debrief in a throwaway git repo per test: 59 tests OK",
-      "commit": "c75a473",
+      "commit": "19ab664",
       "record": "tests/test_debrief.py",
       "remaining": "CI runs the checker from the base branch, so it first applies to the pull request after this one merges"
     },
@@ -19,7 +19,7 @@
       "claim": "Replayed over the 121 pull requests merged since the Verified rule landed, the lint failed 44 and none of those failures was a commit that obeyed the rule",
       "verdict": "UNCHECKED",
       "check": "Each of the 44 failing pull requests' commits has no Verified text at all, a Verified line git does not read, a value outside the allowed ones, or a non-Conventional subject, read from the replay output",
-      "commit": "c75a473",
+      "commit": "19ab664",
       "record": "",
       "remaining": "The replay output is in the pull request description, not in a kept file"
     },
@@ -27,7 +27,7 @@
       "claim": "Messages with separator or control bytes are linted rather than crashing, prose lines starting with Verified: do not fail a commit with a real trailer, and a shallow clone is refused",
       "verdict": "VERIFIED",
       "check": "tests.test_debrief regression tests added after a two-model review (Opus subagent and GPT via cursor-agent) reproduced each bug; suite OK; the earlier-commit rebase hint was run in a scratch repo and fixed the commit",
-      "commit": "f06787e",
+      "commit": "468ae45",
       "record": "tests/test_debrief.py",
       "remaining": ""
     }
