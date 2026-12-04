@@ -1,0 +1,76 @@
+Proof for local-ci 0.4.0 (bstack 0.70.0): PR heads first, a time limit is not a failure, partial runs.
+
+1. The new and changed tests against the code before the change (local_ci.py and replay.py as on main).
+   The queue order tests: python3 -m unittest tests.test_local_ci tests.test_local_ci_replay -k QueueTest -k keeps_moving -k order_function -k SchedulerTest
+
+   ERROR: test_a_pr_that_arrives_with_the_default_branch_head_goes_first (tests.test_local_ci_replay.SchedulerTest)
+   ERROR: test_a_pr_waits_less_now_that_prs_go_before_the_default_branch (tests.test_local_ci_replay.SchedulerTest)
+   KeyError: 'v3'
+   ERROR: test_current_beats_the_schedulers_before_it_on_the_sample_day (tests.test_local_ci_replay.SchedulerTest)
+   KeyError: 'v3'
+   FAIL: test_a_pr_pushed_while_the_tick_works_runs_before_the_default_branch_head (tests.test_local_ci.QueueTest)
+   AssertionError: Lists differ: ['af812522f4b5d0c9ad76a12c2185b61cde1c5835'[84 chars]bd5'] != ['b0d0d9fe8a1a1c73793914bae28067b61d75811a'[84 chars]835']
+   FAIL: test_a_tick_takes_no_job_while_a_command_is_in_line (tests.test_local_ci.QueueTest)
+   AssertionError: Lists differ: ['8254e0734ca22ce4d32706fbd7cb0d363bfb40b9'[40 chars]40c'] != ['a990d5578638c1fc0eab6401d5dd19a1013c940c'[40 chars]0b9']
+   FAIL: test_a_waiting_run_goes_next_and_the_tick_leaves_the_rest_to_the_next_tick (tests.test_local_ci.QueueTest)
+   AssertionError: Lists differ: ['aa5179bc0394ed18fcbf5ac68d0f2539653c4213'[84 chars]b20'] != ['1bf0e644cef5e98d1a00d70d3f8a47f22f65ed58'[40 chars]b20']
+   FAIL: test_default_branches_run_in_repo_order_when_no_pr_waits (tests.test_local_ci.QueueTest)
+   AssertionError: Lists differ: ['398b4f93cb0a84b40387d4c2f59b7b7b4ec16284'[84 chars]1b4'] != ['604d289f1899b67ca21a42d98cd7e050590471b4'[84 chars]fb4']
+   FAIL: test_every_pr_runs_before_any_default_branch (tests.test_local_ci.QueueTest)
+   AssertionError: Lists differ: ['026fac2bcecdcf80c6c8fd5ede06c4cf27cc7afb'[128 chars]cff'] != ['7ccfd972a3d7bbc604b8f5be685ed6d61cf74306'[128 chars]bb9']
+   FAIL: test_tick_runs_prs_oldest_first_then_the_default_branch (tests.test_local_ci.QueueTest)
+   AssertionError: Lists differ: ['729cf80039e47e183a03ec183fd5456b7e820ca7'[128 chars]c34'] != ['0f75c7892c065943f266ae0ff8f811a4632ec085'[128 chars]ca7']
+   FAIL: test_the_order_function_the_replay_uses_is_the_ticks (tests.test_local_ci.SameFilesTest)
+   AssertionError: Lists differ: [('owner/app', None), ('owner/lib', None), ('owner/app',[35 chars], 1)] != [('owner/app', 2), ('owner/lib', 7), ('owner/app', 1), ([35 chars]one)]
+   FAIL: test_a_pr_that_keeps_moving_goes_behind_the_prs_this_tick_has_not_run (tests.test_local_ci.SupersededTest)
+   AssertionError: Lists differ: ['37655b6b59fba55d0a18a7a6206bf96c18578fc8'[128 chars]2cf'] != ['9c1f662059f4b860388b228be4d0fc913851f28a'[128 chars]fc8']
+   Ran 18 tests in 91.451s
+   FAILED (failures=8, errors=3)
+
+   The time limit and partial run tests, same old code:
+   python3 -m unittest tests.test_local_ci -k TimeLimitTest -k partial -k marker -k scratch_folder -k before_passes_said -k short_plain_line
+
+   FAIL: test_a_marker_that_is_not_a_small_plain_file_makes_the_pass_partial_and_is_not_believed (tests.test_local_ci.SameFilesTest) [a link]
+   AssertionError: 'partial run' not found in 'passed in 1s on testhost'
+   FAIL: test_a_marker_that_is_not_a_small_plain_file_makes_the_pass_partial_and_is_not_believed (tests.test_local_ci.SameFilesTest) [a folder]
+   AssertionError: 'partial run' not found in 'passed in 1s on testhost'
+   FAIL: test_a_marker_that_is_not_a_small_plain_file_makes_the_pass_partial_and_is_not_believed (tests.test_local_ci.SameFilesTest) [too big]
+   AssertionError: 'partial run' not found in 'passed in 2s on testhost'
+   FAIL: test_a_note_written_before_passes_said_what_they_covered_is_not_reused (tests.test_local_ci.SameFilesTest)
+   AssertionError: the merge commit not found in the runs that started : a note that does not say the run was full proves nothing
+   FAIL: test_a_partial_pass_is_marked_and_never_stands_in_for_the_same_files (tests.test_local_ci.SameFilesTest)
+   AssertionError: Regex didn't match: '^passed in \\d+s on testhost, partial run \\(docs tests only\\)$' not found in 'passed in 3s on testhost'
+   FAIL: test_a_partial_pass_that_scripts_ci_calls_safe_for_the_same_files_is_reused (tests.test_local_ci.SameFilesTest)
+   AssertionError: 'partial run (docs tests only)' not found in 'passed in 4s on testhost'
+   FAIL: test_a_pass_with_no_scratch_folder_to_put_a_marker_in_is_not_reused (tests.test_local_ci.SameFilesTest)
+   AssertionError: the merge commit not found in the runs that started : scripts/ci could not have said the run was partial
+   FAIL: test_what_a_partial_run_says_it_ran_reaches_the_status_as_one_short_plain_line (tests.test_local_ci.SameFilesTest)
+   AssertionError: 'partial run (docs tests only 000' not found in 'passed in 3s on testhost'
+   FAIL: test_a_default_branch_head_stopped_for_time_runs_again_too (tests.test_local_ci.TimeLimitTest)
+   AssertionError: Lists differ: ['pending', 'failure'] != ['pending', 'pending']
+   FAIL: test_a_run_stopped_for_time_is_not_a_failure_and_a_later_tick_runs_the_head_again (tests.test_local_ci.TimeLimitTest)
+   AssertionError: Lists differ: ['pending', 'failure'] != ['pending', 'pending']
+   FAIL: test_a_second_stop_in_a_row_is_a_failure_with_the_log (tests.test_local_ci.TimeLimitTest)
+   AssertionError: Lists differ: ['pending', 'failure'] != ['pending', 'pending', 'pending', 'failure']
+   FAIL: test_the_count_starts_again_after_a_verdict (tests.test_local_ci.TimeLimitTest)
+   AssertionError: 'failure' != 'success'
+   Ran 10 tests
+   FAILED (failures=12)
+
+   Two of those lines are shortened here: the originals printed the commit ids of the test's throwaway repo.
+
+2. The same tests with the change, and everything else: make test versions
+
+   kitgen: 29 generated files and 27 files with GENERATED blocks up to date
+   validate: 45 skills in 8 plugins, 200 script commands, 0 errors, 0 warnings
+   Ran 1901 tests
+   OK (skipped=28)
+   versions: 0 plugin(s) changed without a version bump
+
+3. replay.py on its sample day (replay.py sample), the order before (v3) against the order now (current).
+   Same arrivals and run times; only who goes first differs.
+
+   108 arrivals, 83 with a verdict under every scheduler shown; commit to verdict for those, in minutes, median / p90 / max
+   scheduler                                    all          PR heads    default branch   ran stopped reused never ran
+   v3                             5.4 / 23.7 / 137.2 7.6 / 32.2 / 137.2 1.4 / 10.1 / 14.5  373m       2     16        12
+   current                        5.7 / 19.1 / 74.8 7.4 / 20.4 / 74.8 1.8 / 11.4 / 61.9  323m       4     16        17

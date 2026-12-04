@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "goal": "Make a waiting pull request's local-ci check start sooner and stop a busy machine from posting a red status on a healthy commit, without letting anything go green that a full run would fail.",
+  "changed": [
+    "local-ci's tick runs open pull request heads before default branch heads. Pull requests keep their order and no run is stopped to let another in.",
+    "A run killed at the time limit leaves a pending status that says it was stopped for time and gives the machine's load, and the next tick runs that head again. A second stop in a row is a failure with the log.",
+    "A scripts/ci can say a run was partial by writing $LOCAL_CI_PARTIAL. The pass note records what a run covered, and a partial pass is not reused for a default branch head with the same files unless the marker says same-files: safe.",
+    "It falls short in one place: a repo whose scripts/ci already runs a partial suite is protected only once that scripts/ci writes the marker. local-ci cannot tell a partial run from a full one by itself."
+  ],
+  "claims": [
+    {
+      "claim": "A tick runs every waiting pull request head before any default branch head, keeps the order pull requests had, and never stops a started run to let a pull request in.",
+      "verdict": "VERIFIED",
+      "check": "the queue tests drive local_ci.py tick as a subprocess against a real git remote and a stub gh; 8 failed and 3 errored against the old code and all pass now",
+      "commit": "d30da3e",
+      "record": ".changes/2026-12-03-local-ci-pr-first-timeouts-partial/proof.txt",
+      "remaining": "Checked with a stub gh and two repos, not on the installed agent. How much sooner a pull request starts on a real day is not measured here: the replay shows the sample day only."
+    },
+    {
+      "claim": "A run stopped at the time limit posts no red status and runs again on the next tick; the second stop in a row is a failure with the log, and the head is not run a third time.",
+      "verdict": "VERIFIED",
+      "check": "4 time limit tests with a 1 second limit, on a pull request head and a default branch head, failed against the old code and pass now",
+      "commit": "8bcfd2b",
+      "record": ".changes/2026-12-03-local-ci-pr-first-timeouts-partial/proof.txt",
+      "remaining": "Not run with the real 30 minute limit or on a machine made busy on purpose. The retry does not wait for the machine to calm down, so two stops in a row during one long busy spell still end red."
+    },
+    {
+      "claim": "A pass that scripts/ci marks partial is never reused for a default branch head with the same files unless the marker says same-files: safe; a note with no coverage, an unsafe marker and a run with no scratch folder are not reused either.",
+      "verdict": "VERIFIED",
+      "check": "6 tests (a merge commit with the pull request head's tree; a link, a folder and an oversize file as the marker; an old note; no scratch folder) failed against the old code and pass now",
+      "commit": "de6bff6",
+      "record": ".changes/2026-12-03-local-ci-pr-first-timeouts-partial/proof.txt",
+      "remaining": "No real repo's scripts/ci writes the marker yet, so the contract has only been used by the tests."
+    },
+    {
+      "claim": "Nothing else in agent-kit broke.",
+      "verdict": "VERIFIED",
+      "check": "make test versions: 1901 tests pass, generated files current, validation clean",
+      "commit": "de6bff6",
+      "record": ".changes/2026-12-03-local-ci-pr-first-timeouts-partial/proof.txt",
+      "remaining": "The full run was before the rebase onto the main that added the commit lint. After the rebase, make check validate versions and the replay tests plus one test of each change were rerun and pass; the pull request's own CI runs the rest."
+    }
+  ],
+  "next": [
+    {
+      "item": "Have each watched repo whose scripts/ci runs a partial suite write $LOCAL_CI_PARTIAL, and decide per repo whether to add same-files: safe",
+      "source": "inferred: a follow-up this change created; SKILL.md, A run that covers less than everything",
+      "why_now": "Until the repo writes the marker its partial passes are still noted as full, so this change protects nothing there.",
+      "impact": "The repo's owner gets a full run on the default branch after a partial pull request run, or keeps the skip knowingly."
+    },
+    {
+      "item": "Hold a retry until the machine's load has dropped",
+      "source": "inferred: the retry runs on the next tick whatever the load",
+      "why_now": "Only if two stops in a row are seen during one busy spell; measure that first.",
+      "impact": "Fewer wasted full-limit runs, at the price of a verdict that waits on the machine."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.70.0"
+  }
+}
