@@ -4,12 +4,12 @@ description: Run a repo's CI on this machine instead of GitHub-hosted runners an
 license: MIT
 metadata:
   author: lyddonb
-  version: "0.3.0"
+  version: "0.4.0"
 ---
 
 # Local CI
 
-`scripts/local_ci.py` runs a repo's `scripts/ci` at a commit in a throwaway worktree and posts the result to GitHub as the commit status `local-ci`, which the PR's checks list shows. A red run on a PR also writes one PR comment with the end of the log, edited in place on later runs. A launchd agent ticks every two minutes and runs the default branch head and every open PR head that has no finished `local-ci` status yet, one at a time, in the order under **The queue**.
+`scripts/local_ci.py` runs a repo's `scripts/ci` at a commit in a throwaway worktree and posts the result to GitHub as the commit status `local-ci`, which the PR's checks list shows. A red run on a PR also writes one PR comment with the end of the log, edited in place on later runs. A launchd agent ticks every two minutes and runs every open PR head and the default branch head that has no finished `local-ci` status yet, one at a time, in the order under **The queue**.
 
 ## Move a repo to local CI
 
@@ -63,13 +63,40 @@ Install from a checkout that stays put (the plist records the script's path and 
 
 One job runs at a time on the machine. A tick reads the queue from GitHub again before each job, so a head pushed while it works takes its place in the same tick:
 
-1. The default branch head of every watched repo, in `--repo` order. A broken default branch is found before any PR spends the slot.
-2. Open PR heads, the oldest PR first (lowest number), repo by repo. A PR keeps its place when it is rebased, and no PR waits behind every PR opened after it. To run one PR now, use `run --pr N`: it goes next, whatever its number.
+1. Open PR heads, the oldest PR first (lowest number), repo by repo in `--repo` order. A PR keeps its place when it is rebased, and no PR waits behind every PR opened after it. To run one PR now, use `run --pr N`: it goes next, whatever its number.
+2. The default branch head of every watched repo, in `--repo` order, once no PR head waits. Someone waits on a PR's verdict; a default branch head mostly has the files of a PR head that already passed.
+
+- **A default branch head waits for every PR in line.** A merge with new files (its base had moved) is checked later than it used to be, and a head that is replaced by the next merge before its turn gets no verdict of its own: the newer head's run covers its files. To check a branch head now, use `run --branch NAME`.
+- **No run is stopped to let another in.** A PR that arrives while a default branch head runs goes next, after that run.
 
 - **A PR head that conflicts with its base is not run.** After the fetch, local_ci.py tries the merge with `git merge-tree` (git 2.38 or newer), not GitHub's `mergeable`, which is unknown for minutes after a push. A conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` and no run. That head is not looked at again; the rebased head runs. If git cannot try the merge, the head runs and a line says why.
-- **A default branch head whose files already passed is not run again.** When a PR that is up to date with its base merges, the merge commit has exactly the files of the PR head that just passed. local_ci.py remembers which commit passed for each tree. For a branch head it checks with git that the two commits have one tree, and with GitHub that the earlier commit's `local-ci` status is `success`. Then it posts `success` on the branch head with the description `same files as <sha>, which passed on <host>; not run again`, with no run and no test record. A merge whose base had moved has new files and runs. A PR head always runs, since a check can depend on the PR's commits. `run --branch NAME --force` runs the head whatever passed before.
+- **A default branch head whose files already passed is not run again.** When a PR that is up to date with its base merges, the merge commit has exactly the files of the PR head that just passed. local_ci.py remembers which commit passed for each tree. For a branch head it checks with git that the two commits have one tree, and with GitHub that the earlier commit's `local-ci` status is `success`. The earlier run must also have been a full one, or a partial one that `scripts/ci` called safe for the same files (see **A run that covers less than everything**). Then it posts `success` on the branch head with the description `same files as <sha>, which passed on <host>; not run again`, with no run and no test record. A merge whose base had moved has new files and runs. A PR head always runs, since a check can depend on the PR's commits. `run --branch NAME --force` runs the head whatever passed before.
 - **The tick gives up the slot after each job.** A `run` or `fallback` that is waiting goes next, after the job in progress. The tick then stops and the next tick goes on with the queue, so the slot can sit idle until that tick starts (at most one interval).
 - **A PR run whose PR gets a new head is stopped.** The remote is asked every 30 seconds. The old head's `pending` becomes the `error` status `stopped: the PR got a new head, which runs instead`, with no comment and no test record. In a tick, the new head runs in the same tick, after the PRs that tick has not run yet, so a PR that keeps moving cannot keep the slot from the others. A `run --pr N` that is stopped exits 1 and leaves the new head to the tick. A run on a branch (`run --branch`, the default branch head) always finishes: each of its verdicts says which commit broke the branch.
+
+- **A run stopped at the time limit has no verdict.** A run that reaches `--timeout` (30 minutes unless the agent was installed with another) is killed, and its status stays `pending` with the description `stopped for time after 30m00s on <host> (load 85 on 10 cores): no verdict, runs again while it is the head (run 1 of 2)`. The load is the machine's one-minute load average when the run was stopped: far above the core count means the machine was busy, not that the tests hang. The next tick runs that head again, in its usual place in the queue. A second stop in a row is the `failure` status `timed out after 30m00s on <host> in 2 runs in a row; not run again`, with the log in the PR comment, and that head is not run a third time. One retry is the limit because each stopped run holds the slot for the whole time limit while every other commit waits, and a test that really hangs has to turn red. The count starts again after any verdict, so `--force` on a head that went red this way gets two runs.
+
+## A run that covers less than everything
+
+A `scripts/ci` may run less than its whole suite for some changes (only the tests that read docs, for a change to docs alone). local-ci cannot tell that from the exit code, so `scripts/ci` has to say so. Each run gets `$LOCAL_CI_PARTIAL`, a path in the same scratch folder as `$LOCAL_CI_RECORD`, where no file exists when the run starts.
+
+- **A full run writes nothing there.** That is every `scripts/ci` written before this variable existed.
+- **A run that skips anything writes the file before it exits 0.** The first line says what it ran in a few words:
+
+  ```bash
+  if [ -n "${LOCAL_CI_PARTIAL:-}" ]; then echo "docs tests only" > "$LOCAL_CI_PARTIAL"; fi
+  ```
+
+  The status then reads `passed in 12s on <host>, partial run (docs tests only)`, and that pass is never reused for a default branch head with the same files: the merge commit runs, and on the default branch a `scripts/ci` that decides by the diff against its base finds none and runs everything.
+- **`same-files: safe` on a line of its own, after the first, lets the pass be reused.** Write it only when the reason the partial run was enough holds for any commit with exactly these files, the merge commit on the default branch included. "This change touches only docs, and the commit under it passed in full" is such a reason only if you accept that the full suite then never runs on those files. When unsure, leave the line out: the cost is one run on the default branch.
+
+  ```bash
+  printf 'docs tests only\nsame-files: safe\n' > "$LOCAL_CI_PARTIAL"
+  ```
+
+- When `$LOCAL_CI_PARTIAL` is not set (a run by hand, or a run whose scratch folder could not be made), write nothing. A pass with no scratch folder is not reused either.
+- The file is the checked commit's own output, so it can only make local-ci more careful, apart from that one line. A marker that is a link, not a regular file, or over 4096 bytes counts as a partial run with no `same-files: safe`, and the run prints why. Only a passing run's marker is read.
+- A partial pass is still a green `local-ci` status on the PR. Whether a partial run is enough for a change is the repo's decision, made in its `scripts/ci`.
 
 ## When commits wait too long
 
@@ -81,7 +108,7 @@ python3 <this skill's folder>/scripts/replay.py replay day.json
 python3 <this skill's folder>/scripts/replay.py replay day.json --scheduler current --scheduler current+interval=60 --scheduler current+run_time_pct=50
 ```
 
-- `v1` and `v2` are the queues of earlier versions and `current` is this version, using `local_ci.py`'s own ordering function. `+key=value` changes one thing: `interval`, `reuse_trees`, `workers`, `per_repo`, `run_time_pct`.
+- `v1`, `v2` and `v3` are the queues of earlier versions (`v3` ran default branch heads before PR heads) and `current` is this version, using `local_ci.py`'s own ordering function. `+key=value` changes one thing: `interval`, `reuse_trees`, `workers`, `per_repo`, `run_time_pct`.
 - Read the run time first. If `scripts/ci` takes far longer under the agent than when you run it yourself, the agent's priority or other load on the machine is the limit, and no queue order fixes that.
 - More than one run at once helps only when two runs together finish sooner than one after the other. A test suite that already uses every core does not. Time two at once on the machine and pass the result as `--pair-rate` before you believe a `workers=2` row.
 - The replay leaves out commits that were replaced before they ran, and treats a `run` typed by hand as if the tick had found the commit, so its `v1` row comes out shorter than the day really was. Compare rows with each other, not with the clock.
@@ -92,9 +119,11 @@ python3 <this skill's folder>/scripts/replay.py replay day.json --scheduler curr
 - After pushing, run it now rather than waiting for the tick: `local_ci.py run --repo OWNER/NAME=CHECKOUT --pr N`. It exits 0 only when the head's verdict is `success`, whether it ran it or found it. A verdict that is already there is reported at once. Otherwise it waits for the job in progress on this machine and runs next, ahead of the rest of the tick's queue.
 - A PR is green only when its head sha has a `success` `local-ci` status. No status means the machine was off or asleep: run it yourself. Never read a missing status as passing.
 - It tests the PR head, not the merge with the base. Rebase a PR that sits behind a base change before trusting a green.
+- `pending` with `stopped for time` means the run was killed at the time limit and the head runs again on the next tick. Wait for it, or free the machine up first. It is not a pass and not a failure.
 - `error` means the commit has no verdict: the run never started (no `scripts/ci` at that commit, a failed checkout, a PR head that conflicts with its base) or was stopped because the PR got a new head. It stays until a new commit or `--force`.
 - A conflicted PR: rebase it or merge the base in, and push. `run --pr N` refuses a conflicted head the same way the tick does and exits 1. `run --pr N --force` skips the conflict check and runs the head as it is; that is also how to rerun a head whose conflict went away because the base changed.
-- Red: read the PR comment or the run's log, reproduce with `./scripts/ci`, and fix the cause. `--force` reruns a sha that already has a verdict; use it only after fixing something outside the repo (a tool, the machine) or to run a conflicted head on purpose, never to fish for green.
+- A `success` whose description ends in `partial run (...)` passed only what `scripts/ci` chose to run for that change.
+- Red: read the PR comment or the run's log, reproduce with `./scripts/ci`, and fix the cause. `timed out ... in 2 runs in a row` means the run was killed at the time limit twice: the log's last lines show where it was, and the status before it shows the machine's load. `--force` reruns a sha that already has a verdict; use it only after fixing something outside the repo (a tool, the machine) or to run a conflicted head on purpose, never to fish for green.
 
 ## When GitHub doesn't start a job that stays on Actions
 
