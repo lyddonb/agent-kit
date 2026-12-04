@@ -1,0 +1,19 @@
+$ context_audit.py inventory .
+repo	load	files	bytes	tokens	claims
+demo	always	1	40	10	2
+demo	invoke	1	57	14	2
+skill descriptions (always loaded once installed): 8 bytes, 2 tokens
+$ context_audit.py claims AGENTS.md
+{"file": "AGENTS.md", "line": 1, "kind": "sentence", "text": "Run make check."}
+{"file": "AGENTS.md", "line": 2, "kind": "sentence", "text": "Never push to main."}
+$ context_audit.py decide prereg.json scores.csv
+drop A: median 8 vs C 7, needs a lead of 2
+exit 1
+$ context_audit.py due .
+due	demo	no .agents/context-audit.json
+exit 1
+$ context_audit.py stamp . --date 2026-12-03
+exit 0
+$ context_audit.py due . --today 2026-12-04
+ok	demo	audited 2026-12-03
+exit 0

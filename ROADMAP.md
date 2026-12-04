@@ -808,6 +808,7 @@ anything changes. Full analysis: the Agent Kit project's `plans/context-clutter.
 |---|---|---|
 | Knowledge base lookup only behind a passing eval, by id not similarity | R42 (done 2026-11-26: step 4 removed) | R16 depends on it |
 | Ablate beau-mode's always-on load | R43 | Feeds R25's cuts |
+| A repeatable context audit: text to checks, then ablation | R62 | Runs R25's method; R63 schedules it |
 | The curator learns from PR trails, not docs | A line here until lyddonb/curator is in the workspace | curator's roadmap (knowledge factory K2) |
 | Rejections and flags name what misled the agent | R23 (edited in place) | agent-ledger's `rejection` type |
 
@@ -815,6 +816,18 @@ Both evals need a judge model. Beau allowed one for these two only (H17, 2026-11
 `cli:cursor-agent:gpt-5.6-sol-high`, run through R11.
 
 ## P1
+
+### R62. A repeatable context audit
+**Done 2026-12-03** in the `context-audit` skill (this entry's pull request). The skill
+inventories a repo's agent-facing text by how it loads, counts which files agents actually open
+from Claude Code transcripts, sorts claims into restates, enforced, enforceable, dup and judgment,
+sends the enforceable ones through **correct**, and keeps judgment text only when a blinded
+ablation with a committed pre-registration says it earns its place (`context_audit.py decide`).
+`stamp` and `due` record an audit and say when the next one is due. It is R25's method as a skill,
+extended from bstack's skills to every AGENTS.md, rule and spec doc.
+**Still open:** `reads` covers Claude Code only (no Cursor or Codex transcripts, no Grep hits).
+The first harness-wide audit's results and plans live outside this repo; the cuts it proposes for
+this repo arrive as their own entries.
 
 ### R42. Knowledge base lookup only behind a passing eval
 **Done 2026-11-26** in bstack 0.50.0 (pull request 132). Step 4 is removed. With the KB MCP server installed as it is,
@@ -1056,6 +1069,7 @@ because disasters are too rare to measure.
 | Three-option proposals inside the other roles' limits | R55 | Reads the CFO's and the Quality Director's summaries |
 | Structure sensors | R56 | None |
 | Sources loaded by id, and a monthly reading pass | R57 | The rule R42 set |
+| The daily survey says when a repo is due for a context audit | R63 | R62's `due` |
 
 **How to work these.** The role never changes code, CI, config or infrastructure. A fix is a
 question for Beau. When he accepts one, the role opens a docs-only pull request that adds an
@@ -1153,6 +1167,24 @@ them, so the way in is a commit that already has write access. The risk is low a
 keeps running as it is.
 **Prioritize when:** the next change to `weekly-claude-code.sh`, or before a books repo takes
 commits from anyone or anything other than its owner's own sessions, whichever comes first.
+
+### R63. The daily survey says when a repo is due for a context audit
+**What:** `arch.py survey` runs `context_audit.py due` on every active project's checkouts and
+writes one observation per repo. A repo due for an audit (no record, a record older than 90
+days, or always-loaded or invoked text grown more than 20% since) becomes a question in the
+weekly brief that names the repo and why, never a risk, and never an action: the audit runs as
+the `context-audit` skill in the owning repo, in a session Beau starts. Text is no structure, so
+the Lanes paragraph gains one line: the role raises that an audit is due; the audit and its edits
+belong to the owning repo.
+**Where:** the R54 script and its tests, `references/survey.md`.
+**Depends on:** R54 (done) and R62 (done).
+**Playbook:** Feature.
+**Done when:** on fixture checkouts with one repo never audited, one audited last week and one
+whose AGENTS.md doubled since, the survey writes exactly two due observations, and a second run
+the same day adds nothing.
+**Why not done:** asked for on 2026-12-03 with R62; it is a new sensor, so it is its own pull request.
+**Prioritize when:** now (Beau asked for it, 2026-12-03). Unlike R56's sensors it reads a script's
+exit code, not prose, so the noise argument that holds R56 does not apply.
 
 ## P2
 

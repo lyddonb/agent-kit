@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "goal": "Make the audit of agent-facing text repeatable: measure what loads and what agents open, send mechanical rules to checks, keep the rest only if a pre-registered blinded ablation says it earns its context, and say when a repo is due for the next audit.",
+  "changed": [
+    "plugins/bstack/skills/context-audit/: the skill, its ablation protocol, and context_audit.py with inventory, claims, reads, decide, stamp and due.",
+    "tests/test_context_audit.py: 18 tests.",
+    "ROADMAP.md: R62 (this skill) and R63 (the Head of Architecture's daily survey runs due).",
+    "kit.yaml, changes.yaml and generated files: bstack 0.69.0."
+  ],
+  "claims": [
+    {
+      "claim": "inventory, claims, reads, decide, stamp and due do what the skill says, including the read-matching edge cases and the rule-before-scores order in decide.",
+      "verdict": "VERIFIED",
+      "check": "python3 -m unittest -v tests.test_context_audit: 18 tests pass",
+      "commit": "340ec75",
+      "record": ".changes/2026-12-03-context-audit/tests.txt",
+      "remaining": "Read matching is tested on synthetic transcripts in Claude Code's format; other tools' transcripts are not read at all."
+    },
+    {
+      "claim": "Every command in SKILL.md and references/ablation.md works as written from a fresh repo, with the exit codes the skill states.",
+      "verdict": "VERIFIED",
+      "check": "the commands run in a scratch git repo: inventory, claims, decide (drop, exit 1), due (no record, exit 1), stamp, due (ok, exit 0)",
+      "commit": "340ec75",
+      "record": ".changes/2026-12-03-context-audit/commands.txt",
+      "remaining": "reads was run on real transcripts by hand (see the next claim), not in this record, because its output names local files."
+    },
+    {
+      "claim": "reads counts the files a real session opened and nothing it only listed.",
+      "verdict": "VERIFIED",
+      "check": "run on the transcript of the session that built this skill and on its four subagents' transcripts: it listed exactly the kit files those sessions read, the skills they loaded, and none they only listed or staged",
+      "commit": "340ec75",
+      "record": "https://github.com/lyddonb/agent-kit/pull/185",
+      "remaining": "Grep hits, paths built from shell variables set in an earlier command, and Cursor, Codex and pi transcripts are not counted."
+    },
+    {
+      "claim": "The full suite passes with this change.",
+      "verdict": "VERIFIED",
+      "check": "the PR's validate check ran make check, validate.py, make versions and the recorded unit suite (1905 tests) green on the same skill files over the previous base",
+      "commit": "340ec75",
+      "record": "https://github.com/lyddonb/agent-kit/pull/185",
+      "remaining": "A local full run on a loaded machine was killed by a SIGTERM from outside the suite after 3 tests; no test kills by name, a second local run passed every test it reached (159) and was stopped by hand. The source of the first SIGTERM is not known. The PR's validate check reruns the suite on the new base."
+    }
+  ],
+  "next": [
+    {
+      "item": "R63: the daily survey runs due and raises a question when a repo is due",
+      "source": "ROADMAP.md R63",
+      "why_now": "Without it nothing schedules the next audit; Beau asked for the Head of Architecture to make sure it happens.",
+      "impact": "Beau sees in the weekly architecture brief which repo's agent text is due for an audit, and why."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack@0.69.0"
+  }
+}
