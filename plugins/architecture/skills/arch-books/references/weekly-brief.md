@@ -53,7 +53,7 @@ A summary BOOKS --json --base origin/main > SCRATCH/summary.json
 
 `SCRATCH` is a new folder outside every repo (`mktemp -d`). This is the only source of numbers. If it exits non-zero, do not write a brief: report the exact message and stop.
 
-Find the newest date in `observations.latest`. That is how old the newest survey row is. The survey writes a row only when a fact changes, so a quiet week looks the same as a week where the daily job did not run. If the newest row is more than two days before today (UTC), either nothing changed or the daily job did not run, and the books cannot tell which. The headline says so in those words, with that date, before anything else, and asks the owner to run the job's `--status` on the Mac. Never write that the job has not run.
+Find the newest date in `observations.latest`. That is how old the newest survey row is. The survey writes a row only when a fact changes, so a quiet week looks the same as a week where the daily job did not run, or ran and failed. If the newest row is more than two days before today (UTC), either nothing changed or the daily job did not run or failed, and the books cannot tell which. The headline says so in those words, with that date, before anything else, and asks the owner to run the job's `--status` on the Mac. Never write that the job has not run or has failed.
 
 ## 4. Write the brief
 

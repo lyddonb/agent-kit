@@ -412,14 +412,14 @@ run_job() {
   local code=0
   if [ "$DRY_RUN" = 1 ]; then
     bg "${PY[@]}" "$ARCH_PY" "${SURVEY[@]}" --dry-run >"$W/survey.out" 2>"$W/survey.err" || code=$?
-    [ "$code" = 0 ] || finish failed "survey exited $code"
+    [ "$code" = 0 ] || finish failed "survey exited $code on $BRANCH"
     report_survey
     run_check
     finish dry-run "would add $OBS observations, $RISKS risks, $QS questions to $BRANCH; nothing pushed, no pull request opened"
   fi
 
   bg "${PY[@]}" "$ARCH_PY" "${SURVEY[@]}" >"$W/survey.out" 2>"$W/survey.err" || code=$?
-  [ "$code" = 0 ] || finish failed "survey exited $code"
+  [ "$code" = 0 ] || finish failed "survey exited $code on $BRANCH"
   report_survey
   run_check
 

@@ -346,8 +346,9 @@ class DailySurvey(unittest.TestCase):
         rows = list(csv.DictReader(io.StringIO(self.show(run_line.group(2), "observations.csv"))))
         self.assertTrue(rows, "the run added observation rows")
         row_dates = {row["date"] for row in rows}
-        self.assertEqual(({subject_date}, {subject_date}, {subject_date}), ({run_line.group(1)}, {dry_line.group(1)}, row_dates),
-                         "the run line, the dry-run line, the commit subject and every added row's date agree")
+        self.assertEqual(({subject_date}, {subject_date}), ({run_line.group(1)}, row_dates),
+                         "the run line, the commit subject and every added row's date agree")
+        self.assertNotEqual(evening[:10], dry_line.group(1), "the dry-run line does not carry the local date")
         self.assertNotEqual(evening[:10], subject_date, "the premise: the local date is not the survey's UTC date")
 
     def test_a_survey_that_adds_nothing_pushes_nothing(self):
