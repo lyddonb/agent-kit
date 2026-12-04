@@ -160,6 +160,9 @@ class LifecycleTests(Case):
             problems = [line for line in out.splitlines() if line.startswith("risks.csv:")]
             self.assertEqual(len(problems), 1, f"{event} from {state} fails for one reason only:\n{out}")
             self.assertIn(f"illegal move: {event} from {state}", problems[0], f"{event} from {state} names the move")
+            legal = ", ".join(e for e in arch.EVENTS if (state, e) in arch.TRANSITIONS)
+            self.assertIn(f"from {state} the legal events are {legal}", problems[0],
+                          f"{event} from {state} names the events that state allows")
 
     def test_every_legal_pair_passes(self):
         for (state, event), target in arch.TRANSITIONS.items():
@@ -457,6 +460,8 @@ class AppendOnlyTests(Case):
         path.write_text(path.read_text().replace("seen in review", "seen in reviev", 1))
         out = self.assertProblem(books, "a past row was edited or deleted", "one character edited", "--base", "HEAD")
         self.assertIn("risks.csv:2:", out, "it names the edited row's line")
+        self.assertIn("restore it as it is at HEAD and record the change as a new row", out,
+                      "the message says how to fix an edited row")
 
     def test_deleting_a_past_row_fails(self):
         books = self.committed()

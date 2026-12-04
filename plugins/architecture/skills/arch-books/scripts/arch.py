@@ -339,7 +339,8 @@ def fold(rows: list[Row], rubric: dict, view: BaseView | None = None) -> tuple[d
         current = states.get(risk_id, UNSEEN)
         moved = TRANSITIONS.get((current, event))
         if moved is None:
-            report(f"illegal move: {event} from {current}")
+            legal = ", ".join(e for e in EVENTS if (current, e) in TRANSITIONS)
+            report(f"illegal move: {event} from {current}; from {current} the legal events are {legal}")
         if known is None and event == "observe":
             component, failure_mode = cells["component"], cells["failure_mode"]
         elif known is not None:
@@ -1002,7 +1003,7 @@ def append_only_problems(ref: str, name: str, base_data: bytes | None, current: 
     old, new = _lines(base_data or b""), _lines(current)
     for index, line in enumerate(old):
         if index >= len(new) or new[index] != line:
-            yield Problem(name, index + 1, f"a past row was edited or deleted (line {index + 1} differs from {ref})")
+            yield Problem(name, index + 1, f"a past row was edited or deleted (line {index + 1} differs from {ref}); restore it as it is at {ref} and record the change as a new row")
             return
 
 
