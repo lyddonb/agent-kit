@@ -38,10 +38,16 @@
       "check": "make test versions: 1901 tests pass, generated files current, validation clean",
       "commit": "de6bff6",
       "record": ".changes/2026-12-03-local-ci-pr-first-timeouts-partial/proof.txt",
-      "remaining": "The full run was before the rebase onto the main that added the commit lint. After the rebase, make check validate versions and the replay tests plus one test of each change were rerun and pass; the pull request's own CI runs the rest."
+      "remaining": "The full run was before the rebase onto the main that added the commit lint. After the rebase, make check validate versions, the replay tests, one test of each change and the four test files that arrived from main were rerun and pass; the pull request's own CI runs the rest."
     }
   ],
   "next": [
+    {
+      "item": "Post a default branch head's same-files verdict before the pull request runs, not after them",
+      "source": "inferred: found in review of this change; SKILL.md, The queue",
+      "why_now": "The verdict needs no run, yet it now waits for every pull request in line. A scripts/ci that asks whether the base passed gets no answer meanwhile and runs everything.",
+      "impact": "A pull request cut from a fresh merge commit sees its base as passed within one tick, so a repo's partial-run shortcut keeps working while the queue is busy."
+    },
     {
       "item": "Have each watched repo whose scripts/ci runs a partial suite write $LOCAL_CI_PARTIAL, and decide per repo whether to add same-files: safe",
       "source": "inferred: a follow-up this change created; SKILL.md, A run that covers less than everything",
