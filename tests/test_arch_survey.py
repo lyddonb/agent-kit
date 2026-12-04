@@ -3,9 +3,11 @@ import contextlib
 import datetime
 import errno
 import hashlib
+import ast
 import importlib.util
 import io
 import os
+import pty
 import plistlib
 import random
 import shutil
@@ -1359,7 +1361,52 @@ class NoProcessTests(Case):
         script.chmod(0o755)
         return script, marker
 
-    def test_a_full_survey_starts_no_process(self):
+    PROCESS_STARTERS = (
+        [f"subprocess.{name}" for name in ("run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")]
+        + [f"os.{name}" for name in dir(os) if name.startswith(("spawn", "exec"))]
+        + [f"os.{name}" for name in ("system", "popen", "posix_spawn", "posix_spawnp", "fork", "forkpty", "startfile") if hasattr(os, name)]
+        + ["pty.spawn"])
+    PROCESS_FUNCTIONS = {name.split(".")[1] for name in PROCESS_STARTERS if name.startswith("os.")}
+    PROCESS_ALLOWED_IN = {"_git", "run_due"}
+    FORBIDDEN_MODULES = {"ctypes", "socket", "urllib", "http", "multiprocessing", "pty", "importlib"}
+
+    def test_the_guard_refuses_every_way_the_standard_library_starts_a_process(self):
+        for name in ("subprocess.run", "subprocess.Popen", "os.system", "os.popen", "os.fork", "os.execv", "os.spawnv",
+                     "os.posix_spawn", "os.forkpty", "pty.spawn"):
+            self.assertIn(name, self.PROCESS_STARTERS, f"{name} is refused while the survey runs")
+
+    def test_arch_py_names_a_process_function_only_inside_the_two_functions_that_may_start_one(self):
+        tree = ast.parse(SCRIPT.read_text())
+        found = {}
+
+        def walk(node, owner):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                owner = node.name
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                root, attr = node.value.id, node.attr
+                if root == "subprocess" or (root == "os" and attr in self.PROCESS_FUNCTIONS) or (root == "pty"):
+                    found.setdefault(owner, []).append(f"{root}.{attr}")
+            if isinstance(node, ast.Name) and node.id in ("subprocess", "pty") and not isinstance(node.ctx, ast.Load):
+                found.setdefault(owner, []).append(node.id)
+            for child in ast.iter_child_nodes(node):
+                walk(child, owner)
+
+        walk(tree, None)
+        self.assertEqual(set(found) - self.PROCESS_ALLOWED_IN, set(), f"a process function is named outside the allow-list: {found}")
+        self.assertIn("_git", found, "the check does find the git helper that check and summary --base use")
+        self.assertIn("run_due", found, "and the one function of the context-audit sensor")
+        imported = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imported |= {alias.name.split(".")[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module.split(".")[0])
+            elif isinstance(node, ast.Name) and node.id in ("__import__", "eval", "exec"):
+                imported.add(node.id)
+        self.assertEqual(imported & (self.FORBIDDEN_MODULES | {"__import__", "eval", "exec"}), set(),
+                         "no module that opens a socket, loads native code or starts workers, and no dynamic import")
+
+    def test_a_survey_without_context_audit_starts_no_process_with_liveness_and_the_heartbeat_on(self):
         world = self.world(projects=PROJECTS)
         write_plist(world.agents, "stray.plist", "com.example.stray", Program="/bin/stray", RunAtLoad=True)
         write_task(world.tasks, "a-task")
@@ -1372,8 +1419,9 @@ class NoProcessTests(Case):
 
         listing = world.root / "launchctl.txt"
         listing.write_text(launchctl_list(("-", "1", "com.example.stray")))
-        with mock.patch("subprocess.run", refuse), mock.patch("subprocess.Popen", refuse), \
-                mock.patch("os.system", refuse), mock.patch("os.popen", refuse):
+        with contextlib.ExitStack() as refused:
+            for target in self.PROCESS_STARTERS:
+                refused.enter_context(mock.patch(target, refuse))
             code, out, err = world.survey()
             (world.books / "systems.yaml").write_text(systems_text(("one", ["launchd:com.example.stray"], None)))
             live_code, live_out, live_err = world.survey("--sensors", "schedule,activity,liveness", "--launchd-list", str(listing), "--heartbeat")
