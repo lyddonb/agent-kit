@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "goal": "Let the Head of Architecture's survey say when a scheduled job a component claims is failing, not loaded or quiet, and let a brief tell a week with no change from a daily job that stopped.",
+  "changed": [
+    "arch.py: the sensors are a registry. survey --sensors LIST picks which run; the default stays schedule,activity, and context-audit still runs only with --context-audit.",
+    "arch.py: a liveness sensor reads the saved text of launchctl list (--launchd-list FILE) and each claimed job's log time, and writes ok, failing, not-loaded, quiet or unread per job. --heartbeat adds one survey row per UTC day, and summary --json reports its date.",
+    "arch.py: failing opens a job-failing risk and not-loaded or quiet a job-stopped risk, one per component, only when the rubric has that failure mode. A component may set quiet_after_days, 1 to 60.",
+    "daily-survey.sh: --sensors LIST is stored at --install and checked by arch.py's own parser. With liveness the job runs launchctl list once and fails unless the list shows its own agent.",
+    "architecture 0.6.0, bstack 0.69.3, and R54's status line."
+  ],
+  "claims": [
+    {
+      "claim": "A survey with no --sensors writes the same bytes as before this change, with and without --context-audit.",
+      "verdict": "VERIFIED",
+      "check": "DefaultSensorsTests and ContextAuditKeptTests compare books files, the report and the questions against bytes captured from main's arch.py on the same fixtures; both pass in the 228-test run",
+      "commit": "50f8f17",
+      "record": ".changes/2026-12-03-arch-liveness/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "The installed daily job behaves as before until it is reinstalled with --sensors: it never runs launchctl list.",
+      "verdict": "VERIFIED",
+      "check": "the job tests run the script with a stub launchctl that records every call; a run without --sensors records none, and the 72 job tests pass under macOS /bin/bash",
+      "commit": "50f8f17",
+      "record": ".changes/2026-12-03-arch-liveness/tests.txt",
+      "remaining": "Checked against a fixture remote and a stub launchctl, not the installed agent."
+    },
+    {
+      "claim": "The liveness sensor names a failing, not-loaded or quiet job, opens at most one risk per component and failure mode, and a second survey of an unchanged system adds no row beyond the day's heartbeat.",
+      "verdict": "VERIFIED",
+      "check": "LivenessTests and LivenessPropertyTests on fixture books and fixture launchd lists, in the 228-test run",
+      "commit": "50f8f17",
+      "record": ".changes/2026-12-03-arch-liveness/tests.txt",
+      "remaining": "No real books have run with the sensor on. That waits for the books' pinned kit commit to move."
+    },
+    {
+      "claim": "arch.py starts no process for the schedule, activity and liveness sensors, and the job touches no launchd job but its own.",
+      "verdict": "UNCHECKED",
+      "check": "NoProcessTests patches every process starter and reads the source's syntax tree; ScriptText reads the script's text. Both are checks of the text, and a split-quoted command would pass the script check",
+      "commit": "50f8f17",
+      "record": ".changes/2026-12-03-arch-liveness/tests.txt",
+      "remaining": "A text check is not a proof. A review reads any later launchctl line."
+    },
+    {
+      "claim": "check, summary and risk still run on Python 3.10.",
+      "verdict": "UNCHECKED",
+      "check": "check and summary were run by hand under 3.10 on fixture books. One control-character test in tests.test_arch_register fails under 3.10 on this branch, and two fail on main, where csv words a NUL error differently",
+      "commit": "50f8f17",
+      "record": "",
+      "remaining": "Find why the register tests fail under 3.10 on main."
+    }
+  ],
+  "next": [
+    {
+      "item": "Move the books' pinned kit commit, then add rubric rows and turn the sensor on",
+      "source": "ROADMAP.md R54, the third charter",
+      "why_now": "An older arch.py check rejects liveness rows, so the pin moves first.",
+      "impact": "The weekly brief can say the daily job stopped, with the date it last ran."
+    },
+    {
+      "item": "The dependency-pin sensor",
+      "source": "ROADMAP.md R54, the third charter",
+      "why_now": "It is the last of R54's four sensors and plugs into the registry this change adds.",
+      "impact": "A floating action or an unlocked dependency in a project becomes a risk in the register."
+    }
+  ],
+  "release": {
+    "note": "The architecture survey gains an opt-in liveness sensor: it reports a claimed scheduled job that is failing, not loaded or quiet, and a daily heartbeat row lets a brief tell a quiet week from a daily job that stopped. Sensors are chosen with --sensors; the default is unchanged."
+  }
+}
