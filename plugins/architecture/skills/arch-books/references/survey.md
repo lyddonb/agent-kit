@@ -1,6 +1,6 @@
 # Survey: formats and rules
 
-`arch.py survey` reads a launchd folder, a scheduled-tasks folder, a projects file and the text files inside each project's `.git` folder. It needs no model and no network. Without `--context-audit` it starts no process at all: it never runs `git`, so a clone's own config cannot make it run a program. With it, one sensor runs a script that runs `git`; [The context-audit sensor](#the-context-audit-sensor) says how that is held in.
+`arch.py survey` reads a launchd folder, a scheduled-tasks folder, a projects file and the text files inside each project's `.git` folder. It needs no model and no network. Without `--context-audit` it starts no process at all, whatever `--sensors` names: it never runs `git` or `launchctl`, so a clone's own config cannot make it run a program. With it, one sensor runs a script that runs `git`; [The context-audit sensor](#the-context-audit-sensor) says how that is held in.
 
 ```sh
 uv run --python 3.12 scripts/arch.py survey BOOKS --projects FILE --owner LOGIN \
@@ -9,7 +9,7 @@ uv run --python 3.12 scripts/arch.py survey BOOKS --projects FILE --owner LOGIN 
 
 `--launch-agents` defaults to `HOME/Library/LaunchAgents`, `--tasks-dir` to `HOME/.claude/scheduled-tasks` and `--home` to the current user's home. A missing folder exits 2. `--window-days` is 1 to 60. `--context-audit` is the path of the context-audit skill's `context_audit.py`; a path that is not a file exits 2. Without it the `context-audit` sensor does not run.
 
-`--sensors` is a comma-separated list of the sensors to run. The names are `schedule`, `activity` and `liveness`, and the default is `schedule,activity`, which is what the survey always did: `liveness` runs only when you name it. `--launchd-list` and `--heartbeat` need `liveness` and exit 2 without it. `context-audit` is not a name here: it runs when and only when `--context-audit SCRIPT` is given, with or without `--sensors`, and `--sensors context-audit` exits 2. An unknown name, an empty list, an empty item or a name given twice exits 2. A sensor that is off reads none of its inputs: `--sensors activity` needs no launchd folder. Each sensor is one entry in a registry in `arch.py` (its name, its facts, the function that produces its observations and the risk it can open), so a new sensor adds one entry.
+`--sensors` is a comma-separated list of the sensors to run. The names are `schedule`, `activity` and `liveness`, and the default is `schedule,activity`, which is what the survey always did: `liveness` runs only when you name it. `--launchd-list` and `--heartbeat` need `liveness` and exit 2 without it. `context-audit` is not a name here: it runs when and only when `--context-audit SCRIPT` is given, with or without `--sensors`, and `--sensors context-audit` exits 2. An unknown name, an empty list, an empty item or a name given twice exits 2. A sensor that is off reads none of its inputs: `--sensors activity` needs no launchd folder. Each sensor is one entry in a registry in `arch.py`: its name, report heading, facts, the function that produces its observations and its skips, the risk it can open and the question it can ask. The report, the sweep, the counts in `summary`, `check` and the questions all read that registry. A sensor that needs an input of its own (the launchd list, the heartbeat, the audit script) also adds that input to the command line.
 
 ## systems.yaml
 
@@ -30,7 +30,7 @@ ignore: [launchd:com.vendor.updater, "launchd:com.vendor.*"]
 
 - A job key is `<kind>:<label>`. Kinds are `launchd`, `runner` (a launchd plist whose label starts with `actions.runner.`) and `task` (a scheduled-task folder name that holds a `SKILL.md`).
 - `state` is `proposed` or `confirmed`. Both count as listed.
-- `quiet_after_days` is optional: a whole number from 1 to 60 (not `1.0`, not `true`, not text). One value covers every job the component claims. The liveness sensor calls a job `quiet` when its newest log is older than that many days. A component without it never has a `quiet` job.
+- `quiet_after_days` is optional: a whole number from 1 to 60 (not `1.0`, not `true`, not text). One value covers every job the component claims. The liveness sensor calls a job `quiet` when its newest log is older than that many days. The log time is the newest write to the job's stdout or stderr file, so a job that logs only when something goes wrong can read `quiet` while it is healthy: set the value with that in mind. A component without it never has a `quiet` job.
 - `ignore` marks jobs that are known and not yours. An entry matches exactly, or as a prefix when it ends in `*`.
 - `components` may be `{}`. `ignore` may be absent. A job key belongs to one component. Unknown keys are problems.
 - `version` must be the integer `1`; `1.0` and `true` are problems.
@@ -61,30 +61,34 @@ A plist that does not parse, or whose label fails the cell text rules, is over 2
 
 ## Liveness
 
-The `liveness` sensor judges each job a component claims: a `launchd:` or `runner:` key, never a `task:` key, and never an unlisted or ignored job. Its detail is `exit=<integer or none>; running=<yes, no or unread>; loaded=<yes, no or unread>; last_output=<UTC date or none>`.
+The `liveness` sensor judges each job a component claims: a `launchd:` or `runner:` key, never a `task:` key, and never an unlisted or ignored job. It judges this user's launch agents on this machine. A claimed job that is a system daemon, or that runs on another machine, has no plist in the launch-agents folder and no line in the list, and reads `unread`. Its detail is `exit=<integer or none>; running=<yes, no or unread>; loaded=<yes, no or unread>; last_output=<UTC date or none>`.
 
 It reads two things, both as files, and starts no process.
 
-- **`--launchd-list FILE`**: the text of `launchctl list`, saved by the caller. `arch.py` never runs `launchctl`. Three tab-separated columns: pid (`-` when the job is not running), the last exit status (an integer, which may be negative) and the label, after a header line. The file must be a regular file of at most 1 MB, not a symlink, and start with the header line `launchctl list` prints (`PID`, `Status`, `Label`, tab-separated), or the survey exits 2. So an empty or cut-off file is refused and can never read every job as not loaded. A line counts only when its label equals a claimed job's label exactly and it has exactly those three well-formed columns. Every other line is dropped at once and never reaches a row, the report or an error. When a label repeats, the first good line wins. Without the flag, `loaded` and `running` are `unread` and `exit` is `none`.
-- **The job's log files**: the plist's `StandardOutPath` and `StandardErrorPath`. The sensor takes the newest modification time of the two with one `lstat` each. It never opens the file, never follows a symlink (a symlink, a folder, a relative path or a missing file counts as no file) and never writes a path anywhere. A time later than the end of tomorrow (UTC) is ignored, as in the activity sensor. `last_output=none` means the sensor cannot tell. It never means quiet. Nothing else new is read from a plist, and nothing under `EnvironmentVariables` reaches a row, the report or an error.
+- **`--launchd-list FILE`**: the text of `launchctl list`, saved by the caller. `arch.py` never runs `launchctl`. Three tab-separated columns: pid (`-` when the job is not running), the last exit status (an integer, which may be negative) and the label, after a header line. The file must be a regular file of at most 1 MB, not a symlink, and start with the header line `launchctl list` prints (`PID`, `Status`, `Label`, tab-separated), or the survey exits 2. So an empty file, or one with no header, is refused. A file cut off after the header, or a list that does not show this user's agents, is not detected here and would read every launch agent as not loaded; the daily job guards against it by requiring the list to hold its own agent (see [daily-job.md](daily-job.md)). A line counts only when its label equals a claimed job's label exactly and it has exactly those three well-formed columns. Every other line is dropped at once and never reaches a row, the report or an error. When a label repeats, the first good line wins. Without the flag, `loaded` and `running` are `unread` and `exit` is `none`.
+- **The job's log files**: the plist's `StandardOutPath` and `StandardErrorPath`. The sensor takes the newest modification time of the two with one `lstat` each, on the final path component, so a symlinked parent folder is followed. It never opens the file, never follows a symlink as the file itself (a symlink, a folder, a relative path or a missing file counts as no file) and never writes a path anywhere. A time later than the end of tomorrow (UTC) is ignored, as in the activity sensor. `last_output=none` means the sensor cannot tell. It never means quiet. Nothing else new is read from a plist, and nothing under `EnvironmentVariables` reaches a row, the report or an error.
 
 The fact is the first rule that applies:
 
 | # | Fact | When |
 |---|---|---|
-| 1 | `not-loaded` | A list was given and the label is not in it |
-| 2 | `failing` | A list was given, the job is not running (pid `-`) and its last exit status is not 0 |
+| 1 | `not-loaded` | A list was given, the job's plist is in the launch-agents folder and the label is not in the list |
+| 2 | `failing` | A list was given, the job is not running (pid `-`) and its last exit status is greater than 0 |
 | 3 | `quiet` | The component sets `quiet_after_days`, the job has a log time and that date is more than that many days before today (UTC) |
 | 4 | `ok` | A list was given and the job is loaded, or a log time exists |
 | 5 | `unread` | No list and no log time |
 
-A running job is never `failing`: its status belongs to an earlier run. A claimed job whose plist was not found (the schedule sensor says `missing`) goes through the same table with the list alone, because a job can stay loaded after its plist is gone. With no list it is `unread`.
+A running job is never `failing`: its status belongs to an earlier run. A negative status means a signal ended the last run, and launchd routinely sends SIGKILL to idle jobs, so a negative status is not `failing`; the number stays in `exit=`. A claimed job whose plist was not found (the schedule sensor says `missing`) is judged by the list alone when the list has its label, because a job can stay loaded after its plist is gone. When the list lacks its label too, the sensor cannot tell a stopped job from a system daemon or a job on another machine, so it is `unread`, not `not-loaded`. With no list it is `unread`.
+
+Run liveness by hand only with `--dry-run` or with `--launchd-list`. A manual survey with liveness and no list judges each job from its log alone, so a job that was `failing` or `not-loaded` gets a new `ok` or `unread` row and the book loses what the list showed.
+
+A books repo whose CI pins an older `arch.py check` rejects `liveness` rows and the `quiet_after_days` key. Move that pin to a release that has them before you install the daily job with `--sensors ...liveness` or add the key.
 
 A job key gets a row when it is new or its fact changes, like every other key. A job key that no component claims any more gets `gone` from a run that has the sensor on.
 
 **The heartbeat.** A job row is written only when a fact changes, so a quiet week and a dead daily job look the same in `observations.csv`. With `--heartbeat` (and the `liveness` sensor on), the first survey of each UTC day adds one row: sensor `liveness`, subject `survey`, fact `ran`, detail `jobs=<number of claimed jobs judged>; list=<yes or no>`. It is added when the key's latest row is dated before today or absent, so a second survey the same day adds nothing, and without `--heartbeat` no heartbeat row is ever written. A `--dry-run` with `--heartbeat` counts the row among those it would add and writes nothing. The `survey` key is never swept and never gets `gone`. `summary --json` reports the date of the latest heartbeat row as `observations.heartbeat`, or `null` when there is none.
 
-**What it misses.** It does not see a job that runs, logs and does nothing useful, or a job that hangs: a running job reads `ok`. With no list, a job with no log path reads `unread`. `launchctl list` reports the last exit status and no last-run time, so a loaded job that never fires reads `ok` unless its component sets `quiet_after_days`, and then only if its log has a time.
+**What it misses.** It does not see a job that runs, logs and does nothing useful, or a job that hangs: a running job reads `ok`. A job that only ever dies by a signal is not flagged, because a negative status is not `failing`. With no list, a job with no log path reads `unread`. `launchctl list` reports the last exit status and no last-run time, so a loaded job that never fires reads `ok` unless its component sets `quiet_after_days`, and then only if its log has a time.
 
 ## Reading a project
 

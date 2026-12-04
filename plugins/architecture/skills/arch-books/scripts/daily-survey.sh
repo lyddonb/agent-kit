@@ -24,8 +24,9 @@
 # --install takes the same --repo, --projects and --owner and stores them in the agent. --projects is
 # the projects file arch.py reads and --owner the GitHub login whose clones the activity sensor may
 # read. Optional: --sensors LIST (like schedule,activity,liveness; stored in the agent and passed to
-# arch.py). With liveness in the list the job runs launchctl list once and gives arch.py the saved
-# text; it never loads, unloads, starts, stops or signals a job outside --install, --uninstall,
+# arch.py; a list arch.py would reject exits 2). With liveness in the list the job runs launchctl list
+# once and gives arch.py the saved text, and the run fails unless that list shows this job's own
+# agent; it never loads, unloads, starts, stops or signals a job outside --install, --uninstall,
 # --run-now and --status. Optional, for tests: --launch-agents DIR, --tasks-dir DIR, --home DIR,
 # passed to arch.py.
 # --scheduled skips a dark wake, when the Mac is briefly awake with no display and the network may
