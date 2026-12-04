@@ -3,6 +3,15 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## cfo 0.6.0 (2026-12-03)
+
+- estimate-run calibrates from your past runs. `books.py history BOOKS_DIR --tier N` lists the sealed runs of that tier with each estimate, actual and ratio, and prints `Past tier N runs cost X times their estimate, from A to B, over N runs`. It also prints `typical $T, high $H`, the high figure being the typical figure times the highest ratio, and `--typical USD` scales your own price. With fewer than five comparable runs it says so and estimate-run prices from first principles. A charter's `estimate.usd` and `budget.usd` are now API-equivalent cost, the unit `ledger spend` records.
+- Try: `Run `books.py history BOOKS_DIR --tier 2`, then ask estimate-run for a tier 2 run.`
+
+## bstack 0.69.3 (2026-12-03)
+
+- beau-help lists cfo 0.6.0.
+
 ## bstack 0.69.2 (2026-12-03)
 
 - `debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing.
