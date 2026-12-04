@@ -831,6 +831,7 @@ The first harness-wide audit's results and plans live outside this repo; the cut
 this repo arrive as their own entries.
 
 ### R64. Fix the wrong facts and generate the hand-kept lists
+**Done 2026-12-03** in bstack 0.69.4. `kitgen` fills the skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md`, so `make check` fails when either changes without `make gen`; replayed on the four commits that added local-ci, waiting-on-me, parallel-next and state-machines it fails on each. The ledger fact and the observe-mode comment are fixed. CI runs `validate.py --strict`.
 **What:** `large-work-item.md` says the ledger refuses a second approval; `ledger charter approve` returns the earlier one as a no-op. Text that implies commit-gate or the stop checks block when their mode is `observe` says what they actually do. `docs/BSTACK-SKILLS.md` misses six skills and "13 playbooks" appears in five places where there are 15: kitgen generates the skill list and the playbook count from `kit.yaml` and the playbook files, or the hand-kept copies go. CI runs `validate.py --strict` (0 warnings today, so the flip costs nothing).
 **Where:** `plugins/bstack/skills/beau-mode/playbooks/large-work-item.md`, `docs/BSTACK*.md`, `tools/kitgen.py`, `.github/workflows/validate.yml`.
 **Depends on:** R62 (done).
