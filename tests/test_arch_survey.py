@@ -1363,6 +1363,9 @@ class PinsTests(Case):
             "short": flow("acme/tool@" + "a" * 39, "acme/tool@" + "1" * 41),
             "yamlext": {".github/workflows/a.yaml": workflow("o/t@v1"), ".github/workflows/b.yml": workflow(f"o/t@{SHA40}"),
                         ".github/workflows/c.txt": workflow("o/t@v9")},
+            "digests": flow(f"docker://img@sha256:{'c' * 64}", f"docker://img@sha384:{'d' * 96}", f"docker://img@sha512:{'e' * 128}"),
+            "shortdigest": flow(f"docker://img@sha384:{'d' * 64}"),
+            "wrongalgo": flow(f"docker://img@sha512:{'e' * 96}"),
             "reusable": flow(f"o/r/.github/workflows/x.yml@{SHA40}"),
             "barekey": {".github/workflows/ci.yml": "jobs:\n  a:\n    uses: o/r/.github/workflows/x.yml@v1\n"},
         }
@@ -1381,6 +1384,9 @@ class PinsTests(Case):
             "quoted:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=1"),
             "short:actions": ("floating", "sha=0; tag=1; branch=1; first_party_tag=0; files=1"),
             "yamlext:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=2"),
+            "digests:actions": ("sha", "sha=3; tag=0; branch=0; first_party_tag=0; files=1"),
+            "shortdigest:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "wrongalgo:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
             "reusable:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
             "barekey:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
         }
