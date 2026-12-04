@@ -894,6 +894,37 @@ class DefaultSensorsTests(Case):
             self.assertEqual(world.snapshot(), before, f"--sensors {flag!r} wrote nothing")
 
 
+class SkipTests(Case):
+    def test_two_identical_skips_and_two_plists_are_all_reported_in_the_order_main_printed_them(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha:\n    state: active\n    paths: [~/code/missing, ~/code/missing, ~/code/other]\n")
+        (world.agents / "bad.plist").write_text("not a plist")
+        (world.agents / "bad2.plist").write_text("not a plist")
+        write_task(world.tasks, "ok-task")
+        out = self.survey_ok(world, "--dry-run")
+        self.assertEqual(out, (
+            "survey 2026-11-28, window 30 days, dry run\n"
+            "jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n"
+            "  unlisted: task:ok-task  program=none; schedule=unseen\n"
+            "projects by fact:\n"
+            "  unread: alpha  last_ref_move=none; read=0; skipped=3\n"
+            "skipped:\n"
+            "  launchd bad.plist: is not a readable property list\n"
+            "  launchd bad2.plist: is not a readable property list\n"
+            "  project alpha: ~/code/missing: path is missing\n"
+            "  project alpha: ~/code/missing: path is missing\n"
+            "  project alpha: ~/code/other: path is missing\n"
+            "would add 2 observations, 0 risks, 0 questions\n"
+            "  observation schedule task:ok-task unlisted\n"
+            "  observation activity alpha unread\n"), "the report is the bytes origin/main's survey printed: a skip repeated by the data is repeated in the report")
+
+    def test_agent_skips_are_reported_once_whether_schedule_liveness_or_both_read_the_folder(self):
+        for sensors, count in (("schedule,liveness", 1), ("liveness", 1), ("schedule", 1), ("activity,liveness", 1)):
+            world = self.world()
+            (world.agents / "bad.plist").write_text("not a plist")
+            out = self.survey_ok(world, "--sensors", sensors, "--dry-run")
+            self.assertEqual(out.count("launchd bad.plist: is not a readable property list"), count, f"--sensors {sensors}\n{out}")
+
+
 class LivenessTests(Case):
     def jobs(self, *specs, quiet=None, components=None, listing=None, projects=PLAIN_PROJECTS):
         keys = [f"launchd:{label}" for label, _ in specs]

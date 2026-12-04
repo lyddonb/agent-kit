@@ -1797,7 +1797,7 @@ def observe_liveness(reading: Reading) -> tuple[list, list]:
         standing = standing_of(None if listing is None else listing.get(label), listing is not None, plist is not None, last)
         fact = liveness_fact(standing, systems.quiet_after(key), reading.today)
         out.append(Obs("liveness", key, fact, standing_detail(standing)))
-    return out, reading.agents[1]
+    return out, [] if "schedule" in reading.names else reading.agents[1]
 
 
 def liveness_subject_problem(subject: str) -> str | None:
@@ -1890,7 +1890,7 @@ def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, ques
     systems = inspection.systems
     seen = [SENSORS[name].observe(reading) for name in reading.names]
     current = [obs for found, _ in seen for obs in found]
-    skips = list(dict.fromkeys(skip for _, found in seen for skip in found))
+    skips = [skip for _, found in seen for skip in found]
     produced = {(obs.sensor, obs.subject) for obs in current}
     for key in sorted(inspection.observations):
         if key[0] in reading.names and key != HEARTBEAT and key not in produced and inspection.observations[key]["fact"] != GONE:
