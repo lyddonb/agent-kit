@@ -8,6 +8,13 @@
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
 - date: 2026-12-03
+  plugin: bstack
+  version: 0.69.8
+  changes:
+    - "The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed."
+    - "The Large work item playbook says what `ledger charter approve` does when the charter is already approved: it returns the earlier approval and records nothing, so a wrong actor stays."
+
+- date: 2026-12-03
   plugin: cfo
   version: 0.7.0
   changes:
@@ -46,13 +53,6 @@
   changes:
     - "`debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing."
     - "Opening a PR's steps 2 and 3 shrink to the rule's name, the allowed values and the command; the checker's message carries the fix."
-
-- date: 2026-12-03
-  plugin: bstack
-  version: 0.69.4
-  changes:
-    - "The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed."
-    - "The Large work item playbook says what `ledger charter approve` does when the charter is already approved: it returns the earlier approval and records nothing, so a wrong actor stays."
 
 - date: 2026-12-03
   plugin: architecture

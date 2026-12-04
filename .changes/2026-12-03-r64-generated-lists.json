@@ -13,7 +13,7 @@
       "claim": "make check fails when a skill is added without regenerating, and fails on each of the four commits that added local-ci, waiting-on-me, parallel-next and state-machines when the list is left as the parent had it",
       "verdict": "VERIFIED",
       "check": "kitgen's GENERATED-block check run at each of 66c1558, cea0674, 027ac72, d4832bd with docs filled for the parent: each reports docs/BSTACK-SKILLS.md stale and exits 1; the parent passes. A scratch skill on this branch fails make check the same way.",
-      "commit": "b1abc83",
+      "commit": "ed77c95",
       "record": ".changes/2026-12-03-r64-generated-lists/replay.txt",
       "remaining": "The replay ran the block check, not make check, because the full check also reports files this branch's kitgen generates that the older trees never had, and the oldest tree has no changes.yaml."
     }
