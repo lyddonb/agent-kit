@@ -4,10 +4,12 @@
 
 ```sh
 uv run --python 3.12 scripts/arch.py survey BOOKS --projects FILE --owner LOGIN \
-  [--launch-agents DIR] [--tasks-dir DIR] [--home DIR] [--window-days 30] [--dry-run]
+  [--launch-agents DIR] [--tasks-dir DIR] [--home DIR] [--window-days 30] [--sensors LIST] [--dry-run]
 ```
 
 `--launch-agents` defaults to `HOME/Library/LaunchAgents`, `--tasks-dir` to `HOME/.claude/scheduled-tasks` and `--home` to the current user's home. A missing folder exits 2. `--window-days` is 1 to 60.
+
+`--sensors` is a comma-separated list of the sensors to run. The names are `schedule` and `activity`, and the default is `schedule,activity`, which is what the survey always did. An unknown name, an empty list, an empty item or a name given twice exits 2. A sensor that is off reads none of its inputs: `--sensors activity` needs no launchd folder. Each sensor is one entry in a registry in `arch.py` (its name, its facts, the function that produces its observations and the risk it can open), so a new sensor adds one entry.
 
 ## systems.yaml
 
@@ -46,7 +48,7 @@ Header `date,sensor,subject,fact,detail`. Only `survey` appends. The key is `(se
 | `schedule` | a job key | `listed` (a component claims it), `ignored`, `unlisted`, `missing` (a component claims a job that was not found), `gone` |
 | `activity` | a project id | `consistent`, `active-quiet` (active, no branch move in the window), `dormant-busy` (dormant, a branch move in the window), `unread` (no readable clone), `gone` |
 
-`gone` is for a key whose latest fact is not `gone` and that this run did not produce: a job no longer found and not claimed, or a project no longer in the projects file. It gets one row with the detail `not found`. A key that comes back gets its normal fact as a new row. `gone` opens and closes nothing, and a third unchanged run adds nothing.
+`gone` is for a key of a sensor that ran, whose latest fact is not `gone` and that this run did not produce: a job no longer found and not claimed, or a project no longer in the projects file. A sensor that is off sweeps nothing, so a run without the `activity` sensor never marks a project `gone`. It gets one row with the detail `not found`. A key that comes back gets its normal fact as a new row. `gone` opens and closes nothing, and a third unchanged run adds nothing.
 
 A `proposed` project is `consistent` when a clone is readable. A job's `detail` is `program=<base name>; schedule=<sorted schedule keys>`, from `Label`, the base name of `Program` or `ProgramArguments[0]`, and which of `StartInterval`, `StartCalendarInterval`, `RunAtLoad`, `KeepAlive` and `WatchPaths` are present. The base name is kept only when it fully matches `[A-Za-z0-9._+-]{1,64}`; otherwise the detail says `program=unreadable`, so a query string, a space or a pasted `; schedule=` never reaches a file. A bare token made only of those characters cannot be told from a program name and is kept. Nothing else in a plist is read, and a task's folder name is all that is read of a task. A project's `detail` is `last_ref_move=<date or none>; read=<n>; skipped=<n>`.
 

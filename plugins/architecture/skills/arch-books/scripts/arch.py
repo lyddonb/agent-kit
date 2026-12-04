@@ -4,7 +4,7 @@
     uv run --python 3.12 arch.py check BOOKS [--base REF] [--projects FILE]
     uv run --python 3.12 arch.py summary BOOKS [--json] [--base REF]
     uv run --python 3.12 arch.py survey BOOKS --projects FILE --owner LOGIN [--launch-agents DIR]
-        [--tasks-dir DIR] [--home DIR] [--window-days N] [--dry-run]
+        [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--dry-run]
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
         [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
         [--base REF] [--dry-run]
@@ -32,8 +32,9 @@ import tempfile
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
+from functools import cached_property
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterator, NamedTuple
+from typing import Any, Callable, Iterator, NamedTuple
 
 RISKS = "risks.csv"
 RUBRIC = "rubric.csv"
@@ -46,7 +47,7 @@ SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing", "gone")
 ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread", "gone")
 GONE = "gone"
 RISK_KINDS = ("launchd", "runner")
-FACTS = {"schedule": SCHEDULE_FACTS, "activity": ACTIVITY_FACTS}
+DEFAULT_SENSORS = ("schedule", "activity")
 KINDS = ("launchd", "runner", "task")
 RUNNER_PREFIX = "actions.runner."
 SCHEDULE_KEYS = ("KeepAlive", "RunAtLoad", "StartCalendarInterval", "StartInterval", "WatchPaths")
@@ -837,17 +838,14 @@ def fold_observations(rows: list[Row]) -> tuple[dict, list[Problem]]:
             problems.append(Problem(OBSERVATIONS, row.line, message))
 
         sensor, fact, subject, when = cells["sensor"], cells["fact"], cells["subject"], cells["date"]
-        if sensor not in FACTS:
-            report(f"sensor must be one of {', '.join(FACTS)}")
+        if sensor not in SENSORS:
+            report(f"sensor must be one of {', '.join(SENSORS)}")
             continue
-        if fact not in FACTS[sensor]:
-            report(f"{sensor} fact must be one of {', '.join(FACTS[sensor])}")
-        if sensor == "schedule":
-            why = job_key_problem(subject)
-            if why:
-                report(f"subject {why}")
-        elif not _PROJECT.fullmatch(subject):
-            report("subject must be a project id of letters, digits, dots, underscores and hyphens, at most 64 characters")
+        if fact not in SENSORS[sensor].facts:
+            report(f"{sensor} fact must be one of {', '.join(SENSORS[sensor].facts)}")
+        why = SENSORS[sensor].subject_problem(subject)
+        if why:
+            report(f"subject {why}")
         dated = valid_date(when)
         if not dated:
             report("date must be a real date like 2026-11-27")
@@ -1502,40 +1500,134 @@ def csv_bytes(columns: tuple, rows: list) -> bytes:
     return buffer.getvalue().encode("utf-8")
 
 
-def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activities: dict, projects: dict,
-                questions: str, today: str) -> dict:
+class Reading:
+    def __init__(self, names: tuple, systems: Systems, projects: dict, launch_agents: Path, tasks_dir: Path,
+                 home: Path, owner: str, today: date, window_days: int):
+        self.names = names
+        self.systems = systems
+        self.projects = projects
+        self.launch_agents = launch_agents
+        self.tasks_dir = tasks_dir
+        self.home = home
+        self.owner = owner
+        self.today = today
+        self.window_days = window_days
+
+    @cached_property
+    def agents(self) -> tuple[dict, list]:
+        return scan_launch_agents(self.launch_agents)
+
+    @cached_property
+    def tasks(self) -> tuple[dict, list]:
+        return scan_tasks(self.tasks_dir)
+
+    @cached_property
+    def found(self) -> dict:
+        return {**self.agents[0], **self.tasks[0]}
+
+    @cached_property
+    def activities(self) -> dict:
+        return {pid: scan_project(self.projects[pid], self.home, self.owner, self.today, self.window_days)
+                for pid in sorted(self.projects)}
+
+    def skips(self) -> list:
+        out: list = []
+        if "agents" in self.__dict__:
+            out += self.agents[1]
+        if "tasks" in self.__dict__:
+            out += self.tasks[1]
+        if "activities" in self.__dict__:
+            out += [f"project {pid}: {skip}" for pid in sorted(self.activities) for skip in self.activities[pid].skipped]
+        return out
+
+
+class Sensor(NamedTuple):
+    name: str
+    heading: str
+    facts: tuple
+    observe: Callable
+    subject_problem: Callable
+    risk_for: Callable
+
+
+def observe_schedule(reading: Reading) -> list:
+    return classify_jobs(reading.found, reading.systems)
+
+
+def observe_activity(reading: Reading) -> list:
+    return [Obs("activity", pid, activity.fact,
+                f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}")
+            for pid, activity in sorted(reading.activities.items())]
+
+
+def schedule_subject_problem(subject: str) -> str | None:
+    return job_key_problem(subject)
+
+
+def activity_subject_problem(subject: str) -> str | None:
+    if _PROJECT.fullmatch(subject):
+        return None
+    return "must be a project id of letters, digits, dots, underscores and hyphens, at most 64 characters"
+
+
+def schedule_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+    if obs.fact != "unlisted" or obs.subject.partition(":")[0] not in RISK_KINDS:
+        return None
+    return (component_for(obs.subject), UNLISTED, f"survey {today}: {obs.subject} has no component in systems.yaml")
+
+
+def no_risk(obs: Obs, systems: Systems, today: str) -> None:
+    return None
+
+
+SENSORS = {sensor.name: sensor for sensor in (
+    Sensor("schedule", "jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):",
+           SCHEDULE_FACTS, observe_schedule, schedule_subject_problem, schedule_risk),
+    Sensor("activity", "projects by fact:", ACTIVITY_FACTS, observe_activity, activity_subject_problem, no_risk),
+)}
+
+
+def parse_sensors(text: str | None) -> tuple:
+    if text is None:
+        return DEFAULT_SENSORS
+    names = text.split(",")
+    for name in names:
+        if name not in SENSORS:
+            raise Unusable(f"--sensors names {sanitize(name) or 'nothing'}, which is not a sensor; use a comma-separated list of {', '.join(SENSORS)}")
+    if len(set(names)) != len(names):
+        raise Unusable("--sensors names a sensor twice")
+    return tuple(name for name in SENSORS if name in names)
+
+
+def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, questions: str, today: str) -> dict:
     systems = inspection.systems
-    current = classify_jobs(found, systems)
-    for pid in sorted(activities):
-        activity = activities[pid]
-        current.append(Obs("activity", pid, activity.fact,
-                           f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}"))
+    current = [obs for name in reading.names for obs in SENSORS[name].observe(reading)]
     produced = {(obs.sensor, obs.subject) for obs in current}
     for key in sorted(inspection.observations):
-        if key not in produced and inspection.observations[key]["fact"] != GONE:
+        if key[0] in reading.names and key not in produced and inspection.observations[key]["fact"] != GONE:
             current.append(Obs(key[0], key[1], GONE, "not found"))
     added = [obs for obs in current
              if (inspection.observations.get((obs.sensor, obs.subject)) or {}).get("fact") != obs.fact]
     taken = {(risk.component, risk.failure_mode) for risk in inspection.risks.values()}
     next_id = max((int(risk_id[1:]) for risk_id in inspection.risks), default=0) + 1
-    scores = inspection.rubric[UNLISTED]
     risk_rows = []
     for obs in current:
-        if obs.sensor != "schedule" or obs.fact != "unlisted" or obs.subject.partition(":")[0] not in RISK_KINDS:
+        concern = SENSORS[obs.sensor].risk_for(obs, systems, today) if obs.sensor in SENSORS else None
+        if concern is None:
             continue
-        component = component_for(obs.subject)
-        if (component, UNLISTED) in taken:
+        component, mode, evidence = concern
+        scores = inspection.rubric.get(mode)
+        if scores is None or (component, mode) in taken:
             continue
-        taken.add((component, UNLISTED))
+        taken.add((component, mode))
         risk_id = f"A{next_id}"
         next_id += 1
         blank = {column: "" for column in RISK_COLUMNS}
         risk_rows.append({**blank, "risk_id": risk_id, "date": today, "event": "observe", "component": component,
-                          "failure_mode": UNLISTED,
-                          "evidence": f"survey {today}: {obs.subject} has no component in systems.yaml"})
+                          "failure_mode": mode, "evidence": evidence})
         risk_rows.append({**blank, "risk_id": risk_id, "date": today, "event": "open",
                           "consequence": str(scores[0]), "likelihood": str(scores[1]), "detection": str(scores[2])})
-    flagged = [(obs.subject, projects[obs.subject].state, obs.fact, obs.detail) for obs in added
+    flagged = [(obs.subject, reading.projects[obs.subject].state, obs.fact, obs.detail) for obs in added
                if obs.sensor == "activity" and obs.fact in ("active-quiet", "dormant-busy")]
     bullets = question_bullets(questions, today, flagged)
     obs_rows = [{"date": today, "sensor": o.sensor, "subject": o.subject, "fact": o.fact, "detail": o.detail}
@@ -1546,18 +1638,16 @@ def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activitie
         observations = (observations or b"") + header + csv_bytes(OBS_COLUMNS, obs_rows)
     new = BookFiles(files.risks + csv_bytes(RISK_COLUMNS, risk_rows), files.rubric, observations, files.systems)
     return {"current": current, "added": added, "risk_rows": risk_rows, "bullets": bullets, "files": new,
-            "questions": add_bullets(questions, bullets) if bullets else questions}
+            "names": reading.names, "questions": add_bullets(questions, bullets) if bullets else questions}
 
 
 def render_report(plan: dict, skips: list, today: str, window_days: int, dry_run: bool) -> str:
     lines = [f"survey {today}, window {window_days} days" + (", dry run" if dry_run else "")]
-    lines.append("jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):")
-    for sensor in ("schedule", "activity"):
-        if sensor == "activity":
-            lines.append("projects by fact:")
-        for fact in FACTS[sensor]:
+    for name in plan["names"]:
+        lines.append(SENSORS[name].heading)
+        for fact in SENSORS[name].facts:
             for obs in plan["current"]:
-                if obs.sensor == sensor and obs.fact == fact:
+                if obs.sensor == name and obs.fact == fact:
                     lines.append(f"  {fact}: {obs.subject}  {obs.detail}")
     lines.append("skipped:" if skips else "skipped: nothing")
     lines += [f"  {skip}" for skip in skips]
@@ -1570,7 +1660,7 @@ def render_report(plan: dict, skips: list, today: str, window_days: int, dry_run
 
 
 def observation_summary(latest: dict) -> dict:
-    counts = {sensor: {fact: 0 for fact in facts} for sensor, facts in FACTS.items()}
+    counts = {name: {fact: 0 for fact in sensor.facts} for name, sensor in SENSORS.items()}
     items = []
     for key in sorted(latest):
         cells = latest[key]
@@ -1669,6 +1759,7 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
         raise Unusable(f"--owner {sanitize(args.owner)} is not a GitHub login")
     if not 1 <= args.window_days <= MAX_WINDOW_DAYS:
         raise Unusable(f"--window-days must be from 1 to {MAX_WINDOW_DAYS}")
+    names = parse_sensors(args.sensors)
     launch_agents = Path(args.launch_agents) if args.launch_agents else home / "Library" / "LaunchAgents"
     tasks_dir = Path(args.tasks_dir) if args.tasks_dir else home / ".claude" / "scheduled-tasks"
     today = utc_today()
@@ -1687,16 +1778,13 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
         return 1, out + f"{len(inspection.problems)} problems; the books fail check, so the survey wrote nothing\n"
     if UNLISTED not in inspection.rubric:
         raise Unusable(f"{RUBRIC} has no {UNLISTED} row; add one before surveying")
-    agents, agent_skips = scan_launch_agents(launch_agents)
-    tasks, task_skips = scan_tasks(tasks_dir)
-    activities = {pid: scan_project(projects[pid], home, args.owner, today, args.window_days) for pid in sorted(projects)}
-    plan = plan_survey(files, inspection, {**agents, **tasks}, activities, projects, questions, today.isoformat())
+    reading = Reading(names, inspection.systems, projects, launch_agents, tasks_dir, home, args.owner, today, args.window_days)
+    plan = plan_survey(files, inspection, reading, questions, today.isoformat())
     after = inspect_books(plan["files"], project_ids=set(projects))
     if after.problems:
         out = "".join(f"{problem}\n" for problem in after.problems)
         return 1, out + f"{len(after.problems)} problems in the books the survey would write, so it wrote nothing\n"
-    skips = agent_skips + task_skips + [f"project {pid}: {skip}" for pid in sorted(activities) for skip in activities[pid].skipped]
-    report = render_report(plan, skips, today.isoformat(), args.window_days, args.dry_run)
+    report = render_report(plan, reading.skips(), today.isoformat(), args.window_days, args.dry_run)
     root = Path(args.books)
     changes = [(name, before, now) for name, before, now in
                ((QUESTIONS, questions_data, plan["questions"].encode("utf-8")),
@@ -1890,6 +1978,7 @@ def main(argv: list[str] | None = None) -> int:
     survey.add_argument("--tasks-dir", metavar="DIR", help="folder of scheduled-task folders; default HOME/.claude/scheduled-tasks")
     survey.add_argument("--home", metavar="DIR", help="home folder for ~ in project paths; default the current user's")
     survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a branch move this recent counts as activity, 1 to 60; default 30")
+    survey.add_argument("--sensors", metavar="LIST", help=f"comma-separated sensors to run, from {', '.join(SENSORS)}; default {','.join(DEFAULT_SENSORS)}")
     survey.add_argument("--dry-run", action="store_true", help="print the report and write nothing")
     survey.set_defaults(func=cmd_survey)
     risk = sub.add_parser("risk", help="append one row for one event in a risk's life, judged by the same rules as check")

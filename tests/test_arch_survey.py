@@ -810,6 +810,47 @@ class DefaultSensorsTests(Case):
         self.survey_ok(world)
         self.assertGolden(world, "no --sensors flag")
 
+    def test_naming_the_two_default_sensors_writes_the_same_bytes_in_any_order(self):
+        for flag in ("schedule,activity", "activity,schedule"):
+            world = self.golden_world()
+            self.survey_ok(world, "--sensors", flag)
+            (world.agents / "stray.plist").unlink()
+            self.survey_ok(world, "--sensors", flag)
+            self.assertGolden(world, f"--sensors {flag}")
+
+    def test_a_sensor_that_is_off_writes_no_row_and_marks_nothing_gone(self):
+        world = self.golden_world()
+        self.survey_ok(world)
+        before = world.read("observations.csv")
+        world.projects.write_text("version: 1\nprojects:\n  alpha:\n    state: active\n    paths: [~/code/alpha]\n")
+        (world.agents / "stray.plist").unlink()
+        out = self.survey_ok(world, "--sensors", "schedule")
+        self.assertEqual(world.read("observations.csv"), before + "2026-11-28,schedule,launchd:com.example.stray,gone,not found\n",
+                         "schedule alone sweeps schedule keys and leaves every activity key as it was\n" + out)
+        self.assertNotIn("projects by fact", out, "the report names only the sensors that ran")
+        out = self.survey_ok(world, "--sensors", "activity")
+        self.assertEqual(world.read("observations.csv").count(",activity,"), 7,
+                         "activity alone sweeps the dropped projects: beta, delta and gamma each get one gone row\n" + out)
+        self.assertNotIn("jobs by fact", out, "and the report does not name the schedule sensor")
+        self.assertCheckClean(world, "after single-sensor surveys")
+
+    def test_a_sensor_that_is_off_reads_nothing_of_its_inputs(self):
+        world = self.golden_world()
+        shutil.rmtree(world.agents)
+        shutil.rmtree(world.tasks)
+        self.survey_ok(world, "--sensors", "activity")
+        code, _, err = world.survey("--sensors", "schedule")
+        self.assertEqual(code, 2, "the schedule sensor still needs its folder\n" + err)
+
+    def test_a_bad_sensor_list_exits_two_and_writes_nothing(self):
+        world = self.golden_world()
+        before = world.snapshot()
+        for flag in ("pins", "", ",", "schedule,", "schedule,schedule", "Schedule", "schedule activity"):
+            code, out, err = world.survey("--sensors", flag)
+            self.assertEqual((code, out), (2, ""), f"--sensors {flag!r} is refused\n{err}")
+            self.assertIn("--sensors", err, f"--sensors {flag!r}: the message names the flag")
+            self.assertEqual(world.snapshot(), before, f"--sensors {flag!r} wrote nothing")
+
 
 class RunRuleTests(Case):
     def populated(self):
