@@ -1567,6 +1567,24 @@ class PinsTests(Case):
         self.assertEqual([line.split(",")[3] for line in world.read("observations.csv").splitlines() if "pins,alpha:actions" in line],
                          ["floating", "sha"], "back on the default branch the tree is read again")
 
+    def test_a_clone_that_leaves_its_default_branch_during_the_scan_is_discarded(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        real = arch.scan_clone_pins
+
+        def switching(path):
+            found = real(path)
+            put(root, ".git/HEAD", "ref: refs/heads/feature\n")
+            return found
+
+        with mock.patch.object(arch, "scan_clone_pins", switching):
+            out = self.run_pins(world)
+        self.assertEqual(self.rows(world), {}, "nothing from a tree that changed branch under the scan is booked")
+        self.assertIn("pins, project alpha: ~/code/alpha: not on its default branch, not read", out, "and the skipped section says why")
+        self.assertNotIn("alpha:actions", out.split("skipped:")[0], "the report lists no fact for it")
+
     def test_a_clone_whose_branch_is_unknown_or_hostile_is_not_read(self):
         cases = {
             "detached": lambda root: put(root, ".git/HEAD", SHA40 + "\n"),

@@ -1914,6 +1914,9 @@ def scan_pins(pid: str, project: Project, home: Path, owner: str) -> PinsReading
             skips.append(f"{clone.shown}: not on its default branch, not read")
         else:
             found = scan_clone_pins(clone.path)
+            if not on_default_branch(clone.path):
+                skips.append(f"{clone.shown}: not on its default branch, not read")
+                continue
             total.add(found)
             skips += [f"{clone.shown}: {note}" for note in found.notes]
             read = True
