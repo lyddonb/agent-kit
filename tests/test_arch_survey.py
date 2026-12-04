@@ -1710,6 +1710,54 @@ class PinsTests(Case):
         self.assertEqual((got["alpha:actions"][0], got["beta:actions"][0]), ("unread", "unread"), "a linked folder is unread, never floating")
         self.assertIn("workflows folder is not a plain readable folder", out, "and named")
 
+    def swap_for_a_link_before_it_is_opened(self, victim, outside):
+        swapped = []
+        real_open, real_scandir = os.open, os.scandir
+
+        def swap():
+            if not swapped:
+                swapped.append(victim)
+                victim.rename(victim.with_name(victim.name + ".moved"))
+                os.symlink(outside, victim)
+
+        def opening(path, *args, **kwargs):
+            if kwargs.get("dir_fd") is not None and os.fspath(path) == victim.name:
+                swap()
+            return real_open(path, *args, **kwargs)
+
+        def listing(path="."):
+            if not isinstance(path, int) and Path(os.fsdecode(path)) == victim:
+                swap()
+            return real_scandir(path)
+
+        patches = contextlib.ExitStack()
+        patches.enter_context(mock.patch.object(arch.os, "open", opening))
+        patches.enter_context(mock.patch.object(arch.os, "scandir", listing))
+        return patches, swapped
+
+    def test_a_folder_swapped_for_a_symlink_after_it_was_checked_is_not_followed(self):
+        for victim_parts, files in (
+            ((".github", "workflows"), {".github/workflows/ci.yml": workflow(f"o/t@{SHA40}")}),
+            (("pkg",), {"pkg/package.json": '{"dependencies": {"a": "1"}}', "pkg/package-lock.json": "{}"}),
+            (("pkg", "inner"), {"pkg/inner/package.json": '{"dependencies": {"a": "1"}}', "pkg/inner/package-lock.json": "{}"}),
+        ):
+            with self.subTest(victim="/".join(victim_parts)):
+                world = self.pinned()
+                root = pins_repo(world, "alpha")
+                for relative, text in files.items():
+                    put(root, relative, text)
+                outside = world.root / "elsewhere"
+                put(outside, "ci.yml", workflow("evil/act@main"))
+                put(outside, "package.json", '{"dependencies": {"a": "1"}}')
+                patches, swapped = self.swap_for_a_link_before_it_is_opened(root.joinpath(*victim_parts), outside)
+                with patches:
+                    found = arch.scan_clone_pins(root)
+                self.assertTrue(swapped, "the folder was swapped between the check and the open")
+                self.assertEqual(found.uses["branch"], 0, "the outside workflow was not read")
+                self.assertEqual(found.unlocked, 0, "the outside manifest was not read")
+                half = arch.actions_fact(found) if victim_parts[0] == ".github" else arch.deps_fact(found)
+                self.assertEqual(half, "unread", "the half that lost its folder is unread, not clean")
+
     def test_the_file_and_depth_caps_hold(self):
         world = self.pinned()
         root = pins_repo(world, "alpha")
@@ -1719,10 +1767,10 @@ class PinsTests(Case):
         reads = []
         real = arch.read_small
 
-        def counting(path, limit):
+        def counting(path, limit, **kwargs):
             if Path(path).name in ("requirements.txt", "ci.yml"):
                 reads.append(path)
-            return real(path, limit)
+            return real(path, limit, **kwargs)
 
         with mock.patch.object(arch, "read_small", counting):
             out = self.run_pins(world)

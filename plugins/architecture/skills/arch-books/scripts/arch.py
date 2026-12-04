@@ -927,8 +927,8 @@ class Inspection:
     systems: "Systems | None"
 
 
-def open_regular(path: Path, flags: int = 0) -> int:
-    return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | flags)
+def open_regular(path: Path | str, flags: int = 0, dir_fd: int | None = None) -> int:
+    return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | flags, dir_fd=dir_fd)
 
 
 def read_file(root: Path, name: str, required: bool) -> bytes | None:
@@ -1327,9 +1327,9 @@ def link_kind(path: Path) -> str | None:
     return "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "other"
 
 
-def read_small(path: Path, limit: int) -> bytes | None:
+def read_small(path: Path | str, limit: int, dir_fd: int | None = None) -> bytes | None:
     try:
-        descriptor = open_regular(path)
+        descriptor = open_regular(path, dir_fd=dir_fd)
     except OSError:
         return None
     try:
@@ -1723,65 +1723,80 @@ def branch_of(data: bytes | None, prefix: str) -> str | None:
     return name if name and len(name) <= MAX_BRANCH_NAME and name.isprintable() else None
 
 
+FOLDER_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+
+
+@contextlib.contextmanager
+def opened_folder(name: Path | str, parent: int | None = None) -> Iterator[int]:
+    descriptor = os.open(name, FOLDER_FLAGS | (getattr(os, "O_NOFOLLOW", 0) if parent is not None else 0), dir_fd=parent)
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def open_chain(stack: contextlib.ExitStack, descriptor: int, parts: tuple) -> int:
+    for part in parts:
+        descriptor = stack.enter_context(opened_folder(part, descriptor))
+    return descriptor
+
+
 def on_default_branch(clone: Path) -> bool:
-    git_dir = clone / ".git"
-    chain = [git_dir / "refs", git_dir / "refs" / "remotes", git_dir / "refs" / "remotes" / "origin"]
-    if any(link_kind(folder) != "dir" for folder in chain):
-        return False
-    default = branch_of(read_small(chain[-1] / "HEAD", MAX_CONFIG_BYTES), "refs/remotes/origin/")
-    current = branch_of(read_small(git_dir / "HEAD", MAX_CONFIG_BYTES), "refs/heads/")
+    with contextlib.ExitStack() as stack:
+        try:
+            git_dir = open_chain(stack, stack.enter_context(opened_folder(clone)), (".git",))
+            origin = open_chain(stack, git_dir, ("refs", "remotes", "origin"))
+        except OSError:
+            return False
+        default = branch_of(read_small("HEAD", MAX_CONFIG_BYTES, dir_fd=origin), "refs/remotes/origin/")
+        current = branch_of(read_small("HEAD", MAX_CONFIG_BYTES, dir_fd=git_dir), "refs/heads/")
     return default is not None and default == current
 
 
-def read_pin_text(path: Path, found: CloneFindings) -> str | None:
+def read_pin_text(folder: int, name: str, found: CloneFindings) -> str | None:
     found.reads += 1
-    data = read_small(path, MAX_PIN_FILE_BYTES)
+    data = read_small(name, MAX_PIN_FILE_BYTES, dir_fd=folder)
     return None if data is None else data.decode("utf-8", "replace")
 
 
-def sorted_entries(folder: Path) -> list | None:
-    try:
-        with os.scandir(folder) as listing:
-            return sorted(listing, key=lambda entry: entry.name)
-    except OSError:
-        return None
+def sorted_entries(folder: int) -> list:
+    with os.scandir(folder) as listing:
+        return sorted(listing, key=lambda entry: entry.name)
 
 
-def read_workflows(root: Path, found: CloneFindings) -> None:
-    github = link_kind(root / ".github")
-    if github is None:
-        return
-    folder = root / ".github" / "workflows"
-    kind = link_kind(folder) if github == "dir" else "link"
-    if kind is None:
-        return
-    entries = sorted_entries(folder) if kind == "dir" else None
-    if entries is None:
-        found.actions_incomplete = True
-        found.notes.append("the workflows folder is not a plain readable folder, not read")
-        return
-    links = unreadable = capped = unread_uses = 0
-    for entry in entries:
-        if not entry.name.endswith((".yml", ".yaml")):
-            continue
-        if entry.is_symlink():
-            links += 1
-        elif not entry.is_file(follow_symlinks=False):
-            unreadable += 1
-        elif found.reads >= MAX_PIN_FILES:
-            capped += 1
-        else:
-            text = read_pin_text(Path(entry.path), found)
-            if text is None:
-                unreadable += 1
+def read_workflows(root: int, found: CloneFindings) -> None:
+    with contextlib.ExitStack() as stack:
+        try:
+            folder = open_chain(stack, root, (".github", "workflows"))
+            entries = sorted_entries(folder)
+        except FileNotFoundError:
+            return
+        except OSError:
+            found.actions_incomplete = True
+            found.notes.append("the workflows folder is not a plain readable folder, not read")
+            return
+        links = unreadable = capped = unread_uses = 0
+        for entry in entries:
+            if not entry.name.endswith((".yml", ".yaml")):
                 continue
-            found.files += 1
-            values, hidden = workflow_uses(text)
-            unread_uses += hidden
-            for value in values:
-                kind = classify_use(value)
-                if kind is not None:
-                    found.uses[kind] += 1
+            if entry.is_symlink():
+                links += 1
+            elif not entry.is_file(follow_symlinks=False):
+                unreadable += 1
+            elif found.reads >= MAX_PIN_FILES:
+                capped += 1
+            else:
+                text = read_pin_text(folder, entry.name, found)
+                if text is None:
+                    unreadable += 1
+                    continue
+                found.files += 1
+                values, hidden = workflow_uses(text)
+                unread_uses += hidden
+                for value in values:
+                    kind = classify_use(value)
+                    if kind is not None:
+                        found.uses[kind] += 1
     for count, why in ((links, "workflow symlinks, not followed"), (unreadable, "workflow files that could not be read"),
                        (capped, f"workflow files past the {MAX_PIN_FILES} file cap, not read"),
                        (unread_uses, "uses entries that could not be read")):
@@ -1790,46 +1805,49 @@ def read_workflows(root: Path, found: CloneFindings) -> None:
             found.notes.append(f"{count} {why}")
 
 
-def read_manifests(root: Path, found: CloneFindings) -> None:
-    pending = deque([(root, 0, frozenset())])
+def read_manifests(root: int, found: CloneFindings) -> None:
+    pending = deque([((), frozenset())])
     seen = links = unreadable = capped = 0
     stopped = False
     while pending and not stopped:
-        folder, depth, above = pending.popleft()
-        entries = sorted_entries(folder)
-        if entries is None:
-            unreadable += 1
-            continue
-        siblings: set = set()
-        candidates = []
-        subfolders = []
-        for entry in entries:
-            if seen >= MAX_PIN_ENTRIES:
-                stopped = True
-                break
-            seen += 1
-            if entry.is_symlink():
-                links += is_manifest_name(entry.name)
-            elif entry.is_dir(follow_symlinks=False):
-                if entry.name not in SKIPPED_FOLDERS and depth < MAX_PIN_DEPTH:
-                    subfolders.append(Path(entry.path))
-            elif entry.is_file(follow_symlinks=False):
-                siblings.add(entry.name)
-                if is_manifest_name(entry.name):
-                    candidates.append(entry)
-        locks = above | siblings.intersection(LOCK_NAMES)
-        pending.extend((subfolder, depth + 1, locks) for subfolder in subfolders)
-        for entry in candidates:
-            if found.reads >= MAX_PIN_FILES:
-                capped += 1
-                continue
-            text = read_pin_text(Path(entry.path), found)
-            judged = judge_manifest(entry.name, text, locks) if text is not None else None
-            if judged is None:
+        parts, above = pending.popleft()
+        with contextlib.ExitStack() as stack:
+            try:
+                folder = open_chain(stack, root, parts)
+                entries = sorted_entries(folder)
+            except OSError:
                 unreadable += 1
                 continue
-            found.manifests += judged[0]
-            found.unlocked += judged[1]
+            siblings: set = set()
+            candidates = []
+            subfolders = []
+            for entry in entries:
+                if seen >= MAX_PIN_ENTRIES:
+                    stopped = True
+                    break
+                seen += 1
+                if entry.is_symlink():
+                    links += is_manifest_name(entry.name)
+                elif entry.is_dir(follow_symlinks=False):
+                    if entry.name not in SKIPPED_FOLDERS and len(parts) < MAX_PIN_DEPTH:
+                        subfolders.append(parts + (entry.name,))
+                elif entry.is_file(follow_symlinks=False):
+                    siblings.add(entry.name)
+                    if is_manifest_name(entry.name):
+                        candidates.append(entry)
+            locks = above | siblings.intersection(LOCK_NAMES)
+            pending.extend((subfolder, locks) for subfolder in subfolders)
+            for entry in candidates:
+                if found.reads >= MAX_PIN_FILES:
+                    capped += 1
+                    continue
+                text = read_pin_text(folder, entry.name, found)
+                judged = judge_manifest(entry.name, text, locks) if text is not None else None
+                if judged is None:
+                    unreadable += 1
+                    continue
+                found.manifests += judged[0]
+                found.unlocked += judged[1]
     for count, why in ((links, "manifest symlinks, not followed"), (unreadable, "manifests or folders that could not be read"),
                        (capped, f"manifests past the {MAX_PIN_FILES} file cap, not read"),
                        (int(stopped), f"clone listing stopped at {MAX_PIN_ENTRIES} entries")):
@@ -1840,8 +1858,15 @@ def read_manifests(root: Path, found: CloneFindings) -> None:
 
 def scan_clone_pins(root: Path) -> CloneFindings:
     found = CloneFindings()
-    read_workflows(root, found)
-    read_manifests(root, found)
+    with contextlib.ExitStack() as stack:
+        try:
+            descriptor = stack.enter_context(opened_folder(root))
+        except OSError:
+            found.actions_incomplete = found.deps_incomplete = True
+            found.notes.append("the clone folder could not be opened, not read")
+            return found
+        read_workflows(descriptor, found)
+        read_manifests(descriptor, found)
     return found
 
 
