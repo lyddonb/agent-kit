@@ -28,15 +28,18 @@ OTHER_TOOLS_FLAGS = {
 }
 FOREIGN = set().union(*OTHER_TOOLS_FLAGS.values())
 FLAG_RE = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
-HELP_REF_RE = re.compile(r"quality\.py help ([a-z-]+)|`Q help ([a-z-]+)`")
+HELP_REF_RE = re.compile(r"quality\.py help `?([a-z][a-z-]*)`?")
+TOPIC_CELL_RE = re.compile(r"`Q help [^|]*")
+TOPIC_NAME_RE = re.compile(r"`(?:Q help )?([a-z][a-z-]*)`")
+ROW_RE = re.compile(r"^\| `([a-z][a-z-]*)[ `]")
 
 
-def argparse_flags() -> set[str]:
-    flags = {"--help"} | FOREIGN
+def flags_by_command() -> dict[str, set[str]]:
+    by: dict[str, set[str]] = {}
     original = argparse.ArgumentParser.add_argument
 
     def spy(self, *names, **kw):
-        flags.update(n for n in names if n.startswith("--"))
+        by.setdefault(self.prog.split()[-1], {"--help"}).update(n for n in names if n.startswith("--"))
         return original(self, *names, **kw)
 
     argparse.ArgumentParser.add_argument = spy
@@ -45,7 +48,20 @@ def argparse_flags() -> set[str]:
             quality.main(["check", "--help"])
     finally:
         argparse.ArgumentParser.add_argument = original
-    return flags
+    return by
+
+
+def argparse_flags() -> set[str]:
+    return {"--help"} | FOREIGN | set().union(*flags_by_command().values())
+
+
+def topic_refs(text: str) -> set[str]:
+    refs = set(HELP_REF_RE.findall(text))
+    for line in text.splitlines():
+        if line.startswith("|"):
+            for cell in TOPIC_CELL_RE.findall(line):
+                refs.update(TOPIC_NAME_RE.findall(cell))
+    return refs
 
 
 class SkillBudget(unittest.TestCase):
@@ -68,11 +84,26 @@ class SkillBudget(unittest.TestCase):
             for flag in sorted(set(FLAG_RE.findall(text))):
                 self.assertIn(flag, known, f"help topic {topic} names {flag}, which no quality.py subcommand takes")
 
-    def test_help_topics_named_in_docs_exist(self):
-        for path in [SKILL, *REFERENCES]:
-            for m in HELP_REF_RE.finditer(path.read_text()):
-                topic = m.group(1) or m.group(2)
-                self.assertIn(topic, quality.HELP_TOPICS, f"{path.name} points at help topic {topic}, which does not exist")
+    def test_help_topics_named_in_docs_and_topics_exist(self):
+        texts = {p.name: p.read_text() for p in [SKILL, *REFERENCES]}
+        texts.update({f"help {k}": v for k, v in quality.HELP_TOPICS.items()})
+        for name, text in texts.items():
+            for topic in sorted(topic_refs(text) - {"TOPIC"}):
+                self.assertTrue(topic in quality.HELP_TOPICS, f"{name} points at help topic {topic}, which does not exist")
+
+    def test_flags_in_a_command_row_belong_to_that_command(self):
+        by = flags_by_command()
+        for line in SKILL.read_text().splitlines():
+            m = ROW_RE.match(line)
+            if not m or m.group(1) not in by:
+                continue
+            for flag in sorted(set(FLAG_RE.findall(line))):
+                self.assertIn(flag, by[m.group(1)], f"SKILL.md's {m.group(1)} row names {flag}, which {m.group(1)} does not take")
+
+    def test_the_checks_catch_a_bad_topic_and_a_misplaced_flag(self):
+        self.assertIn("local-runz", topic_refs("| x | `Q help fetch`, `local-runz` |"))
+        self.assertIn("visibilty", topic_refs("See `quality.py help visibilty`."))
+        self.assertNotIn("--workers", flags_by_command()["check"])
 
     def test_every_command_names_topics_that_exist(self):
         for command, topics in quality.COMMAND_TOPICS.items():
