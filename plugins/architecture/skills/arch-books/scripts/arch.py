@@ -59,6 +59,7 @@ COMPONENT_KEYS = ("project", "what", "runs_on", "state", "jobs", "quiet_after_da
 SYSTEMS_KEYS = ("version", "components", "ignore")
 PROJECT_STATES = ("active", "dormant", "proposed")
 UNLISTED = "unlisted-job"
+LIVENESS_MODES = {"failing": "job-failing", "not-loaded": "job-stopped", "quiet": "job-stopped"}
 MAX_LABEL = 200
 MAX_PLIST_BYTES = 1_000_000
 MAX_CONFIG_BYTES = 1_000_000
@@ -1694,6 +1695,13 @@ def liveness_subject_problem(subject: str) -> str | None:
     return "must be survey, or launchd:LABEL or runner:LABEL"
 
 
+def liveness_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+    mode = LIVENESS_MODES.get(obs.fact)
+    if mode is None or obs.subject not in systems.claims:
+        return None
+    return (systems.claims[obs.subject], mode, f"survey {today}: {obs.subject} is {obs.fact}")
+
+
 def liveness_facts_for(subject: str) -> tuple:
     return (HEARTBEAT_FACT,) if subject == HEARTBEAT[1] else LIVENESS_FACTS
 
@@ -1728,7 +1736,7 @@ SENSORS = {sensor.name: sensor for sensor in (
     Sensor("activity", "projects by fact:", ACTIVITY_FACTS, every_fact(ACTIVITY_FACTS), observe_activity,
            activity_subject_problem, no_risk),
     Sensor("liveness", "liveness by fact:", LIVENESS_FACTS + (HEARTBEAT_FACT,), liveness_facts_for, observe_liveness,
-           liveness_subject_problem, no_risk),
+           liveness_subject_problem, liveness_risk),
 )}
 
 

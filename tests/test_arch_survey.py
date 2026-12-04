@@ -1105,6 +1105,58 @@ class LivenessTests(Case):
         self.assertIn("liveness ok 1, failing 1, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; heartbeat none\n", world.summary()[1],
                       "the text line follows")
 
+    RUBRIC_WITH_JOBS = RUBRIC + "job-failing,3,2,2,a job's last run failed\njob-stopped,4,2,3,a job is not loaded or has gone quiet\n"
+
+    def risk_rows(self, world):
+        return [line for line in world.read("risks.csv").splitlines()[1:]]
+
+    def test_failing_not_loaded_and_quiet_each_open_one_risk_when_the_rubric_has_the_mode(self):
+        folder = self.logs()
+        for label, listing, plist, quiet, mode, scores in (
+                ("failing", ("-", "2"), {}, None, "job-failing", "3,2,2"),
+                ("not-loaded", None, {}, None, "job-stopped", "4,2,3"),
+                ("quiet", ("-", "0"), {"StandardOutPath": touch(folder / "q", 40)}, 5, "job-stopped", "4,2,3")):
+            world = self.jobs(("com.example.one", plist), quiet=quiet, listing=launchctl_list(*([listing + ("com.example.one",)] if listing else [])))
+            (world.books / "rubric.csv").write_text(self.RUBRIC_WITH_JOBS)
+            self.run_live(world)
+            self.assertEqual(self.risk_rows(world), [
+                f"A1,2026-11-28,observe,nightly,{mode},,,,survey 2026-11-28: launchd:com.example.one is {label},,",
+                f"A1,2026-11-28,open,,,{scores},,,"], f"{label}: one risk of two rows, with the rubric's scores and evidence naming the job and fact")
+            self.assertCheckClean(world, label)
+            settled = world.snapshot()
+            self.run_live(world)
+            self.assertEqual(world.snapshot(), settled, f"{label}: a rerun opens nothing")
+
+    def test_a_mode_the_rubric_lacks_writes_the_observation_and_opens_no_risk(self):
+        for rubric in (RUBRIC, RUBRIC + "job-stopped,4,2,3,x\n"):
+            world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "2", "com.example.one")))
+            (world.books / "rubric.csv").write_text(rubric)
+            self.run_live(world)
+            self.assertIn("liveness,launchd:com.example.one,failing,", world.read("observations.csv"), "the fact is recorded")
+            self.assertEqual(self.risk_rows(world), [], "but job-failing has no rubric row, so no risk and no error")
+            self.assertCheckClean(world, "without the rubric row")
+
+    def test_one_risk_per_component_and_mode_whatever_the_number_of_jobs_or_their_facts(self):
+        listing = launchctl_list(("-", "2", "com.example.a"), ("-", "3", "com.example.b"), ("-", "0", "com.example.d"))
+        world = self.jobs(("com.example.a", {}), ("com.example.b", {}), ("com.example.c", {}), ("com.example.d", {}), ("com.example.e", {}),
+                          components=[("first", ["launchd:com.example.a", "launchd:com.example.b", "launchd:com.example.c", "launchd:com.example.e"], None),
+                                      ("second", ["launchd:com.example.d"], None)], listing=listing)
+        (world.books / "rubric.csv").write_text(self.RUBRIC_WITH_JOBS)
+        self.run_live(world)
+        self.assertEqual([line.split(",")[3:5] for line in self.risk_rows(world) if ",observe," in line],
+                         [["first", "job-failing"], ["first", "job-stopped"]],
+                         "two failing jobs and two not-loaded jobs in one component open one risk per mode, and a healthy component opens none")
+        self.assertCheckClean(world, "after two modes")
+
+    def test_a_risk_once_opened_is_not_opened_again_when_a_job_recovers_and_fails_again(self):
+        world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "2", "com.example.one")))
+        (world.books / "rubric.csv").write_text(self.RUBRIC_WITH_JOBS)
+        for status in ("2", "0", "5"):
+            world.listing.write_text(launchctl_list(("-", status, "com.example.one")))
+            self.run_live(world)
+        self.assertEqual(world.read("risks.csv").count(",observe,"), 1, "any state of a risk for the component and mode blocks a second")
+        self.assertEqual([line.split(",")[3] for line in world.read("observations.csv").splitlines() if "liveness" in line], ["failing", "ok", "failing"])
+
     def test_the_survey_report_has_a_liveness_section_only_when_the_sensor_ran(self):
         world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "4", "com.example.one")))
         out = self.run_live(world)
