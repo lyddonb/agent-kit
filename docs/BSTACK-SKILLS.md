@@ -47,7 +47,7 @@ Every skill is plain text an agent reads, so all of them work in Claude Code, Co
 | `principles` | principles | Named engineering principles (prove it works, fix root causes, subtract before you add, build the lever, and 20 more) that steer how an agent designs, builds and verifies. |
 <!-- END GENERATED: bstack-skills-index -->
 
-The sections below say more about each skill, grouped by what you want to do.
+The sections below say more about most skills, grouped by what you want to do; the list above names every one.
 
 ## The router
 
