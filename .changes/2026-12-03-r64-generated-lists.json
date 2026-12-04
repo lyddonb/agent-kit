@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "goal": "Replace the hand-kept skill list and playbook counts in the bstack docs with generated ones, and fix two wrong statements, so a skill added without the list changing fails make check.",
+  "changed": [
+    "kitgen fills the skill list in docs/BSTACK-SKILLS.md (32 skills, first sentence of each description) and the playbook table in docs/BSTACK.md from the skill and playbook files.",
+    "The three hand-written playbook counts (13, where there are 15) are gone from BSTACK.md, BSTACK-SKILLS.md and UPSTREAM.md; the generated list states the count.",
+    "large-work-item.md says a repeated approval of the same charter returns the earlier one and records nothing, which matches ledger charter approve.",
+    "The comment in .agents/checks.yaml says observe logs a failure and enforce sends it back.",
+    "CI runs validate.py --strict."
+  ],
+  "claims": [
+    {
+      "claim": "make check fails when a skill is added without regenerating, and fails on each of the four commits that added local-ci, waiting-on-me, parallel-next and state-machines when the list is left as the parent had it",
+      "verdict": "VERIFIED",
+      "check": "kitgen's GENERATED-block check run at each of 66c1558, cea0674, 027ac72, d4832bd with docs filled for the parent: each reports docs/BSTACK-SKILLS.md stale and exits 1; the parent passes. A scratch skill on this branch fails make check the same way.",
+      "commit": "b1abc83",
+      "record": ".changes/2026-12-03-r64-generated-lists/replay.txt",
+      "remaining": "The replay ran the block check, not make check, because the full check also reports files this branch's kitgen generates that the older trees never had, and the oldest tree has no changes.yaml."
+    }
+  ],
+  "next": [],
+  "release": {
+    "see": "changes.yaml bstack 0.69.4"
+  }
+}
