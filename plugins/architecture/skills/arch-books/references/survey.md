@@ -4,12 +4,12 @@
 
 ```sh
 uv run --python 3.12 scripts/arch.py survey BOOKS --projects FILE --owner LOGIN \
-  [--launch-agents DIR] [--tasks-dir DIR] [--home DIR] [--window-days 30] [--sensors LIST] [--launchd-list FILE] [--dry-run]
+  [--launch-agents DIR] [--tasks-dir DIR] [--home DIR] [--window-days 30] [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--dry-run]
 ```
 
 `--launch-agents` defaults to `HOME/Library/LaunchAgents`, `--tasks-dir` to `HOME/.claude/scheduled-tasks` and `--home` to the current user's home. A missing folder exits 2. `--window-days` is 1 to 60.
 
-`--sensors` is a comma-separated list of the sensors to run. The names are `schedule`, `activity` and `liveness`, and the default is `schedule,activity`, which is what the survey always did: `liveness` runs only when you name it. `--launchd-list` needs `liveness` and exits 2 without it. An unknown name, an empty list, an empty item or a name given twice exits 2. A sensor that is off reads none of its inputs: `--sensors activity` needs no launchd folder. Each sensor is one entry in a registry in `arch.py` (its name, its facts, the function that produces its observations and the risk it can open), so a new sensor adds one entry.
+`--sensors` is a comma-separated list of the sensors to run. The names are `schedule`, `activity` and `liveness`, and the default is `schedule,activity`, which is what the survey always did: `liveness` runs only when you name it. `--launchd-list` and `--heartbeat` need `liveness` and exit 2 without it. An unknown name, an empty list, an empty item or a name given twice exits 2. A sensor that is off reads none of its inputs: `--sensors activity` needs no launchd folder. Each sensor is one entry in a registry in `arch.py` (its name, its facts, the function that produces its observations and the risk it can open), so a new sensor adds one entry.
 
 ## systems.yaml
 
@@ -49,6 +49,7 @@ Header `date,sensor,subject,fact,detail`. Only `survey` appends. The key is `(se
 |---|---|---|
 | `schedule` | a job key | `listed` (a component claims it), `ignored`, `unlisted`, `missing` (a component claims a job that was not found), `gone` |
 | `liveness` | a `launchd:` or `runner:` job key that a component claims | `ok`, `failing`, `not-loaded`, `quiet`, `unread`, `gone` |
+| `liveness` | the reserved subject `survey` | `ran` (the heartbeat, below) |
 | `activity` | a project id | `consistent`, `active-quiet` (active, no branch move in the window), `dormant-busy` (dormant, a branch move in the window), `unread` (no readable clone), `gone` |
 
 `gone` is for a key of a sensor that ran, whose latest fact is not `gone` and that this run did not produce: a job no longer found and not claimed, or a project no longer in the projects file. A sensor that is off sweeps nothing, so a run without the `activity` sensor never marks a project `gone`. It gets one row with the detail `not found`. A key that comes back gets its normal fact as a new row. `gone` opens and closes nothing, and a third unchanged run adds nothing.
@@ -79,6 +80,8 @@ The fact is the first rule that applies:
 A running job is never `failing`: its status belongs to an earlier run. A claimed job whose plist was not found (the schedule sensor says `missing`) goes through the same table with the list alone, because a job can stay loaded after its plist is gone. With no list it is `unread`.
 
 A job key gets a row when it is new or its fact changes, like every other key. A job key that no component claims any more gets `gone` from a run that has the sensor on.
+
+**The heartbeat.** A job row is written only when a fact changes, so a quiet week and a dead daily job look the same in `observations.csv`. With `--heartbeat` (and the `liveness` sensor on), the first survey of each UTC day adds one row: sensor `liveness`, subject `survey`, fact `ran`, detail `jobs=<number of claimed jobs judged>; list=<yes or no>`. It is added when the key's latest row is dated before today or absent, so a second survey the same day adds nothing, and without `--heartbeat` no heartbeat row is ever written. A `--dry-run` with `--heartbeat` counts the row among those it would add and writes nothing. The `survey` key is never swept and never gets `gone`. `summary --json` reports the date of the latest heartbeat row as `observations.heartbeat`, or `null` when there is none.
 
 **What it misses.** It does not see a job that runs, logs and does nothing useful, or a job that hangs: a running job reads `ok`. With no list, a job with no log path reads `unread`. `launchctl list` reports the last exit status and no last-run time, so a loaded job that never fires reads `ok` unless its component sets `quiet_after_days`, and then only if its log has a time.
 

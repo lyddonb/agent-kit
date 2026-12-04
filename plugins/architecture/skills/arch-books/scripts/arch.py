@@ -4,7 +4,7 @@
     uv run --python 3.12 arch.py check BOOKS [--base REF] [--projects FILE]
     uv run --python 3.12 arch.py summary BOOKS [--json] [--base REF]
     uv run --python 3.12 arch.py survey BOOKS --projects FILE --owner LOGIN [--launch-agents DIR]
-        [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--launchd-list FILE] [--dry-run]
+        [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--dry-run]
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
         [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
         [--base REF] [--dry-run]
@@ -1605,8 +1605,10 @@ def csv_bytes(columns: tuple, rows: list) -> bytes:
 
 class Reading:
     def __init__(self, names: tuple, systems: Systems, projects: dict, launch_agents: Path, tasks_dir: Path,
-                 home: Path, owner: str, today: date, window_days: int, launchd_list: str | None = None):
+                 home: Path, owner: str, today: date, window_days: int, launchd_list: str | None = None,
+                 heartbeat: bool = False):
         self.names = names
+        self.heartbeat = heartbeat
         self.launchd_list = launchd_list
         self.systems = systems
         self.projects = projects
@@ -1757,10 +1759,15 @@ def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, ques
     current = [obs for name in reading.names for obs in SENSORS[name].observe(reading)]
     produced = {(obs.sensor, obs.subject) for obs in current}
     for key in sorted(inspection.observations):
-        if key[0] in reading.names and key not in produced and inspection.observations[key]["fact"] != GONE:
+        if key[0] in reading.names and key != HEARTBEAT and key not in produced and inspection.observations[key]["fact"] != GONE:
             current.append(Obs(key[0], key[1], GONE, "not found"))
     added = [obs for obs in current
              if (inspection.observations.get((obs.sensor, obs.subject)) or {}).get("fact") != obs.fact]
+    if reading.heartbeat:
+        seen = inspection.observations.get(HEARTBEAT)
+        if seen is None or seen["date"] < today:
+            judged = sum(1 for obs in current if obs.sensor == "liveness" and obs.fact != GONE)
+            added.append(Obs(*HEARTBEAT, HEARTBEAT_FACT, f"jobs={judged}; list={'yes' if reading.launchd is not None else 'no'}"))
     taken = {(risk.component, risk.failure_mode) for risk in inspection.risks.values()}
     next_id = max((int(risk_id[1:]) for risk_id in inspection.risks), default=0) + 1
     risk_rows = []
@@ -1917,6 +1924,8 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
     names = parse_sensors(args.sensors)
     if args.launchd_list is not None and "liveness" not in names:
         raise Unusable("--launchd-list needs the liveness sensor; add it to --sensors")
+    if args.heartbeat and "liveness" not in names:
+        raise Unusable("--heartbeat needs the liveness sensor; add it to --sensors")
     launch_agents = Path(args.launch_agents) if args.launch_agents else home / "Library" / "LaunchAgents"
     tasks_dir = Path(args.tasks_dir) if args.tasks_dir else home / ".claude" / "scheduled-tasks"
     today = utc_today()
@@ -1936,7 +1945,7 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
     if UNLISTED not in inspection.rubric:
         raise Unusable(f"{RUBRIC} has no {UNLISTED} row; add one before surveying")
     reading = Reading(names, inspection.systems, projects, launch_agents, tasks_dir, home, args.owner, today, args.window_days,
-                      args.launchd_list)
+                      args.launchd_list, args.heartbeat)
     plan = plan_survey(files, inspection, reading, questions, today.isoformat())
     after = inspect_books(plan["files"], project_ids=set(projects))
     if after.problems:
@@ -2138,6 +2147,7 @@ def main(argv: list[str] | None = None) -> int:
     survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a branch move this recent counts as activity, 1 to 60; default 30")
     survey.add_argument("--sensors", metavar="LIST", help=f"comma-separated sensors to run, from {', '.join(SENSORS)}; default {','.join(DEFAULT_SENSORS)}")
     survey.add_argument("--launchd-list", metavar="FILE", help="the text of launchctl list, read as a file; arch.py never runs launchctl; needs the liveness sensor")
+    survey.add_argument("--heartbeat", action="store_true", help="add a liveness survey row once per UTC day, so a brief can tell a quiet week from a dead job; needs the liveness sensor")
     survey.add_argument("--dry-run", action="store_true", help="print the report and write nothing")
     survey.set_defaults(func=cmd_survey)
     risk = sub.add_parser("risk", help="append one row for one event in a risk's life, judged by the same rules as check")

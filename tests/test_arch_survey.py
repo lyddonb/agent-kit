@@ -1157,6 +1157,69 @@ class LivenessTests(Case):
         self.assertEqual(world.read("risks.csv").count(",observe,"), 1, "any state of a risk for the component and mode blocks a second")
         self.assertEqual([line.split(",")[3] for line in world.read("observations.csv").splitlines() if "liveness" in line], ["failing", "ok", "failing"])
 
+    def heartbeats(self, world):
+        return [line for line in world.read("observations.csv").splitlines() if ",liveness,survey," in line]
+
+    def test_a_heartbeat_row_is_added_once_per_utc_day_and_only_when_asked(self):
+        world = self.jobs(("com.example.one", {}), ("com.example.two", {}), listing=launchctl_list(("-", "0", "com.example.one")))
+        before = world.snapshot()
+        self.run_live(world)
+        self.assertEqual(self.heartbeats(world), [], "without --heartbeat no heartbeat row is ever written")
+        self.run_live(world, "--heartbeat")
+        self.assertEqual(self.heartbeats(world), ["2026-11-28,liveness,survey,ran,jobs=2; list=yes"], "the first survey of the day with the flag adds one")
+        settled = world.snapshot()
+        self.run_live(world, "--heartbeat")
+        self.assertEqual(world.snapshot(), settled, "a second survey on the same UTC day adds no row")
+        self.run_live(world, "--heartbeat", today=TODAY + datetime.timedelta(days=1))
+        self.assertEqual(self.heartbeats(world), ["2026-11-28,liveness,survey,ran,jobs=2; list=yes", "2026-11-29,liveness,survey,ran,jobs=2; list=yes"],
+                         "the first survey of the next day adds exactly one, though no job changed")
+        self.run_live(world, "--heartbeat", today=TODAY + datetime.timedelta(days=1))
+        self.assertEqual(len(self.heartbeats(world)), 2, "and its rerun adds none")
+        self.assertCheckClean(world, "after three days of heartbeats")
+        self.assertNotEqual(world.snapshot(), before)
+
+    def test_a_heartbeat_without_a_list_says_so_and_a_dry_run_counts_it_without_writing(self):
+        world = self.jobs(("com.example.one", {}))
+        before = world.snapshot()
+        out = self.run_live(world, "--heartbeat", "--dry-run")
+        self.assertIn("observation liveness survey ran", out, "the report names the row")
+        self.assertRegex(out, r"(?m)^would add 2 observations, 0 risks, 0 questions$", "and counts it among the rows it would add")
+        self.assertEqual(world.snapshot(), before, "a dry run writes nothing")
+        self.run_live(world, "--heartbeat")
+        self.assertEqual(self.heartbeats(world), ["2026-11-28,liveness,survey,ran,jobs=1; list=no"])
+
+    def test_the_heartbeat_is_never_swept_and_a_heartbeat_row_dated_tomorrow_blocks_today(self):
+        world = self.jobs(("com.example.one", {}))
+        self.run_live(world, "--heartbeat")
+        (world.books / "systems.yaml").write_text(SYSTEMS_EMPTY)
+        self.run_live(world, "--heartbeat", today=TODAY + datetime.timedelta(days=1))
+        self.run_live(world, today=TODAY + datetime.timedelta(days=2))
+        self.survey_ok(world)
+        self.assertEqual([line.split(",")[3] for line in self.heartbeats(world)], ["ran", "ran"], "the survey key never gets gone")
+        self.assertEqual(self.rows(world)["launchd:com.example.one"], "gone,not found", "though the job key does")
+        world = self.jobs(("com.example.one", {}))
+        self.run_live(world, "--heartbeat", today=TODAY + datetime.timedelta(days=1))
+        self.run_live(world, "--heartbeat")
+        self.assertEqual(len(self.heartbeats(world)), 1, "a latest row dated after today means today already has one")
+
+    def test_a_heartbeat_needs_the_liveness_sensor(self):
+        world = self.jobs(("com.example.one", {}))
+        before = world.snapshot()
+        code, out, err = world.survey("--heartbeat")
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertIn("--heartbeat needs the liveness sensor", err, "the message says what to add")
+        self.assertEqual(world.snapshot(), before, "nothing was written")
+
+    def test_summary_reports_the_date_of_the_latest_heartbeat(self):
+        import json
+        world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "0", "com.example.one")))
+        self.run_live(world, "--heartbeat", today=TODAY - datetime.timedelta(days=3))
+        self.run_live(world, "--heartbeat", today=TODAY - datetime.timedelta(days=1))
+        block = json.loads(world.summary("--json")[1])["observations"]
+        self.assertEqual(block["heartbeat"], "2026-11-27", "the date of the latest (liveness, survey) row")
+        self.assertEqual(block["counts"]["liveness"]["ran"], 1, "the latest row per key is counted once")
+        self.assertIn("; heartbeat 2026-11-27\n", world.summary()[1], "the text line follows")
+
     def test_the_survey_report_has_a_liveness_section_only_when_the_sensor_ran(self):
         world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "4", "com.example.one")))
         out = self.run_live(world)
@@ -1293,10 +1356,11 @@ class NoProcessTests(Case):
                 mock.patch("os.system", refuse), mock.patch("os.popen", refuse):
             code, out, err = world.survey()
             (world.books / "systems.yaml").write_text(systems_text(("one", ["launchd:com.example.stray"], None)))
-            live_code, live_out, live_err = world.survey("--sensors", "schedule,activity,liveness", "--launchd-list", str(listing))
+            live_code, live_out, live_err = world.survey("--sensors", "schedule,activity,liveness", "--launchd-list", str(listing), "--heartbeat")
         self.assertEqual(code, 0, f"a full survey succeeds with every way to start a process refused\n{out}{err}")
         self.assertEqual(live_code, 0, f"and so does one that reads a launchctl list from a file\n{live_out}{live_err}")
         self.assertIn("liveness,launchd:com.example.stray,", world.read("observations.csv"), "the liveness sensor ran")
+        self.assertIn(",liveness,survey,ran,jobs=1; list=yes", world.read("observations.csv"), "and so did the heartbeat")
         observations = world.read("observations.csv")
         self.assertIn("activity,alpha,consistent,last_ref_move=2026-11-20; read=1", observations, "a clone was really read, with a date")
         self.assertIn("activity,delta,active-quiet,last_ref_move=2026-01-01", observations, "and another")
@@ -1576,6 +1640,69 @@ class PropertyTests(Case):
                     write_plist(world.agents, f"back{index}.plist", label)
             self.assertEqual(world.survey()[0], 0, f"seed {seed}: jobs that return survey")
             self.assertCheckClean(world, f"seed {seed} after jobs returned")
+            self.assertEqual(world.summary("--json")[0], 0, f"seed {seed}: summary accepts the books")
+
+
+class LivenessPropertyTests(Case):
+    LABELS = ["com.example.a", "com.example.b", "A.b", "a-b", "x" * 70, "com.example.long." + "y" * 150]
+    NOISE = ["", "\t", "\t\t\t", "PID\tStatus\tLabel", "garbage", "-\t0", "-\t0\t", "\t0\tcom.example.a", "1\t2\t3\t4",
+             "-\t" + "9" * 400 + "\tcom.example.a", "9" * 400 + "\t0\tcom.example.b", "-\t0\t" + "z" * 5000, "\u2028\t0\tA.b",
+             "-\t0\tcaf\u00e9", "\x00\x00", "-\t-0\tcom.example.a", "-\t+3\tcom.example.b", " -\t0\tcom.example.a", "-\t0\tcom.example.a\r"]
+
+    def test_any_list_and_any_log_times_leave_books_that_pass_check_and_a_second_run_adds_nothing(self):
+        for seed in range(25):
+            generator = random.Random(seed)
+            folder = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+            labels = generator.sample(self.LABELS, generator.randint(1, len(self.LABELS)))
+            components = []
+            world = self.world(projects=PLAIN_PROJECTS)
+            for index, label in enumerate(labels):
+                keys = {}
+                for key in ("StandardOutPath", "StandardErrorPath"):
+                    choice = generator.choice(["none", "file", "file", "missing", "link", "relative", "folder"])
+                    path = folder / f"{index}-{key}"
+                    if choice == "file":
+                        keys[key] = touch(path, generator.randint(-5, 90))
+                    elif choice == "missing":
+                        keys[key] = str(path)
+                    elif choice == "link":
+                        target = touch(folder / f"target-{index}-{key}", generator.randint(0, 30))
+                        path.symlink_to(target)
+                        keys[key] = str(path)
+                    elif choice == "relative":
+                        keys[key] = f"{index}.log"
+                    elif choice == "folder":
+                        path.mkdir()
+                        keys[key] = str(path)
+                write_plist(world.agents, f"{index}.plist", label, **keys)
+                quiet = generator.choice([None, 1, 7, 60])
+                components.append((f"c{index}", [f"launchd:{label}"], quiet))
+            (world.books / "systems.yaml").write_text(systems_text(*components))
+            (world.books / "rubric.csv").write_text(LivenessTests.RUBRIC_WITH_JOBS)
+            lines = []
+            for label in labels:
+                if generator.random() < 0.8:
+                    lines.append(f"{generator.choice(['-', '-', str(generator.randint(1, 99999))])}\t{generator.choice([0, 0, 1, -9, 78, 2 ** 31])}\t{label}")
+            lines += [generator.choice(self.NOISE) for _ in range(generator.randint(0, 12))]
+            generator.shuffle(lines)
+            given = generator.random() < 0.8
+            listing = world.root / "list.txt"
+            listing.write_text("\n".join(lines) + generator.choice(["", "\n"]), encoding="utf-8", errors="surrogatepass") if given else None
+            flags = ["--sensors", "schedule,activity,liveness", "--heartbeat"] + (["--launchd-list", str(listing)] if given else [])
+            code, out, err = world.survey(*flags)
+            self.assertEqual(code, 0, f"seed {seed}: the survey succeeds\n{out}{err}\n{lines!r}")
+            self.assertCheckClean(world, f"seed {seed} after the first survey")
+            settled = world.snapshot()
+            self.assertEqual(world.survey(*flags)[0], 0, f"seed {seed}: the second survey succeeds")
+            self.assertEqual(world.snapshot(), settled, f"seed {seed}: the second survey on the same UTC day adds no row")
+            for label in labels:
+                self.assertEqual(len([line for line in world.read("observations.csv").splitlines() if f",liveness,launchd:{label}," in line]), 1,
+                                 f"seed {seed}: {label} has one row")
+            later = world.survey(*flags, today=TODAY + datetime.timedelta(days=1))
+            self.assertEqual(later[0], 0, f"seed {seed}: the next day surveys\n{later[1]}{later[2]}")
+            self.assertCheckClean(world, f"seed {seed} the next day")
+            self.assertEqual(world.read("observations.csv").count(",liveness,survey,ran,"), 2, f"seed {seed}: one heartbeat per day")
             self.assertEqual(world.summary("--json")[0], 0, f"seed {seed}: summary accepts the books")
 
 
