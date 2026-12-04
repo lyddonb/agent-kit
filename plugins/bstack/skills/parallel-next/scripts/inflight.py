@@ -67,10 +67,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "waiting-on-me" / "scripts"))
 try:
-    from waiting import find_repos, git, github_slug
+    from waiting import find_repos, github_slug
 except ImportError:
     sys.exit("inflight.py: needs the waiting-on-me skill installed beside parallel-next (it reads repos with its waiting.py)")
 
+SAFE_GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 HOT_WINDOW = 30
 HOT_SHARE = 0.4
 HOT_MIN_COMMITS = 10
@@ -194,8 +195,13 @@ def idle_hours(tree: Path) -> int | None:
     return int((time.time() - int(match.group(1))) // 3600) if match else None
 
 
+
+def git(path: Path, *args: str) -> str | None:
+    proc = subprocess.run([*SAFE_GIT, "-C", str(path), *args], capture_output=True, text=True)
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
 def dirty_paths(tree: Path) -> list[str] | None:
-    proc = subprocess.run(["git", "-C", str(tree), "status", "--porcelain", "-z", "--untracked-files=all"],
+    proc = subprocess.run([*SAFE_GIT, "-C", str(tree), "status", "--porcelain", "-z", "--untracked-files=all"],
                           capture_output=True, text=True)
     if proc.returncode != 0:
         return None
@@ -260,7 +266,7 @@ def worktree_blobs(tree: Path, paths: list[str]) -> dict[str, str | None] | None
         else:
             blobs[p] = ABSENT
     if files:
-        proc = subprocess.run(["git", "-C", str(tree), "hash-object", "--stdin-paths"], input="\n".join(files) + "\n",
+        proc = subprocess.run([*SAFE_GIT, "-C", str(tree), "hash-object", "--stdin-paths"], input="\n".join(files) + "\n",
                               capture_output=True, text=True)
         hashes = proc.stdout.split()
         if proc.returncode != 0 or len(hashes) != len(files):
@@ -281,7 +287,7 @@ def on_default(tree: Path, base: str, default: str, paths: list[str]) -> set[str
 
 
 def merged_into(tree: Path, default: str) -> bool:
-    if subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", "HEAD", default],
+    if subprocess.run([*SAFE_GIT, "-C", str(tree), "merge-base", "--is-ancestor", "HEAD", default],
                       capture_output=True).returncode != 0:
         return False
     head = git(tree, "rev-parse", "HEAD")
