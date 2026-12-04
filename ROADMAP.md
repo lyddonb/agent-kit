@@ -853,6 +853,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** a test per roles-file shape (missing file, missing role, list, `inherit`, `cli:`) and every generated block regenerated.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+**Status (2026-12-03):** done in bstack 0.69.3: `role.py`, `tests/test_role.py`, and the roles snippet cut to the judgment calls.
 
 ### R67. qualitydirector's command reference moves into `--help`
 **What:** The 74.5 KB `SKILL.md` keeps when to use each command and the judgment calls; flags, columns and validation rules move into each subcommand's `--help` (or `quality.py help TOPIC`), built from the script's own definitions. A test fails when `SKILL.md` passes a size budget or names a flag argparse lacks.
