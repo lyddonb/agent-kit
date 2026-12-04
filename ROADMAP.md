@@ -808,6 +808,8 @@ anything changes. Full analysis: the Agent Kit project's `plans/context-clutter.
 |---|---|---|
 | Knowledge base lookup only behind a passing eval, by id not similarity | R42 (done 2026-11-26: step 4 removed) | R16 depends on it |
 | Ablate beau-mode's always-on load | R43 | Feeds R25's cuts |
+| A repeatable context audit: text to checks, then ablation | R62 | Runs R25's method; R63 schedules it |
+| The first audit's cuts in this repo: wrong facts, six checks that replace prose, then the ablation | R64 to R72 | One charter run (Beau approved 2026-12-03); units land as separate PRs |
 | The curator learns from PR trails, not docs | A line here until lyddonb/curator is in the workspace | curator's roadmap (knowledge factory K2) |
 | Rejections and flags name what misled the agent | R23 (edited in place) | agent-ledger's `rejection` type |
 
@@ -815,6 +817,90 @@ Both evals need a judge model. Beau allowed one for these two only (H17, 2026-11
 `cli:cursor-agent:gpt-5.6-sol-high`, run through R11.
 
 ## P1
+
+### R62. A repeatable context audit
+**Done 2026-12-03** in the `context-audit` skill (this entry's pull request). The skill
+inventories a repo's agent-facing text by how it loads, counts which files agents actually open
+from Claude Code transcripts, sorts claims into restates, enforced, enforceable, dup and judgment,
+sends the enforceable ones through **correct**, and keeps judgment text only when a blinded
+ablation with a committed pre-registration says it earns its place (`context_audit.py decide`).
+`stamp` and `due` record an audit and say when the next one is due. It is R25's method as a skill,
+extended from bstack's skills to every AGENTS.md, rule and spec doc.
+**Still open:** `reads` covers Claude Code only (no Cursor or Codex transcripts, no Grep hits).
+The first harness-wide audit's results and plans live outside this repo; the cuts it proposes for
+this repo arrive as their own entries.
+
+### R64. Fix the wrong facts and generate the hand-kept lists
+**What:** `large-work-item.md` says the ledger refuses a second approval; `ledger charter approve` returns the earlier one as a no-op. Text that implies commit-gate or the stop checks block when their mode is `observe` says what they actually do. `docs/BSTACK-SKILLS.md` misses six skills and "13 playbooks" appears in five places where there are 15: kitgen generates the skill list and the playbook count from `kit.yaml` and the playbook files, or the hand-kept copies go. CI runs `validate.py --strict` (0 warnings today, so the flip costs nothing).
+**Where:** `plugins/bstack/skills/beau-mode/playbooks/large-work-item.md`, `docs/BSTACK*.md`, `tools/kitgen.py`, `.github/workflows/validate.yml`.
+**Depends on:** R62 (done).
+**Playbook:** Feature.
+**Done when:** `make check` fails when a skill is added without the list changing; replayed on the commits that added local-ci, waiting-on-me, parallel-next and state-machines, it fails on each.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+
+### R65. Commit trailers and subjects are linted, not described
+**What:** `debrief.py check` also checks every commit on `base..head`: exactly one `Verified:` trailer in the trailer block, and a Conventional Commits subject. Opening a PR's step 2 and 3 shrink to the rule's name and the command; the checker's message names the fix (`git commit --amend --trailer ...`).
+**Where:** `plugins/bstack/skills/debrief/scripts/debrief.py`, `playbooks/opening-a-pr.md`, tests.
+**Depends on:** R62 (done).
+**Playbook:** Feature.
+**Done when:** replayed over the repo's merged history with the false-failure rate written in the PR first; a commit with a typed-in `Verified:` line set apart from the trailer block fails.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+
+### R66. `role.py` answers which model a role uses
+**What:** A script prints a role's entry for the current tool (a model, `inherit`, or a `cli:` spec) from the project's and the user's `roles.yaml`. The roles snippet that beau-mode and every skill with subagents inline shrinks to one line naming the script.
+**Where:** `plugins/bstack/skills/beau-mode/scripts/role.py`, `plugins/bstack/snippets/roles.md`, tests.
+**Depends on:** R62 (done).
+**Playbook:** Feature.
+**Done when:** a test per roles-file shape (missing file, missing role, list, `inherit`, `cli:`) and every generated block regenerated.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+
+### R67. qualitydirector's command reference moves into `--help`
+**What:** The 74.5 KB `SKILL.md` keeps when to use each command and the judgment calls; flags, columns and validation rules move into each subcommand's `--help` (or `quality.py help TOPIC`), built from the script's own definitions. A test fails when `SKILL.md` passes a size budget or names a flag argparse lacks.
+**Where:** `plugins/bstack/skills/qualitydirector/**`, tests.
+**Depends on:** R62 (done).
+**Playbook:** Feature.
+**Done when:** the size test fails on today's `SKILL.md` and passes after; every command the skill names runs as written.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+
+### R68. cfo and arch skills: the books snippet once, error messages that name the fix
+**What:** The generated books snippet loads in one cfo skill, not four. `books.py`'s `changed since REF` and `forbidden content` messages and arch.py's `illegal move` and `a past row was edited` messages name the fix, and the skill tables that explain them go. `references/risk-lifecycle.md` is generated from `TRANSITIONS`.
+**Where:** `plugins/cfo/**`, `plugins/architecture/**`, `tools/kitgen.py`, tests.
+**Depends on:** R63 merged first (it changes `arch.py`).
+**Playbook:** Feature.
+**Done when:** a test per message; `make check` fails when the lifecycle doc drifts from `TRANSITIONS`.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+
+### R69. beau-help's catalog is one short line per skill
+**What:** kitgen emits a short line per skill (a `short:` field, or the description's first sentence) for `beau-help/references/catalog.md`, which today restates every full description.
+**Where:** `tools/kitgen.py`, `plugins/bstack/skills/beau-help/**`.
+**Depends on:** R62 (done).
+**Playbook:** Feature.
+**Done when:** `make check` passes and the catalog is under a third of its current size.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+
+### R70. One command for what's next; leak-check runs in the gates
+**What:** `next.py` runs waiting, inflight and the roadmap reader in order and prints one report, so a workspace's agent file names one command, not three with their flags. `quality.py leak-check` runs from commit-gate and push-gate on a public repo, in observe mode.
+**Where:** `plugins/bstack/skills/parallel-next/scripts/`, `plugins/bstack/hooks/`, tests.
+**Depends on:** R62 (done).
+**Playbook:** Feature.
+**Done when:** `next.py` output equals the three commands' output on a fixture workspace; the gate's replay over 30 days of pushes stays under a 2% fire rate, written in the PR before the replay.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+
+### R71. Every number in a brief comes from the summary
+**What:** A `brief-check` in `quality.py`, `books.py` and `arch.py`: each number in a brief appears in the `summary --json` it embeds, and proposals are capped as the role's rules say. `books.py vercel --week MONDAY` computes the Pacific week's bounds and DST offset that a brief prompt now explains in prose. The books repos' agent files then point at the checks.
+**Where:** the three scripts, tests; the books repos' workflows call the check (their own PRs).
+**Depends on:** R62 (done).
+**Playbook:** Feature.
+**Done when:** the check fails on 7b9617f's parent, the brief before hand arithmetic was removed.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+
+### R72. Ablate what the audit left
+**What:** Run the context-audit skill's ablation over the whole stack: everything installed, domain-only, minimal root. Two tasks from R43's set, three replicates per condition, each condition in its own config folder, a leak audit on transcripts, a blind judge on another model family, and `context_audit.py decide` on a rule committed before the runs. Delete what it drops; a cut to the always-on load goes through agentfiles profiles.
+**Where:** `plugins/bstack/**` and agentfiles profiles, by verdict.
+**Depends on:** R64 to R71 merged or declined, so it tests the text that is left.
+**Playbook:** Eval.
+**Done when:** `decide`'s output and every replicate's score are in the PR, with R43's noise band beside each verdict.
+**Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
 
 ### R42. Knowledge base lookup only behind a passing eval
 **Done 2026-11-26** in bstack 0.50.0 (pull request 132). Step 4 is removed. With the KB MCP server installed as it is,
@@ -1056,6 +1142,7 @@ because disasters are too rare to measure.
 | Three-option proposals inside the other roles' limits | R55 | Reads the CFO's and the Quality Director's summaries |
 | Structure sensors | R56 | None |
 | Sources loaded by id, and a monthly reading pass | R57 | The rule R42 set |
+| The daily survey says when a repo is due for a context audit | R63 | R62's `due` |
 
 **How to work these.** The role never changes code, CI, config or infrastructure. A fix is a
 question for Beau. When he accepts one, the role opens a docs-only pull request that adds an
@@ -1153,6 +1240,24 @@ them, so the way in is a commit that already has write access. The risk is low a
 keeps running as it is.
 **Prioritize when:** the next change to `weekly-claude-code.sh`, or before a books repo takes
 commits from anyone or anything other than its owner's own sessions, whichever comes first.
+
+### R63. The daily survey says when a repo is due for a context audit
+**What:** `arch.py survey` runs `context_audit.py due` on every active project's checkouts and
+writes one observation per repo. A repo due for an audit (no record, a record older than 90
+days, or always-loaded or invoked text grown more than 20% since) becomes a question in the
+weekly brief that names the repo and why, never a risk, and never an action: the audit runs as
+the `context-audit` skill in the owning repo, in a session Beau starts. Text is no structure, so
+the Lanes paragraph gains one line: the role raises that an audit is due; the audit and its edits
+belong to the owning repo.
+**Where:** the R54 script and its tests, `references/survey.md`.
+**Depends on:** R54 (done) and R62 (done).
+**Playbook:** Feature.
+**Done when:** on fixture checkouts with one repo never audited, one audited last week and one
+whose AGENTS.md doubled since, the survey writes exactly two due observations, and a second run
+the same day adds nothing.
+**Why not done:** asked for on 2026-12-03 with R62; it is a new sensor, so it is its own pull request.
+**Prioritize when:** now (Beau asked for it, 2026-12-03). Unlike R56's sensors it reads a script's
+exit code, not prose, so the noise argument that holds R56 does not apply.
 
 ## P2
 

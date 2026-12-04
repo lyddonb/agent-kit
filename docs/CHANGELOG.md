@@ -3,6 +3,13 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.69.0 (2026-12-03)
+
+- New `context-audit` skill: measure the agent-facing text in your repos by how it loads (always, on invoke, on read), find which files agents never open from your Claude Code transcripts, turn every mechanical rule into a check through `correct`, and keep the rest only if a blinded ablation says it earns its place.
+- `context_audit.py decide` applies a pre-registered prune rule to ablation scores. It refuses unless the rule's last change was committed before the commit that added the scores, so a rule moved after the results are in decides nothing.
+- `context_audit.py stamp` records an audit in `.agents/context-audit.json`, and `due` exits 1 once a repo's last audit is more than 90 days old or its always-loaded or invoked text has grown more than 20%.
+- Try: `Run `python3 context_audit.py inventory .` in a repo, then `python3 context_audit.py reads . --since 2026-11-01` to see which of its docs agents opened.`
+
 ## bstack 0.68.4 (2026-12-03)
 
 - beau-help lists architecture 0.4.1, whose daily job dates its commit and log line from the survey's own UTC date.

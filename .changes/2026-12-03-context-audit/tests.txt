@@ -1,0 +1,23 @@
+test_units (tests.test_context_audit.ClaimsTest) ... ok
+test_drops_larger_set_that_does_not_lead_by_margin (tests.test_context_audit.DecideTest) ... ok
+test_keeps_larger_set_that_leads_by_margin (tests.test_context_audit.DecideTest) ... ok
+test_refuses_rule_recommitted_after_the_scores (tests.test_context_audit.DecideTest) ... ok
+test_refuses_scores_committed_with_the_rule (tests.test_context_audit.DecideTest) ... ok
+test_refuses_too_few_replicates (tests.test_context_audit.DecideTest) ... ok
+test_refuses_uncommitted_rule (tests.test_context_audit.DecideTest) ... ok
+test_refuses_uncommitted_scores (tests.test_context_audit.DecideTest) ... ok
+test_fresh_stamp_is_not_due_and_old_one_is (tests.test_context_audit.DueTest) ... ok
+test_growth_of_always_loaded_text_makes_it_due (tests.test_context_audit.DueTest) ... ok
+test_never_audited_is_due (tests.test_context_audit.DueTest) ... ok
+test_repo_is_named_by_its_origin_not_its_folder (tests.test_context_audit.DueTest) ... ok
+test_loads_are_classified_and_fixtures_skipped (tests.test_context_audit.InventoryTest) ... ok
+test_skill_description_counted_as_index_bytes (tests.test_context_audit.InventoryTest) ... ok
+test_counts_reads_skills_and_shell_reads_only (tests.test_context_audit.ReadsTest) ... ok
+test_same_name_in_another_repo_is_not_a_read (tests.test_context_audit.ReadsTest) ... ok
+test_slash_command_counts_as_a_skill_load (tests.test_context_audit.ReadsTest) ... ok
+test_worktree_and_relative_paths_map_to_the_repo (tests.test_context_audit.ReadsTest) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 17.946s
+
+OK
