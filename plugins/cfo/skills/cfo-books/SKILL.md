@@ -7,7 +7,7 @@ metadata:
   version: "0.1.0"
 ---
 
-# CFO books: check, append, summary, claude-code, vercel, runs, history
+# CFO books: check, append, summary, forecast, claude-code, vercel, runs, history
 
 Run the checker before you commit anything to the books. The other cfo skills do this before they commit.
 
@@ -99,6 +99,26 @@ api_equivalent: total, by_project{}, claude_code_latest_week   (e.g. "2026-W43",
 runs: count, actual_total, compared{runs, estimate, actual},
       rows[{source, run_id, sealed_date, tier, estimate_usd, actual_usd, estimate_tokens, actual_tokens,
             spend_entries, estimated_entries, adjustments, line}]   (missing figures are null)
+```
+
+## Forecast from drivers
+
+```sh
+uv run --python 3.12 <skill dir>/scripts/books.py forecast BOOKS_DIR [--month YYYY-MM] [--as-of YYYY-MM-DD] [--runs TIER=PER_WEEK ...] [--json]
+```
+
+Answers "what does adding two tier 3 runs a week cost?" from drivers. It runs the same checks as `summary` first. `--as-of` defaults to today and `--month` to the month of `--as-of`. Output has two parts that are never summed, and no key or line adds them:
+- **Cash** is stage 1: the month's `monthly_equivalent` and the renewals due, computed as `summary` does. Agent runs add cash only through billed spend entries (`spend_entries` minus `estimated_entries` over the runs sealed in the month); `billed_entries` says how many it found.
+- **API-equivalent**, one line per tier 1 to 3: observed runs a week (runs of the tier whose `sealed_date` is in the 28 days ending at `--as-of`, divided by 4), the asked rate, the median adjusted actual per run over every run of the tier, and `monthly` = asked rate x median x 52 / 12. A tier with no priced runs prints `no runs to price tier N` and has `null` figures.
+- `--runs TIER=PER_WEEK` adds that many runs a week to the tier's observed rate (`--runs 3=2` is two more tier 3 runs a week). The output shows the observed and asked rates side by side. One flag per tier.
+
+`--json` money values are strings with two decimals; rates are plain decimals. Keys:
+
+```
+month, as_of, currency, window_days
+cash: monthly_equivalent, renewals[{vendor, plan, amount_usd, cadence, next, days}], runs_sealed_in_month, billed_entries
+api_equivalent: tiers[{tier, runs_in_window, observed_per_week, extra_per_week, asked_per_week,
+                       runs_priced, median_actual, monthly}]   (median_actual and monthly are null with no priced runs)
 ```
 
 ## Price Claude Code usage

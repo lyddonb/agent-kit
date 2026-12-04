@@ -5,6 +5,7 @@ Usage:
     uv run --python 3.12 books.py check BOOKS_DIR [--base REF]
     uv run --python 3.12 books.py append BOOKS_DIR ROWS_CSV
     uv run --python 3.12 books.py summary BOOKS_DIR --month YYYY-MM [--as-of YYYY-MM-DD] [--json]
+    uv run --python 3.12 books.py forecast BOOKS_DIR [--month YYYY-MM] [--as-of YYYY-MM-DD] [--runs TIER=PER_WEEK ...] [--json]
     uv run --python 3.12 books.py vercel BOOKS_DIR FOCUS_JSONL [--through YYYY-MM-DD] [--dry-run] [--json]
     uv run --python 3.12 books.py runs BOOKS_DIR REPO_DIR [--run RUN_ID] [--source NAME] [--dry-run] [--json]
     uv run --python 3.12 books.py history BOOKS_DIR --tier N [--roles ROLES] [--json]
@@ -1539,12 +1540,12 @@ def render_summary(s: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
-def cmd_summary(args: argparse.Namespace) -> int:
+def _open_books(args: argparse.Namespace) -> tuple[Books, str, date] | int:
     books_dir = Path(args.books_dir)
     if not books_dir.is_dir():
         print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
         return 2
-    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", args.month):
+    if args.month is not None and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", args.month):
         print(f"books.py: --month must look like 2026-10, got {args.month!r}", file=sys.stderr)
         return 2
     if args.as_of is None:
@@ -1559,10 +1560,114 @@ def cmd_summary(args: argparse.Namespace) -> int:
     if problems:
         for p in problems:
             print(p)
-        print(f"{len(problems)} problems; no summary from unchecked books")
+        print(f"{len(problems)} problems; no {args.command} from unchecked books")
         return 1
-    result = summarize(books, args.month, as_of)
+    return books, args.month or as_of.strftime("%Y-%m"), as_of
+
+
+def cmd_summary(args: argparse.Namespace) -> int:
+    opened = _open_books(args)
+    if isinstance(opened, int):
+        return opened
+    books, month, as_of = opened
+    result = summarize(books, month, as_of)
     print(json.dumps(result, indent=2) if args.json else render_summary(result))
+    return 0
+
+
+FORECAST_TIERS = (1, 2, 3)
+FORECAST_WINDOW_DAYS = 28
+WEEKS_IN_WINDOW = Decimal(FORECAST_WINDOW_DAYS // 7)
+WEEKS_PER_MONTH = Decimal(52) / Decimal(12)
+
+
+def _rate(d: Decimal) -> str:
+    return format(d.normalize(), "f")
+
+
+def forecast(books: Books, month: str, as_of: date, extra: dict[int, Decimal]) -> dict[str, Any]:
+    first, _ = _month_bounds(month)
+    records = run_records(books)
+    in_month = [r for r in records if r.sealed_date.startswith(month)]
+    renewals, _ = _renewals(books, as_of)
+    window_start = as_of - timedelta(days=FORECAST_WINDOW_DAYS)
+    tiers: list[dict[str, Any]] = []
+    for tier in FORECAST_TIERS:
+        mine = [r for r in records if r.tier == tier]
+        recent = [r for r in mine if window_start < date.fromisoformat(r.sealed_date) <= as_of]
+        priced = [r.actual_usd for r in mine if r.actual_usd is not None]
+        observed = Decimal(len(recent)) / WEEKS_IN_WINDOW
+        asked = observed + extra.get(tier, Decimal(0))
+        median = statistics.median(priced) if priced else None
+        tiers.append({
+            "tier": tier, "runs_in_window": len(recent), "observed_per_week": _rate(observed),
+            "extra_per_week": _rate(extra.get(tier, Decimal(0))), "asked_per_week": _rate(asked),
+            "runs_priced": len(priced),
+            "median_actual": None if median is None else _m(median),
+            "monthly": None if median is None else _m(asked * median * WEEKS_PER_MONTH),
+        })
+    return {
+        "month": month, "as_of": as_of.isoformat(), "currency": "USD",
+        "window_days": FORECAST_WINDOW_DAYS,
+        "cash": {"monthly_equivalent": _monthly_equivalent(books, first, _month_bounds(month)[1])["total"],
+                 "renewals": renewals,
+                 "runs_sealed_in_month": len(in_month),
+                 "billed_entries": sum(r.spend_entries - r.estimated_entries for r in in_month)},
+        "api_equivalent": {"tiers": tiers},
+    }
+
+
+def _runs(n: int) -> str:
+    return f"{n} run" if n == 1 else f"{n} runs"
+
+
+def render_forecast(f: dict[str, Any]) -> str:
+    cash = f["cash"]
+    out = [f"Cash for {f['month']} (stage 1, from the ledger; agent runs add to it only through billed spend entries):",
+           f"  monthly equivalent (run-rate): ${cash['monthly_equivalent']} a month",
+           f"  renewals in the next {RENEWAL_WINDOW_DAYS} days (as of {f['as_of']}):"]
+    if not cash["renewals"]:
+        out.append("    none")
+    for r in cash["renewals"]:
+        amount = "unknown amount" if r["amount_usd"] is None else f"${r['amount_usd']}"
+        out.append(f"    {r['next']} (in {r['days']} days): {r['vendor']} {r['plan']}, {amount}, {r['cadence']}")
+    out.append(f"  billed agent-run spend entries sealed in {f['month']}: {cash['billed_entries']}"
+               f" (from {_runs(cash['runs_sealed_in_month'])})")
+    out.append("")
+    out.append("API-equivalent (stage 2, not cash, never added to the cash line):")
+    for t in f["api_equivalent"]["tiers"]:
+        if t["median_actual"] is None:
+            out.append(f"  no runs to price tier {t['tier']}")
+            continue
+        asked = f"asked {t['asked_per_week']} a week"
+        asked += f" (observed + {t['extra_per_week']})" if t["extra_per_week"] != "0" else " (no --runs)"
+        out.append(f"  tier {t['tier']}: observed {t['observed_per_week']} a week"
+                   f" ({_runs(t['runs_in_window'])} in the {f['window_days']} days to {f['as_of']}), {asked};"
+                   f" median actual ${t['median_actual']} a run over {_runs(t['runs_priced'])};"
+                   f" ${t['monthly']} a month")
+    return "\n".join(out)
+
+
+def _tier_rate(text: str) -> tuple[int, Decimal]:
+    tier, sep, rate = text.partition("=")
+    if not (sep and tier.isdigit() and int(tier) in FORECAST_TIERS and _decimal(rate) and not rate.startswith("-")):
+        raise argparse.ArgumentTypeError(f"must look like 3=2 (tier 1, 2 or 3, runs per week), got {text!r}")
+    return int(tier), Decimal(rate)
+
+
+def cmd_forecast(args: argparse.Namespace) -> int:
+    extra: dict[int, Decimal] = {}
+    for tier, rate in args.runs or []:
+        if tier in extra:
+            print(f"books.py: --runs names tier {tier} twice", file=sys.stderr)
+            return 2
+        extra[tier] = rate
+    opened = _open_books(args)
+    if isinstance(opened, int):
+        return opened
+    books, month, as_of = opened
+    result = forecast(books, month, as_of, extra)
+    print(json.dumps(result, indent=2) if args.json else render_forecast(result))
     return 0
 
 
@@ -2365,6 +2470,14 @@ def main(argv: list[str] | None = None) -> int:
     summary.add_argument("--as-of", metavar="YYYY-MM-DD", help="today by default; fixes the renewals window")
     summary.add_argument("--json", action="store_true")
     summary.set_defaults(func=cmd_summary)
+    fc = sub.add_parser("forecast", help="what a month costs from drivers: a cash line and API-equivalent lines per tier, never summed")
+    fc.add_argument("books_dir", metavar="BOOKS_DIR")
+    fc.add_argument("--month", metavar="YYYY-MM", help="the month of --as-of by default")
+    fc.add_argument("--as-of", metavar="YYYY-MM-DD", help="today by default; ends the 28-day window and sets the renewals window")
+    fc.add_argument("--runs", action="append", type=_tier_rate, metavar="TIER=PER_WEEK",
+                    help="add this many runs a week to the tier's observed rate (repeatable, one per tier)")
+    fc.add_argument("--json", action="store_true")
+    fc.set_defaults(func=cmd_forecast)
     cc = sub.add_parser("claude-code", help="price local Claude Code usage at API rates, one row per project per ISO week")
     cc.add_argument("books_dir", metavar="BOOKS_DIR")
     cc.add_argument("--since", required=True, metavar="YYYY-MM-DD", help="rounded down to its Monday")
