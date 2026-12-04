@@ -9,9 +9,15 @@ one comment on the PR with the end of the log, edited in place on later runs.
 A job is (repo, sha, PR number or branch). Its status on GitHub is its state:
 none -> pending (posted when the run starts) -> success | failure | error. `error` means the run
 did not start (no scripts/ci, the checkout failed, or a PR head that conflicts with its base);
-`failure` means scripts/ci exited non-zero or timed out. A tick skips a sha that already has a
-finished `local-ci` status, and re-runs one whose `pending` is older than the timeout (a run that
-died), so ticks can repeat safely.
+`failure` means scripts/ci exited non-zero, or was stopped at the time limit TIME_LIMIT_RUNS times
+in a row. A tick skips a sha that already has a finished `local-ci` status, and re-runs one whose
+`pending` is older than the timeout (a run that died), so ticks can repeat safely.
+
+The time limit. A run that reaches --timeout is killed. That says the machine was slow or the
+script hung, not that a test failed, so the status stays `pending` with a description that starts
+`stopped for time` and gives the machine's load, and the next tick runs the head again while it is
+still the head. The count of stops since the sha's last verdict is read from its statuses on
+GitHub, so no tick has to remember it.
 
 The queue. A tick runs one job at a time and reads the queue from GitHub again before each one:
 open PR heads, the oldest PR first, then the default branch head of every repo: someone waits
@@ -95,6 +101,8 @@ LOG_TAIL_LINES = 80
 COMMENT_LIMIT = 60000
 DESCRIPTION_LIMIT = 140
 DEFAULT_INTERVAL = 120
+TIME_LIMIT_RUNS = 2
+STOPPED_FOR_TIME = "stopped for time"
 PRIORITIES = {"standard": {"ProcessType": "Standard"},
               "background": {"ProcessType": "Background", "LowPriorityIO": True}}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -227,10 +235,29 @@ def branch_job(repo: Repo, branch: str) -> Job:
     return Job(repo, head["sha"], f"refs/heads/{branch}", branch, None, branch)
 
 
+def statuses(job: Job, context: str = CONTEXT) -> List[dict]:
+    """The sha's statuses in one context, the newest first."""
+    listed = gh(f"repos/{job.repo.github}/commits/{job.sha}/statuses?per_page=100")
+    return [s for s in listed if s["context"] == context]
+
+
 def latest_status(job: Job, context: str = CONTEXT) -> Optional[dict]:
-    statuses = gh(f"repos/{job.repo.github}/commits/{job.sha}/statuses?per_page=100")
-    mine = [s for s in statuses if s["context"] == context]  # newest first
+    mine = statuses(job, context)
     return mine[0] if mine else None
+
+
+def stopped_for_time(status: dict) -> bool:
+    return status["state"] == "pending" and (status.get("description") or "").startswith(STOPPED_FOR_TIME)
+
+
+def stops_for_time(job: Job) -> int:
+    """How many runs of the sha were stopped at the time limit since its last verdict."""
+    count = 0
+    for status in statuses(job):
+        if status["state"] != "pending":
+            break
+        count += stopped_for_time(status)
+    return count
 
 
 def needs_run(job: Job, timeout: int) -> bool:
@@ -239,6 +266,8 @@ def needs_run(job: Job, timeout: int) -> bool:
         return True
     if latest["state"] != "pending":
         return False
+    if stopped_for_time(latest):
+        return True
     started = dt.datetime.fromisoformat(latest["updated_at"].replace("Z", "+00:00"))
     age = (dt.datetime.now(dt.timezone.utc) - started).total_seconds()
     return age > timeout + 300
@@ -517,7 +546,10 @@ def report(job: Job, state: str, description: str, log: Optional[Path]) -> None:
 
 def run_job(job: Job, timeout: int, force: bool = False) -> str:
     """Run one job and post its result. Returns the final state, with the reason in brackets when
-    the head got no verdict. Unless `force`, a conflicted PR head is not run, and a branch head
+    the head got no verdict: a run stopped at the time limit leaves `pending` for a later tick,
+    until TIME_LIMIT_RUNS in a row make it a failure.
+
+    Unless `force`, a conflicted PR head is not run, and a branch head
     whose files already passed as another commit takes that verdict without a run."""
     work = state_dir() / "work" / job.repo.github.replace("/", "__") / job.sha
     logs = state_dir() / "logs" / job.repo.github.replace("/", "__")
@@ -587,7 +619,16 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
             state, description = "success", f"passed in {elapsed} on {host_name()}"
             note_pass(job)
         elif code is None:
-            state, description = "failure", f"timed out after {took(timeout)} on {host_name()}"
+            run_number = stops_for_time(job) + 1
+            if run_number < TIME_LIMIT_RUNS:
+                state, shown = "pending", None
+                description = (f"{STOPPED_FOR_TIME} after {took(timeout)} on {host_name()} "
+                               f"(load {os.getloadavg()[0]:.0f} on {os.cpu_count()} cores): no verdict, "
+                               f"runs again while it is the head (run {run_number} of {TIME_LIMIT_RUNS})")
+                return f"pending ({description})"
+            state = "failure"
+            description = (f"timed out after {took(timeout)} on {host_name()} in {TIME_LIMIT_RUNS} runs "
+                           "in a row; not run again")
         else:
             state = "failure"
             description = f"failed in {elapsed} on {host_name()}: {last_line(log)}"

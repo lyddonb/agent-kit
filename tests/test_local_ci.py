@@ -208,7 +208,8 @@ class Harness(unittest.TestCase):
     def started(self):
         """The shas whose runs started, in order."""
         return [url.rsplit("/", 1)[-1] for method, url, body in self.read_state().get("calls", [])
-                if method == "POST" and "/statuses/" in url and body["state"] == "pending"]
+                if method == "POST" and "/statuses/" in url and body["state"] == "pending"
+                and body["description"].startswith("running on")]
 
     def conflicts_with_main(self, sha):
         p = subprocess.run(["git", "-C", str(self.origin), "merge-tree", "--write-tree", "refs/heads/main", sha],
@@ -283,13 +284,6 @@ class LocalCITest(Harness):
         self.run_ci("tick")
         self.assertEqual(self.final(sha)[-1]["state"], "error")
         self.assertIn("scripts/ci", self.final(sha)[-1]["description"])
-
-    def test_timeout_is_failure(self):
-        sha = self.add_pr(6, "sleep 30")
-        p = self.run_ci("run", "--pr", "6", "--timeout", "1")
-        self.assertEqual(p.returncode, 1)
-        self.assertEqual(self.final(sha)[-1]["state"], "failure")
-        self.assertIn("timed out", self.final(sha)[-1]["description"])
 
     def test_moved_head_posts_nothing_for_the_old_sha(self):
         old = self.add_pr(7, "echo ok")
@@ -649,6 +643,77 @@ class SupersededTest(Harness):
         out, err = run.communicate(timeout=60)
         self.assertEqual(run.returncode, 0, out + err)
         self.assertEqual(self.final(old)[-1]["state"], "success", "each default branch verdict is kept")
+
+
+class TimeLimitTest(Harness):
+    """A run stopped at the time limit has no verdict: the head runs again, and only a second stop in a row is red."""
+
+    def setUp(self):
+        super().setUp()
+        st = self.read_state()
+        st["statuses"][self.main_sha] = [{"state": "success", "context": "local-ci", "updated_at": "2000-01-01T00:00:00Z"}]
+        self.write_state(st)
+        self.fast = self.tmp / "fast"
+        self.slow_unless_fast = f'[ -e "{self.fast}" ] || sleep 30; echo ok'
+
+    def states(self, sha):
+        return [s["state"] for s in self.read_state()["statuses"][sha]]
+
+    def test_a_run_stopped_for_time_is_not_a_failure_and_a_later_tick_runs_the_head_again(self):
+        sha = self.add_pr(1, self.slow_unless_fast)
+        p = self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.states(sha), ["pending", "pending"], "no red status: the run gave no verdict")
+        said = self.read_state()["statuses"][sha][-1]["description"]
+        self.assertIn("stopped for time after 1s on testhost", said)
+        self.assertRegex(said, r"load \d+ on \d+ cores", "the status says how busy the machine was")
+        self.assertIn("runs again", said)
+        self.assertIn("run 1 of 2", said)
+        self.assertLessEqual(len(said), 140, "GitHub cuts a description at 140 characters")
+        self.assertEqual(self.read_state()["comments"], [], "a stop for time opens no comment")
+        self.assertEqual(self.started(), [sha], "the tick that stopped it does not run it again")
+        self.fast.touch()
+        p = self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started(), [sha, sha], "the next tick runs the head again, with no wait for the pending to go stale")
+        self.assertEqual(self.states(sha)[-1], "success")
+
+    def test_a_second_stop_in_a_row_is_a_failure_with_the_log(self):
+        sha = self.add_pr(2, "echo slow step; " + self.slow_unless_fast)
+        self.run_ci("tick", "--timeout", "1")
+        self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(self.states(sha), ["pending", "pending", "pending", "failure"])
+        said = self.final(sha)[-1]["description"]
+        self.assertIn("timed out after 1s", said)
+        self.assertIn("2 runs in a row", said)
+        comments = self.read_state()["comments"]
+        self.assertEqual(len(comments), 1, "a head that is red gets the log")
+        self.assertIn("slow step", comments[0]["body"])
+        self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(len(self.states(sha)), 4, "a head that stays red is not run a third time")
+
+    def test_the_count_starts_again_after_a_verdict(self):
+        sha = self.add_pr(3, self.slow_unless_fast)
+        self.run_ci("tick", "--timeout", "1")
+        self.fast.touch()
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.states(sha)[-1], "success")
+        self.fast.unlink()
+        p = self.run_ci("run", "--pr", "3", "--force", "--timeout", "1")
+        self.assertEqual(p.returncode, 1, "a run with no verdict is not a pass")
+        self.assertIn("stopped for time", p.stdout)
+        last = self.read_state()["statuses"][sha][-1]
+        self.assertEqual(last["state"], "pending", "one stop after a verdict is the first of a new series")
+        self.assertIn("run 1 of 2", last["description"])
+
+    def test_a_default_branch_head_stopped_for_time_runs_again_too(self):
+        sha = self.move_main(self.slow_unless_fast)
+        self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(self.states(sha), ["pending", "pending"])
+        self.assertIn("stopped for time", self.read_state()["statuses"][sha][-1]["description"])
+        self.fast.touch()
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.states(sha)[-1], "success")
 
 
 REFUSED = {"status": "completed", "conclusion": "failure", "steps": [], "runner_name": None}
