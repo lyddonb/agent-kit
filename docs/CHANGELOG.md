@@ -31,6 +31,11 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - `debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing.
 - Opening a PR's steps 2 and 3 shrink to the rule's name, the allowed values and the command; the checker's message carries the fix.
 
+## bstack 0.69.4 (2026-12-03)
+
+- The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed.
+- The Large work item playbook says what `ledger charter approve` does when the charter is already approved: it returns the earlier approval and records nothing, so a wrong actor stays.
+
 ## architecture 0.5.0 (2026-12-03)
 
 - `arch.py survey --context-audit SCRIPT` asks the context-audit skill's `due` about each repo of an active project and records one `context-audit` row per repo: `ok`, `due` or `unread`. A repo that turns `due` (no audit record, a last audit over 90 days old, or agent text grown more than 20% since) adds one question that names the repo and why. It is never a risk: the audit and its edits belong to that repo.
