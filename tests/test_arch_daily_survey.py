@@ -1065,19 +1065,55 @@ class ScriptText(unittest.TestCase):
                 self.assertIsNone(re.search(r"\s-f\b|\s-[a-zA-Z]*f[a-zA-Z]*\s|\+HEAD|:\+|\s\+[A-Za-z]", line), f"a force flag or + refspec on a push line: {line}")
         self.assertEqual(len(re.findall(r"\bpush -q\b", self.code)), 1, "one place pushes")
 
-    def test_it_never_loads_unloads_starts_stops_or_signals_a_job_outside_its_own_agent_code(self):
-        managing = re.search(r"^manage_agent\(\) \{\n.*?^\}\n", self.code + "\n", re.S | re.M)
-        self.assertIsNotNone(managing, "the install, uninstall, run-now and status code is one function")
-        interrupt_kill = '  [ -z "$CHILD" ] || kill "$CHILD" 2>/dev/null || true'
-        self.assertEqual(self.code.count(interrupt_kill), 1, "the one other kill is the interrupt handler stopping its own child command")
-        outside = self.code.replace(managing.group(0), "").replace(interrupt_kill, "")
-        for word in ("bootout", "bootstrap", "kickstart", "enable", "disable", "kill", "unload", "stop", "start", "remove"):
-            self.assertIsNone(re.search(rf"(?<![\w-]){word}(?![\w-])", outside), f"{word} must not appear outside manage_agent and the interrupt handler")
+    INTERRUPT_KILL = '  [ -z "$CHILD" ] || kill "$CHILD" 2>/dev/null || true'
+    LIST_CALL = 'bg launchctl list >"$W/launchd.list" 2>"$W/launchd.err" || finish failed "launchctl list"'
+    OWN_TARGETS = re.compile(r'launchctl (bootout|bootstrap|print|kickstart) ("\$DOMAIN/\$LABEL"|"\$DOMAIN" "\$PLIST")(?= |$|\))')
+    VERBS = ("bootout", "bootstrap", "kickstart", "enable", "disable", "kill", "pkill", "killall", "load", "unload", "submit",
+             "remove", "stop", "start")
+
+    @classmethod
+    def agent_function(cls, code):
+        return re.search(r"^manage_agent\(\) \{\n.*?^\}\n", code + "\n", re.S | re.M)
+
+    @classmethod
+    def launchctl_problems(cls, code):
+        managing = cls.agent_function(code)
+        if managing is None:
+            return ["the install, uninstall, run-now and status code is not one function named manage_agent"]
+        problems = []
+        outside = code.replace(managing.group(0), "").replace(cls.INTERRUPT_KILL, "")
+        for word in cls.VERBS:
+            if re.search(rf"(?<![\w.-]){word}(?![\w-])", outside):
+                problems.append(f"{word} appears outside manage_agent and the interrupt handler")
         uses = [line.strip() for line in outside.splitlines() if re.search(r"\blaunchctl\b", re.sub(r'"[^"\n]*"', '""', line))]
-        self.assertEqual(uses, ['bg launchctl list >"$W/launchd.list" 2>"$W/launchd.err" || finish failed "launchctl list"'],
-                         "outside manage_agent the only launchctl call reads the list")
+        if uses != [cls.LIST_CALL]:
+            problems.append(f"outside manage_agent the only launchctl call must be the list call, found {uses}")
+        for line in managing.group(0).splitlines():
+            if re.search(r"\blaunchctl\b", line) and not cls.OWN_TARGETS.search(line):
+                problems.append(f"manage_agent names a target other than its own label, domain or plist: {line.strip()}")
+        return problems
+
+    def test_it_never_loads_unloads_starts_stops_or_signals_a_job_outside_its_own_agent_code(self):
+        self.assertEqual(self.launchctl_problems(self.code), [], "a plain edit that touches another job would show here")
+        self.assertEqual(self.code.count(self.INTERRUPT_KILL), 1, "the one other kill is the interrupt handler stopping its own child command")
+        managing = self.agent_function(self.code).group(0)
         for word in ("bootout", "bootstrap", "kickstart"):
-            self.assertIn(word, managing.group(0), "the check does find these words where they belong")
+            self.assertIn(word, managing, "the check does find these words where they belong")
+
+    def test_the_text_check_catches_a_plain_edit_that_would_touch_another_job(self):
+        edits = {
+            "a load": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl load /x.plist",  1),
+            "a submit": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl submit -l other -- true", 1),
+            "a pkill": self.code.replace("write_stamp() {", "write_stamp() {\n  pkill -f other", 1),
+            "a killall": self.code.replace("write_stamp() {", "write_stamp() {\n  killall other", 1),
+            "a stop outside": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl stop other", 1),
+            "a second list call": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl list other", 1),
+            "another label in manage_agent": self.code.replace('launchctl print "$DOMAIN/$LABEL" >/dev/null', 'launchctl print "$DOMAIN/com.other.job" >/dev/null', 1),
+            "another target in manage_agent": self.code.replace('launchctl kickstart "$DOMAIN/$LABEL"', 'launchctl kickstart "$DOMAIN/$OTHER"', 1),
+        }
+        for name, edited in edits.items():
+            self.assertNotEqual(edited, self.code, f"{name}: the edit applied")
+            self.assertNotEqual(self.launchctl_problems(edited), [], f"{name}: the text check must report it")
 
     def test_it_never_merges_approves_closes_or_deletes(self):
         for pattern in (r"gh pr\b", r"\bgit merge(?![-\w])", r"/merge", r"pulls/[^ ]*/(reviews|merge)", r"--method\s+(DELETE|PUT|PATCH)",
