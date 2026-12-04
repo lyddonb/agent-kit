@@ -1,0 +1,8 @@
+# p4-3a-lane3: /cfo:spend-snapshot expands from /Users/beaulyddon/code/agent-runtime/.worktrees/agent-kit-p4.3a-forecast at 3e4f915, via verify-kit control-kit (no login, no model call)
+ok   evidence-dir      <tmp>
+doctor: ready to drive
+Adding marketplace…✔ Successfully added marketplace: agent-kit (declared in user settings)
+{"command":"install","outcome":"ok","plugin":"cfo@agent-kit","pluginId":"cfo@agent-kit","scope":"user","message":"Successfully installed plugin: cfo@agent-kit (scope: user)"}
+trigger exit (1 expected, not logged in): 1
+Base directory for this skill: /Users/beaulyddon/code/agent-runtime/.worktrees/agent-kit-p4.3a-forecast/plugins/cfo/skills/spend-snapshot
+count of 'forecast' in the expanded body: 2
