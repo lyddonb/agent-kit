@@ -37,21 +37,21 @@ Rules that always apply:
 ## Steps
 
 1. **Describe the run's shape**: its rigor tier, the staffing (roles, models, how many agents), the planned calls (implementation units, review panels, arenas, swarm lanes), expected wall-clock time, and any cloud resources it will create (deployments, databases, storage).
-2. **Find comparable history.** Look in the books and in the project's run ledgers (`.audit/runs/*/ledger.jsonl` `spend` entries, if the project uses agent-ledger) for past runs of the same tier. Use their actual cost per unit of work. With fewer than five comparable runs, say so and fall back to step 3.
+2. **Find comparable history.** Run `books.py history BOOKS_DIR --tier N --roles <the roles you staffed, like judgment,code,reviewers>`. It reads the books' sealed runs of that tier, applies their adjustments and prints each run's estimate, actual and ratio (actual divided by estimate), then the median ratio, the lowest and highest ratio and the median actual per run. It narrows to runs with the same role set when five or more match, and says so when it falls back to the tier. If it prints `history: N runs, too few to calibrate`, say so and go to step 3. Do not read the ledgers by hand.
 3. **Price from first principles** when history is thin: tokens per call times the provider's current price per token for each model (look prices up; don't rely on memory), plus cloud resources at their list prices. State every assumption.
 4. **Split the two numbers.**
    - **API-equivalent cost**: the token cost at metered prices, whatever plan the user is on.
    - **Cash cost**: what actually leaves the account. On a flat subscription it's usually zero extra, unless the run would push past the plan's limits or uses metered services (API keys, cloud usage).
-5. **Give a range**: a typical figure and a high figure (the high one covers retries, a scrapped design, or a longer run). With history, use the spread of past runs; without it, use typical plus 50%.
+5. **Give a range**: a typical figure and a high figure (the high one covers retries, a scrapped design, or a longer run). With history from `books.py history`, the typical figure is the median actual per run it printed, or your step 3 price when this run differs from the past ones, and the high figure is the typical figure times the highest ratio in the output. When history is too thin, the high figure is typical plus 50%.
 6. **Propose limits**: dollars, tokens and wall-clock time for the charter's budget, set at the high figure, never above the project's ceiling in the books.
 
 ## Reply
 
-A short table (item, assumption, API-equivalent, cash), the typical and high totals, the proposed budget in the charter's front-matter format:
+A short table (item, assumption, API-equivalent, cash) and the typical and high totals. Then one line from the history command, `Past tier N estimates ran X times actual, from A to B, over N runs`. X, A and B are the median, lowest and highest ratio the command printed, and N is its run count. With too little history, copy the command's `history: N runs, too few to calibrate` line instead. Then the proposed budget in the charter's front-matter format. `estimate.usd` and `budget.usd` are API-equivalent, the unit `ledger spend` records and the `spend` gate compares. Cash stays its own line in the table.
 
 ```yaml
-estimate: {usd: <typical cash>, tokens: <typical>, wall_clock: <typical>, calls: {...}}
-budget: {usd: <high cash>, tokens: <high>, wall_clock: <high>, max_parallel_agents: <n>}
+estimate: {usd: <typical API-equivalent>, tokens: <typical>, wall_clock: <typical>, calls: {...}}
+budget: {usd: <high API-equivalent>, tokens: <high>, wall_clock: <high>, max_parallel_agents: <n>}
 ```
 
-and one sentence on what would change the estimate most.
+Finish with one sentence on what would change the estimate most.
