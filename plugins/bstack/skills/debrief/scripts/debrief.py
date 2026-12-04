@@ -38,6 +38,9 @@ the base branch and full history, `fetch-depth: 0`). It compares HEAD with where
 
     fails   when a file outside the bookkeeping files changed and no record was added
     checks  every record the pull request added or edited
+    lints   every commit on REF..HEAD (merge commits skipped): a Conventional Commits subject and
+            exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, none <reason>);
+            a `Verified:` line typed outside the trailer block is not read by git, so it fails
 
 A pull request that touches only bookkeeping files (see BOOKKEEPING) needs no record. With
 `--observe` it prints what it would have failed and exits 0, for a repo trying the check out.
@@ -82,6 +85,11 @@ INFERRED = "inferred"
 # verify-work's receipt.py and scaffold-product's check-product.py have the same list.
 BOOKKEEPING = (".audit", ".changes", ".evidence", "docs/phases", "docs/plans", "docs/DECISIONS.md", "ROADMAP.md",
                "HUMAN_TASKS.md", "IDEAS.md")
+COMMIT_TYPES = ("feat", "fix", "docs", "refactor", "test", "chore", "perf", "ci", "build", "style", "revert")
+SUBJECT = re.compile(rf"^(?:{'|'.join(COMMIT_TYPES)})(?:\([^()]+\))?!?: \S.*(?<!\.)$")
+STAMP = re.compile(r"^(?:receipt \S+|verify-work|tests|none \S.*)$")
+STAMP_LINE = re.compile(r"^Verified:", re.IGNORECASE | re.MULTILINE)
+FIX = "git -c trailer.ifexists=replace commit --amend --no-edit --trailer 'Verified: tests'"
 EXEMPT = f"{DIR}/exempt"
 WILDCARD = re.compile(r"[*?\[]")
 
@@ -415,6 +423,35 @@ def base_paths(root: Path, base: str) -> Tuple[Optional[List[Path]], int]:
     return [root / p for p in touched if is_record(p)], rc
 
 
+def commit_problems(root: Path, rev_range: str) -> Optional[List[str]]:
+    """One problem per commit in `rev_range` (merge commits skipped) whose subject isn't Conventional
+    Commits or whose message doesn't carry exactly one `Verified:` trailer. None when git can't list it."""
+    sep, end = "\x1e", "\x1f"
+    fmt = f"%h{sep}%s{sep}%(trailers:key=Verified,valueonly,separator=%x1d){sep}%B{end}"
+    done = git(root, "log", "--no-merges", f"--format={fmt}", rev_range)
+    if done.returncode != 0:
+        return None
+    problems: List[str] = []
+    for entry in done.stdout.split(end):
+        if not entry.strip():
+            continue
+        sha, subject, trailers, body = entry.strip("\n").split(sep, 3)
+        if not SUBJECT.match(subject):
+            problems.append(f"{sha}: subject {subject!r} is not `type(scope): subject` with type one of "
+                            f"{', '.join(COMMIT_TYPES)}, no trailing period")
+        values = [v for v in trailers.split("\x1d") if v.strip()]
+        typed = len(STAMP_LINE.findall(body))
+        if typed > len(values):
+            problems.append(f"{sha}: a `Verified:` line sits outside the trailer block, so git does not read it; "
+                            f"fix with `{FIX}`")
+        elif len(values) != 1:
+            problems.append(f"{sha}: {len(values)} `Verified:` trailers, need exactly 1; fix with `{FIX}`")
+        elif not STAMP.match(values[0].strip()):
+            problems.append(f"{sha}: `Verified: {values[0].strip()}` is not receipt <run-id>, verify-work, tests "
+                            f"or none <reason>; fix with `{FIX}`")
+    return problems
+
+
 def cmd_check(args: argparse.Namespace, root: Path) -> int:
     owed = 0
     if args.base:
@@ -429,6 +466,14 @@ def cmd_check(args: argparse.Namespace, root: Path) -> int:
         return 2
     else:
         paths = [Path(f) for f in args.files] or record_paths(root)
+    if args.base:
+        found = commit_problems(root, f"{args.base}..HEAD")
+        if found is None:
+            print(f"cannot list the commits between {args.base!r} and HEAD", file=sys.stderr)
+            return 2
+        for line in found:
+            print(f"commit {line}", file=sys.stderr)
+        owed += len(found)
     bad = 0
     for path in paths:
         _, errors = parse(root, path)

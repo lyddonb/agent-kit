@@ -166,9 +166,10 @@ class BaseCheckTest(DebriefBase):
         sh(self.repo, "git", "branch", "-M", "main")
         sh(self.repo, "git", "switch", "-qc", "work")
 
-    def commit(self, message="work"):
+    def commit(self, message="work", raw=False):
         sh(self.repo, "git", "add", "-A")
-        done = sh(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", message)
+        text = message if raw else f"chore: {message}\n\nVerified: tests"
+        done = sh(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", text)
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def change_source(self, name="app.py"):
@@ -269,6 +270,77 @@ class BaseCheckTest(DebriefBase):
     def test_observe_without_base_and_an_unknown_base_under_observe_are_usage_errors(self):
         self.assertEqual(self.debrief("check", "--observe").returncode, 2)
         self.assertEqual(self.debrief("check", "--base", "origin/nope", "--observe").returncode, 2)
+
+    def lint(self, message):
+        sh(self.repo, "git", "reset", "-q", "--hard", "main")
+        (self.repo / "app.py").write_text("print(1)\n")
+        self.commit(message, raw=True)
+        self.write(self.good)
+        self.commit()
+        return self.check()
+
+    def test_a_commit_with_one_verified_trailer_passes(self):
+        done = self.lint("feat(app): add it\n\nWhy it matters.\n\nVerified: tests\nCo-Authored-By: A <a@example.com>")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_verified_line_typed_above_the_trailer_block_fails_and_names_the_fix(self):
+        done = self.lint("fix: add it\n\nVerified: tests\n\nCo-Authored-By: A <a@example.com>")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("outside the trailer block", done.stderr)
+        self.assertIn("git -c trailer.ifexists=replace commit --amend --no-edit --trailer", done.stderr)
+
+    def test_a_commit_with_no_verified_trailer_fails(self):
+        done = self.lint("feat: add it")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("0 `Verified:` trailers", done.stderr)
+
+    def test_two_verified_trailers_fail(self):
+        done = self.lint("feat: add it\n\nVerified: tests\nVerified: verify-work")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("2 `Verified:` trailers", done.stderr)
+
+    def test_a_value_outside_the_allowed_ones_fails(self):
+        for value in ("make check passes", "none", "receipt"):
+            with self.subTest(value=value):
+                done = self.lint(f"feat: add it\n\nVerified: {value}")
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("is not receipt <run-id>", done.stderr)
+
+    def test_every_allowed_value_passes(self):
+        for value in ("tests", "verify-work", "receipt 20261203-abc", "none docs only"):
+            with self.subTest(value=value):
+                done = self.lint(f"feat: add it\n\nVerified: {value}")
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_subject_that_is_not_conventional_fails(self):
+        for subject in ("wip release files", "Feat: add it", "feat: add it.", "feat add it", "feature: add it"):
+            with self.subTest(subject=subject):
+                done = self.lint(f"{subject}\n\nVerified: tests")
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("is not `type(scope): subject`", done.stderr)
+
+    def test_scopes_breaking_marks_and_every_listed_type_pass(self):
+        for subject in ("feat(a, b): x", "fix(api)!: x", "ci: x", "revert: x", "perf(core): x"):
+            with self.subTest(subject=subject):
+                done = self.lint(f"{subject}\n\nVerified: tests")
+                self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_observe_reports_a_commit_problem_and_exits_zero(self):
+        self.lint("feat: add it")
+        done = self.debrief("check", "--base", "main", "--observe")
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("0 `Verified:` trailers", done.stderr)
+
+    def test_merge_commits_are_not_linted(self):
+        self.change_source()
+        self.write(self.good)
+        self.commit()
+        sh(self.repo, "git", "switch", "-q", "main")
+        sh(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "--no-ff", "-qm", "Merge work", "work")
+        sh(self.repo, "git", "switch", "-q", "-c", "pr", "HEAD")
+        sh(self.repo, "git", "reset", "-q", "--hard", "HEAD")
+        done = self.debrief("check", "--base", "HEAD^1")
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_an_unknown_base_is_a_usage_error(self):
         done = self.debrief("check", "--base", "origin/nope")
@@ -400,7 +472,7 @@ class BaseCheckTest(DebriefBase):
             path = self.write(self.good, name)
             blob = sh(self.repo, "git", "hash-object", "-w", str(path)).stdout.strip()
             sh(self.repo, "git", "update-index", "--add", "--cacheinfo", f"{mode},{blob},.changes/{name}")
-        sh(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "modes")
+        sh(self.repo, "git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "chore: modes\n\nVerified: tests")
         done = self.check()
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         self.assertIn("2026-11-21-link.json: git holds it as mode 120000", done.stderr)
