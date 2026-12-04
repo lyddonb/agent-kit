@@ -1692,7 +1692,7 @@ def judge_manifest(name: str, text: str, locks: set, listed_fully: bool = True) 
         declares = pyproject_declares(text)
         return declares, declares and listed_fully and not locks.intersection(PYTHON_LOCKS)
     lines = requirement_lines(text)
-    return bool(lines), any("==" not in line for line in lines)
+    return bool(lines), any("==" not in line.partition(";")[0] for line in lines)
 
 
 @dataclass
