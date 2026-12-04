@@ -22,6 +22,8 @@ In `BOOKS`, run `git fetch origin`. If an open PR's branch starts with `quality/
 Q fetch BOOKS FETCHED
 ```
 
+Flags, caps and failure messages: `Q help fetch`.
+
 Lists each watched repo's completed runs on GitHub and downloads their test records. With no `--since` it starts three days before the latest run already booked for each repo, or seven days back for a repo with none. Read the last line: it says how many runs were fetched, listed, and skipped as forks, as pushes off the default branch, as already booked, and as having no test record.
 
 If `questions.md` has an open question about a run that could not be fetched, run `fetch` once more with `--since` set to the date in that question, so the run is tried again.
@@ -36,6 +38,8 @@ If every download fails with `Forbidden` while the runs list fine, the network i
 Q ingest BOOKS FETCHED
 ```
 
+Rules it enforces: `Q help ingest`.
+
 Books each new run once: a row in `books/runs.csv`, a row per failing test in `books/failures.csv` (at most 200 per run record), and the per-test rows in `books/tests-weekly.csv`. One line per file says `booked`, `skipped, already booked`, or `rejected: <file>: <reason>`. The last line says how many runs were booked.
 
 Exit 1 means something was rejected or left unread. What was good is still booked. Report each rejection and unread run by name in the brief. Never edit a fetched file, a manifest or a books file to get past a rejection: a rejection is a finding.
@@ -47,6 +51,8 @@ Exit 1 means something was rejected or left unread. What was good is still booke
 ```sh
 Q summary BOOKS --json > FETCHED/summary.json
 ```
+
+What each key means: `Q help summary`.
 
 This is the only source of numbers. It reports the latest week that has runs, and its `week` key says which: state that week in the headline. Every value is an integer; times are milliseconds. Copy values exactly and write the unit as `ms`. `suite_ms_change` already holds the change from the prior four weeks; when it is `null` there are no earlier weeks, so write "no earlier weeks".
 
@@ -72,6 +78,8 @@ Update `BOOKS/questions.md` by the rules at its top: a new question takes the ne
 ```sh
 Q check BOOKS --base origin/main
 ```
+
+What it checks: `Q help check`.
 
 It must print `ok, N rows, 0 problems`. CI runs the same check. If it names a problem in a books file, do not edit the file: tell Beau what `ingest` wrote and why the check refused it, and stop without opening a PR.
 

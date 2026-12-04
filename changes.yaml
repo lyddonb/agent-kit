@@ -16,9 +16,16 @@
 
 - date: 2026-12-03
   plugin: bstack
-  version: 0.69.3
+  version: 0.69.4
   changes:
     - "beau-help lists cfo 0.6.0."
+
+- date: 2026-12-03
+  plugin: bstack
+  version: 0.69.3
+  changes:
+    - "The qualitydirector skill shrinks from 74.5 KB to under 7 KB. Each command's flags, columns, caps and validation rules now print from `quality.py help TOPIC` (topics: record, record-junit, books, fetch, ingest, local-runs, job-books, visibility, volume, pulls, summary, book-skills, leak-check, audit-ci, check), and `quality.py COMMAND --help` names the topics it needs. The skill keeps when to use each command, the order of a run and the judgment rules."
+    - "A test fails when the skill passes a 20 KB budget, or when the skill, its references or a help topic name a `--flag` the command does not take or a help topic that does not exist. The three approval rules stay in the skill."
 
 - date: 2026-12-03
   plugin: bstack
