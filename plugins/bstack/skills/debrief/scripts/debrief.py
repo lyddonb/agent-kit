@@ -426,29 +426,32 @@ def base_paths(root: Path, base: str) -> Tuple[Optional[List[Path]], int]:
 def commit_problems(root: Path, rev_range: str) -> Optional[List[str]]:
     """One problem per commit in `rev_range` (merge commits skipped) whose subject isn't Conventional
     Commits or whose message doesn't carry exactly one `Verified:` trailer. None when git can't list it."""
-    sep, end = "\x1e", "\x1f"
-    fmt = f"%h{sep}%s{sep}%(trailers:key=Verified,valueonly,separator=%x1d){sep}%B{end}"
-    done = git(root, "log", "--no-merges", f"--format={fmt}", rev_range)
-    if done.returncode != 0:
+    shallow = git(root, "rev-parse", "--is-shallow-repository")
+    listed = git(root, "log", "--no-merges", "--format=%h", rev_range)
+    if listed.returncode != 0 or shallow.stdout.strip() != "false":
         return None
+    head = git(root, "rev-parse", "--short", "HEAD").stdout.strip()
     problems: List[str] = []
-    for entry in done.stdout.split(end):
-        if not entry.strip():
-            continue
-        sha, subject, trailers, body = entry.strip("\n").split(sep, 3)
+    for sha in listed.stdout.split():
+        fix = FIX if sha == head else (f"GIT_SEQUENCE_EDITOR=\"sed -i.bak 's/^pick {sha}/edit {sha}/'\" git rebase -i {sha}^, "
+                                       f"then {FIX}, then git rebase --continue")
+        message = git(root, "show", "-s", "--format=%s%x00%B", sha)
+        stamps = git(root, "show", "-s", "--format=%(trailers:key=Verified,valueonly,separator=%x00)", sha)
+        if message.returncode != 0 or stamps.returncode != 0:
+            return None
+        subject, body = message.stdout.split("\0", 1)
         if not SUBJECT.match(subject):
             problems.append(f"{sha}: subject {subject!r} is not `type(scope): subject` with type one of "
                             f"{', '.join(COMMIT_TYPES)}, no trailing period")
-        values = [v for v in trailers.split("\x1d") if v.strip()]
-        typed = len(STAMP_LINE.findall(body))
-        if typed > len(values):
+        values = [v for v in stamps.stdout.rstrip("\n").split("\0") if v.strip()]
+        if not values and STAMP_LINE.search(body):
             problems.append(f"{sha}: a `Verified:` line sits outside the trailer block, so git does not read it; "
-                            f"fix with `{FIX}`")
+                            f"fix with `{fix}`")
         elif len(values) != 1:
-            problems.append(f"{sha}: {len(values)} `Verified:` trailers, need exactly 1; fix with `{FIX}`")
+            problems.append(f"{sha}: {len(values)} `Verified:` trailers, need exactly 1; fix with `{fix}`")
         elif not STAMP.match(values[0].strip()):
             problems.append(f"{sha}: `Verified: {values[0].strip()}` is not receipt <run-id>, verify-work, tests "
-                            f"or none <reason>; fix with `{FIX}`")
+                            f"or none <reason>; fix with `{fix}`")
     return problems
 
 
@@ -469,7 +472,8 @@ def cmd_check(args: argparse.Namespace, root: Path) -> int:
     if args.base:
         found = commit_problems(root, f"{args.base}..HEAD")
         if found is None:
-            print(f"cannot list the commits between {args.base!r} and HEAD", file=sys.stderr)
+            print(f"cannot list the commits between {args.base!r} and HEAD in full; a shallow clone needs "
+                  f"`fetch-depth: 0`", file=sys.stderr)
             return 2
         for line in found:
             print(f"commit {line}", file=sys.stderr)

@@ -289,6 +289,23 @@ class BaseCheckTest(DebriefBase):
         self.assertIn("outside the trailer block", done.stderr)
         self.assertIn("git -c trailer.ifexists=replace commit --amend --no-edit --trailer", done.stderr)
 
+    def test_prose_that_starts_with_verified_does_not_count_when_the_trailer_is_there(self):
+        done = self.lint("fix(parser): handle empty input\n\nVerified: by hand earlier, it crashed.\nNow it returns [].\n\nVerified: tests")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_separator_bytes_in_a_message_are_linted_not_a_traceback(self):
+        done = self.lint("fix: a\x1e b\n\nbad \x1f \x1d \x1e bytes\n\nVerified: tests")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done = self.lint("fix: a\n\nbad \x1f byte")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertIn("0 `Verified:` trailers", done.stderr)
+
+    def test_an_earlier_bad_commit_is_not_told_to_amend_head(self):
+        done = self.lint("feat: add it")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("git rebase -i", done.stderr)
+
     def test_a_commit_with_no_verified_trailer_fails(self):
         done = self.lint("feat: add it")
         self.assertEqual(done.returncode, 1)
