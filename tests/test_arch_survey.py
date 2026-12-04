@@ -86,6 +86,31 @@ GOLDEN_QUESTIONS = (
     "- **Q3 (2026-11-28) Is delta still active?** The survey saw last_ref_move=2026-01-01; read=1; skipped=0. "
     "Best guess: dormant. Key: `activity:delta:active-quiet`.\n\n"
     "## Answered\n\n- **Q1 (2026-01-01) Old?** Answer: yes.\n")
+def systems_text(*components):
+    text = "version: 1\ncomponents:\n"
+    for cid, jobs, quiet in components:
+        text += f"  {cid}:\n    project: alpha\n    what: w\n    runs_on: mac\n    state: confirmed\n"
+        text += "    jobs: [" + ", ".join(jobs) + "]\n"
+        if quiet is not None:
+            text += f"    quiet_after_days: {quiet}\n"
+    return text
+
+
+def launchctl_list(*rows):
+    return "PID\tStatus\tLabel\n" + "".join(f"{pid}\t{status}\t{label}\n" for pid, status, label in rows)
+
+
+def touch(path, days_ago, today=TODAY):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("log\n")
+    stamp = datetime.datetime.combine(today - datetime.timedelta(days=days_ago), datetime.time(12), datetime.timezone.utc).timestamp()
+    os.utime(path, (stamp, stamp))
+    return str(path)
+
+
+LIVE = ("--sensors", "liveness")
+
+
 BOOK_FILES = ("risks.csv", "rubric.csv", "observations.csv", "systems.yaml", "questions.md")
 
 
@@ -155,11 +180,11 @@ class World:
         (self.books / "questions.md").write_text(QUESTIONS)
         self.projects.write_text(projects)
 
-    def survey(self, *extra, owner="acme"):
+    def survey(self, *extra, owner="acme", today=None):
         out, err = io.StringIO(), io.StringIO()
         argv = ["survey", str(self.books), "--projects", str(self.projects), "--owner", owner,
                 "--launch-agents", str(self.agents), "--tasks-dir", str(self.tasks), "--home", str(self.home), *extra]
-        with mock.patch.object(arch, "utc_today", lambda: TODAY), \
+        with mock.patch.object(arch, "utc_today", lambda: today or TODAY), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = arch.main(argv)
         return code, out.getvalue(), err.getvalue()
@@ -810,6 +835,21 @@ class DefaultSensorsTests(Case):
         self.survey_ok(world)
         self.assertGolden(world, "no --sensors flag")
 
+    def test_books_that_hold_liveness_rows_get_no_row_from_a_default_survey(self):
+        world = self.golden_world()
+        self.survey_ok(world)
+        listing = world.root / "launchctl.txt"
+        listing.write_text(launchctl_list(("-", "0", "com.example.listed")))
+        self.survey_ok(world, "--sensors", "liveness", "--launchd-list", str(listing))
+        self.assertIn("liveness,launchd:com.example.listed,ok,", world.read("observations.csv"), "the books hold a liveness row")
+        settled = world.snapshot()
+        self.survey_ok(world)
+        self.assertEqual(world.snapshot(), settled, "a default survey adds nothing")
+        (world.books / "systems.yaml").write_text(SYSTEMS_EMPTY)
+        self.survey_ok(world)
+        self.assertNotIn("liveness,launchd:com.example.listed,gone", world.read("observations.csv"),
+                         "and a dropped claim is not swept by a run that had no liveness sensor")
+
     def test_naming_the_two_default_sensors_writes_the_same_bytes_in_any_order(self):
         for flag in ("schedule,activity", "activity,schedule"):
             world = self.golden_world()
@@ -850,6 +890,228 @@ class DefaultSensorsTests(Case):
             self.assertEqual((code, out), (2, ""), f"--sensors {flag!r} is refused\n{err}")
             self.assertIn("--sensors", err, f"--sensors {flag!r}: the message names the flag")
             self.assertEqual(world.snapshot(), before, f"--sensors {flag!r} wrote nothing")
+
+
+class LivenessTests(Case):
+    def jobs(self, *specs, quiet=None, components=None, listing=None, projects=PLAIN_PROJECTS):
+        keys = [f"launchd:{label}" for label, _ in specs]
+        world = self.world(projects=projects, systems=systems_text(*(components or [("nightly", keys, quiet)])))
+        for label, plist in specs:
+            if plist is not None:
+                write_plist(world.agents, f"{label}.plist", label, **plist)
+        world.listing = None
+        if listing is not None:
+            world.listing = world.root / "launchctl.txt"
+            world.listing.write_text(listing)
+        return world
+
+    def logs(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        return folder
+
+    def run_live(self, world, *extra, today=None):
+        flags = list(LIVE) + (["--launchd-list", str(world.listing)] if world.listing else [])
+        code, out, err = world.survey(*flags, *extra, today=today)
+        self.assertEqual(code, 0, f"the survey succeeds\n{out}{err}")
+        return out
+
+    def rows(self, world):
+        found = {}
+        for line in world.read("observations.csv").splitlines()[1:]:
+            _, sensor, subject, rest = line.split(",", 3)
+            if sensor == "liveness":
+                found[subject] = rest
+        return found
+
+    def test_each_fact_follows_the_table_in_order(self):
+        folder = self.logs()
+        aged = lambda name, days: {"StandardOutPath": touch(folder / name, days)}
+        cases = {
+            "running-bad": ({}, ("123", "78"), "ok", "exit=78; running=yes; loaded=yes; last_output=none"),
+            "stopped-bad": ({}, ("-", "78"), "failing", "exit=78; running=no; loaded=yes; last_output=none"),
+            "stopped-signal": ({}, ("-", "-9"), "failing", "exit=-9; running=no; loaded=yes; last_output=none"),
+            "stopped-clean": ({}, ("-", "0"), "ok", "exit=0; running=no; loaded=yes; last_output=none"),
+            "absent": ({}, None, "not-loaded", "exit=none; running=no; loaded=no; last_output=none"),
+            "no-log-never-quiet": ({}, ("-", "0"), "ok", "exit=0; running=no; loaded=yes; last_output=none"),
+            "old-log": (aged("old", 8), ("-", "0"), "quiet", "exit=0; running=no; loaded=yes; last_output=2026-11-20"),
+            "edge-log": (aged("edge", 7), ("-", "0"), "ok", "exit=0; running=no; loaded=yes; last_output=2026-11-21"),
+            "failing-beats-quiet": (aged("fq", 30), ("-", "1"), "failing", "exit=1; running=no; loaded=yes; last_output=2026-10-29"),
+            "running-old-log": (aged("rq", 30), ("55", "1"), "quiet", "exit=1; running=yes; loaded=yes; last_output=2026-10-29"),
+            "not-loaded-beats-quiet": (aged("nq", 30), None, "not-loaded", "exit=none; running=no; loaded=no; last_output=2026-10-29"),
+        }
+        components = [(name, [f"launchd:com.example.{name}"], 7) for name in cases]
+        specs = [(f"com.example.{name}", plist) for name, (plist, _, _, _) in cases.items()]
+        listed = [(row[0], row[1], f"com.example.{name}") for name, (_, row, _, _) in cases.items() if row]
+        world = self.jobs(*specs, components=components, listing=launchctl_list(*listed))
+        self.run_live(world)
+        got = self.rows(world)
+        for name, (_, _, fact, detail) in cases.items():
+            self.assertEqual(got[f"launchd:com.example.{name}"], f"{fact},{detail}", f"{name}: fact and detail follow the table")
+        self.assertCheckClean(world, "after the liveness survey")
+
+    def test_without_a_list_the_log_decides_and_no_log_is_unread(self):
+        folder = self.logs()
+        world = self.jobs(("com.example.logged", {"StandardErrorPath": touch(folder / "e", 1)}),
+                          ("com.example.bare", {}), ("com.example.stale", {"StandardOutPath": touch(folder / "s", 20)}),
+                          components=[("a", ["launchd:com.example.logged", "launchd:com.example.bare"], None),
+                                      ("b", ["launchd:com.example.stale"], 5)])
+        self.run_live(world)
+        self.assertEqual(self.rows(world), {
+            "launchd:com.example.bare": "unread,exit=none; running=unread; loaded=unread; last_output=none",
+            "launchd:com.example.logged": "ok,exit=none; running=unread; loaded=unread; last_output=2026-11-27",
+            "launchd:com.example.stale": "quiet,exit=none; running=unread; loaded=unread; last_output=2026-11-08"},
+            "no list: loaded, running and exit are unread, a log time can make a job ok or quiet, and nothing else can")
+
+    def test_a_claimed_job_with_no_plist_is_judged_by_the_list_alone(self):
+        for listing, expected in ((launchctl_list(("-", "0", "com.example.nope")), "ok,exit=0; running=no; loaded=yes; last_output=none"),
+                                  (launchctl_list(("-", "3", "com.example.nope")), "failing,exit=3; running=no; loaded=yes; last_output=none"),
+                                  (launchctl_list(), "not-loaded,exit=none; running=no; loaded=no; last_output=none"),
+                                  (None, "unread,exit=none; running=unread; loaded=unread; last_output=none")):
+            world = self.jobs(("com.example.nope", None), listing=listing)
+            self.run_live(world)
+            self.assertEqual(self.rows(world), {"launchd:com.example.nope": expected}, f"a job with no plist and list {listing!r}")
+
+    def test_only_claimed_launchd_and_runner_jobs_are_judged(self):
+        runner = "actions.runner.acme.box"
+        world = self.world(projects=PLAIN_PROJECTS, systems=systems_text(
+            ("one", ["launchd:com.example.claimed", f"runner:{runner}", "task:weekly"], None)) + "ignore: [\"launchd:com.example.ignored\"]\n")
+        write_plist(world.agents, "a.plist", "com.example.claimed")
+        write_plist(world.agents, "b.plist", "com.example.ignored")
+        write_plist(world.agents, "c.plist", "com.example.stray")
+        write_plist(world.agents, "d.plist", runner)
+        write_task(world.tasks, "weekly")
+        listing = world.root / "list.txt"
+        listing.write_text(launchctl_list(("-", "0", "com.example.claimed"), ("-", "0", runner), ("-", "9", "com.example.stray")))
+        code, out, err = world.survey("--sensors", "schedule,liveness", "--launchd-list", str(listing))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(sorted(self.rows(world)), [f"launchd:com.example.claimed", f"runner:{runner}"],
+                         "an unlisted job, an ignored job and a task get no liveness row")
+        self.assertEqual(self.rows(world)[f"runner:{runner}"][:2], "ok", "a runner job is judged like a launchd job")
+
+    def test_the_newest_log_time_wins_and_unusable_log_paths_read_as_none(self):
+        folder = self.logs()
+        real = touch(folder / "real.log", 2)
+        link = folder / "link.log"
+        link.symlink_to(real)
+        os.utime(link, (0, 0), follow_symlinks=False) if os.utime in os.supports_follow_symlinks else None
+        future = touch(folder / "future.log", -5)
+        (folder / "dir.log").mkdir()
+        specs = [
+            ("com.example.both", {"StandardOutPath": touch(folder / "o.log", 6), "StandardErrorPath": touch(folder / "e.log", 3)}),
+            ("com.example.link", {"StandardOutPath": str(link)}),
+            ("com.example.future", {"StandardOutPath": future}),
+            ("com.example.dir", {"StandardOutPath": str(folder / "dir.log")}),
+            ("com.example.relative", {"StandardOutPath": "real.log"}),
+            ("com.example.missing", {"StandardOutPath": str(folder / "nothing.log"), "StandardErrorPath": 7}),
+        ]
+        world = self.jobs(*specs)
+        self.run_live(world)
+        got = self.rows(world)
+        self.assertTrue(got["launchd:com.example.both"].endswith("last_output=2026-11-25"), "the newer of the two files, as a UTC date")
+        for name in ("link", "future", "dir", "relative", "missing"):
+            self.assertTrue(got[f"launchd:com.example.{name}"].endswith("last_output=none"),
+                            f"{name}: a symlink, a time after tomorrow, a folder, a relative path and a missing file all read as none")
+        self.assertIsNone(arch.newest_output(("/tmp/a\x00b", "/tmp/\udcff/x"), TODAY), "a path the system cannot take reads as none, not as an error")
+
+    def test_lines_for_unclaimed_labels_and_plist_secrets_leave_no_trace(self):
+        folder = self.logs()
+        secret_dir = folder / "CANARY-logdir"
+        world = self.jobs(("com.example.mine", {"StandardOutPath": touch(secret_dir / "out.log", 1),
+                                                "EnvironmentVariables": {"TOKEN": "CANARY-env"}, "ProgramArguments": ["/bin/run", "--key=CANARY-arg"]}),
+                          listing=launchctl_list(("-", "0", "com.example.mine"), ("77", "5", "com.CANARY.other"),
+                                                 ("-", "0", "com.apple.CANARY-vendor")) + "garbage CANARY line\n\t\t\n")
+        seen = []
+        for extra in (("--dry-run",), ()):
+            code, out, err = world.survey(*LIVE, "--launchd-list", str(world.listing), *extra)
+            self.assertEqual(code, 0, out + err)
+            seen += [out, err]
+        seen += [(world.books / name).read_text() for name in BOOK_FILES]
+        for text in seen:
+            self.assertNotIn("CANARY", text, "no unclaimed label, no log folder name and no plist secret reaches output or a file")
+        self.assertIn("last_output=2026-11-27", world.read("observations.csv"), "the claimed job's log time was read")
+
+    def test_the_list_reader_keeps_only_well_formed_lines_for_claimed_labels(self):
+        label = "com.example.one"
+        junk = ("\t".join(["PID", "Status", "Label"]) + "\n", f"1\t0\t{label}\textra\n", f"x\t0\t{label}\n", f"-\tzz\t{label}\n",
+                f"-\t{'9' * 5000}\t{label}\n", f"-\t0\t{label}\r\n", f"{'1' * 5000}\t0\t{label}\n", f"\u2028-\t0\t{label}\n",
+                f"-\t0\t{label} \n", "\t\t\n", "\n", "non-ascii é\tx\ty\n", "\xff\xfe\n")
+        for lines, expected in (
+                (junk, "not-loaded"),
+                (junk + (f"-\t5\t{label}\n", f"-\t0\t{label}\n"), "failing"),
+                ((f"-\t0\t{label}\n", f"-\t5\t{label}\n"), "ok")):
+            world = self.jobs((label, {}), listing="".join(lines))
+            self.run_live(world)
+            self.assertEqual(self.rows(world)[f"launchd:{label}"].split(",")[0], expected,
+                             "a malformed line is ignored, and when a label repeats the first well-formed line wins")
+
+    def test_a_bad_list_file_or_flag_combination_exits_two_and_writes_nothing(self):
+        world = self.jobs(("com.example.one", {}))
+        before = world.snapshot()
+        real = world.root / "list.txt"
+        real.write_text(launchctl_list())
+        link = world.root / "link.txt"
+        link.symlink_to(real)
+        big = world.root / "big.txt"
+        big.write_bytes(b"x" * 1_000_001)
+        for flags, why in ((LIVE + ("--launchd-list", str(world.root / "none.txt")), "a missing file"),
+                           (LIVE + ("--launchd-list", str(link)), "a symlink"),
+                           (LIVE + ("--launchd-list", str(big)), "a file over 1 MB"),
+                           (LIVE + ("--launchd-list", str(world.root)), "a folder"),
+                           (("--launchd-list", str(real)), "the list with liveness off")):
+            code, out, err = world.survey(*flags)
+            self.assertEqual((code, out), (2, ""), f"{why} is refused\n{err}")
+            self.assertIn("--launchd-list", err, f"{why}: the message names the flag")
+            self.assertEqual(world.snapshot(), before, f"{why}: nothing was written")
+
+    def test_a_job_no_component_claims_any_more_is_gone_and_a_returning_job_gets_its_fact(self):
+        world = self.jobs(("com.example.one", {}), ("com.example.two", {}), listing=launchctl_list(("-", "0", "com.example.one"), ("-", "0", "com.example.two")))
+        self.run_live(world)
+        (world.books / "systems.yaml").write_text(systems_text(("nightly", ["launchd:com.example.one"], None)))
+        self.run_live(world)
+        self.assertEqual(self.rows(world)["launchd:com.example.two"], "gone,not found", "the dropped claim is swept")
+        settled = world.snapshot()
+        self.run_live(world)
+        self.assertEqual(world.snapshot(), settled, "and swept once")
+        (world.books / "systems.yaml").write_text(systems_text(("nightly", ["launchd:com.example.one", "launchd:com.example.two"], None)))
+        self.run_live(world)
+        lines = [line for line in world.read("observations.csv").splitlines() if "liveness,launchd:com.example.two" in line]
+        self.assertEqual([line.split(",")[3] for line in lines], ["ok", "gone", "ok"], "a job that is claimed again gets a new row")
+        self.assertCheckClean(world, "after gone and back")
+
+    def test_a_liveness_row_changes_only_when_the_fact_does(self):
+        folder = self.logs()
+        world = self.jobs(("com.example.one", {"StandardOutPath": touch(folder / "o", 1)}),
+                          listing=launchctl_list(("-", "0", "com.example.one")))
+        self.run_live(world)
+        first = world.snapshot()
+        touch(folder / "o", 0)
+        self.run_live(world)
+        self.assertEqual(world.snapshot(), first, "a changed detail adds no row")
+        world.listing.write_text(launchctl_list(("-", "2", "com.example.one")))
+        self.run_live(world)
+        self.assertEqual(self.rows(world)["launchd:com.example.one"].split(",")[0], "failing")
+        self.assertEqual(world.read("observations.csv").count("liveness,launchd:com.example.one"), 2, "a new fact adds one row")
+
+    def test_summary_counts_the_liveness_facts_and_has_a_null_heartbeat_without_one(self):
+        import json
+        world = self.jobs(("com.example.one", {}), ("com.example.two", {}),
+                          listing=launchctl_list(("-", "4", "com.example.one"), ("-", "0", "com.example.two")))
+        self.run_live(world)
+        block = json.loads(world.summary("--json")[1])["observations"]
+        self.assertEqual(block["counts"]["liveness"], {"ok": 1, "failing": 1, "not-loaded": 0, "quiet": 0, "unread": 0, "gone": 0, "ran": 0},
+                         "counts by liveness fact")
+        self.assertIsNone(block["heartbeat"], "no heartbeat row, no date")
+        self.assertIn("liveness ok 1, failing 1, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; heartbeat none\n", world.summary()[1],
+                      "the text line follows")
+
+    def test_the_survey_report_has_a_liveness_section_only_when_the_sensor_ran(self):
+        world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "4", "com.example.one")))
+        out = self.run_live(world)
+        self.assertIn("liveness by fact:\n  failing: launchd:com.example.one  exit=4; running=no; loaded=yes; last_output=none\n", out,
+                      "the report lists each job under its fact")
+        self.assertRegex(out, r"(?m)^added 1 observations, 0 risks, 0 questions$", "the counts line keeps its shape")
+        self.assertTrue(out.startswith("survey 2026-11-28, window 30 days\n"), "and so does the first line")
 
 
 class RunRuleTests(Case):
@@ -938,7 +1200,8 @@ class RunRuleTests(Case):
                          [("activity", "alpha", "active-quiet"), ("activity", "beta", "unread"), ("schedule", "launchd:com.example.stray", "unlisted")],
                          "the latest row per key, sorted")
         code, text, _ = world.summary()
-        self.assertIn("observations: schedule listed 0, ignored 0, unlisted 1, missing 0, gone 0; activity consistent 0, active-quiet 1, dormant-busy 0, unread 1, gone 0\n", text,
+        self.assertIn("observations: schedule listed 0, ignored 0, unlisted 1, missing 0, gone 0; activity consistent 0, active-quiet 1, dormant-busy 0, unread 1, gone 0; "
+                      "liveness ok 0, failing 0, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; heartbeat none\n", text,
                       "text output gets one line of counts")
         self.assertEqual(world.summary()[1], text, "and is stable")
 
@@ -972,10 +1235,16 @@ class NoProcessTests(Case):
         def refuse(*args, **kwargs):
             raise AssertionError(f"the survey started a process: {args!r}")
 
+        listing = world.root / "launchctl.txt"
+        listing.write_text(launchctl_list(("-", "1", "com.example.stray")))
         with mock.patch("subprocess.run", refuse), mock.patch("subprocess.Popen", refuse), \
                 mock.patch("os.system", refuse), mock.patch("os.popen", refuse):
             code, out, err = world.survey()
+            (world.books / "systems.yaml").write_text(systems_text(("one", ["launchd:com.example.stray"], None)))
+            live_code, live_out, live_err = world.survey("--sensors", "schedule,activity,liveness", "--launchd-list", str(listing))
         self.assertEqual(code, 0, f"a full survey succeeds with every way to start a process refused\n{out}{err}")
+        self.assertEqual(live_code, 0, f"and so does one that reads a launchctl list from a file\n{live_out}{live_err}")
+        self.assertIn("liveness,launchd:com.example.stray,", world.read("observations.csv"), "the liveness sensor ran")
         observations = world.read("observations.csv")
         self.assertIn("activity,alpha,consistent,last_ref_move=2026-11-20; read=1", observations, "a clone was really read, with a date")
         self.assertIn("activity,delta,active-quiet,last_ref_move=2026-01-01", observations, "and another")
@@ -1275,7 +1544,7 @@ class CheckTests(Case):
         world = self.world()
         header = "date,sensor,subject,fact,detail\n"
         for rows, message, step in (
-                ("2026-11-28,radar,launchd:x,listed,d\n", "sensor must be one of schedule, activity", "an unknown sensor"),
+                ("2026-11-28,radar,launchd:x,listed,d\n", "sensor must be one of schedule, activity, liveness", "an unknown sensor"),
                 ("2026-11-28,schedule,launchd:x,consistent,d\n", "schedule fact must be one of", "an activity fact on the schedule sensor"),
                 ("2026-11-28,schedule,task:x,missing,d\n2026-11-28,schedule,task:x,vanished,d\n", "schedule fact must be one of listed, ignored, unlisted, missing, gone", "an unknown fact"),
                 ("2026-11-28,activity,alpha,listed,d\n", "activity fact must be one of", "a schedule fact on the activity sensor"),
@@ -1297,6 +1566,44 @@ class CheckTests(Case):
         code, _, err = world.check()
         self.assertEqual(code, 2, "an oversized observations file exits 2")
         self.assertIn("over the 5000000 byte limit", err, "with the same cap as the risks")
+
+    def test_check_accepts_liveness_rows_and_refuses_the_wrong_fact_for_the_subject(self):
+        world = self.world()
+        header = "date,sensor,subject,fact,detail\n"
+        detail = "exit=0; running=no; loaded=yes; last_output=none"
+        good = "".join(f"2026-11-28,liveness,{subject},{fact},{detail}\n" for subject, fact in (
+            ("launchd:com.example.a", "ok"), ("launchd:com.example.b", "failing"), ("launchd:com.example.c", "not-loaded"),
+            ("launchd:com.example.d", "quiet"), ("launchd:com.example.e", "unread"), ("launchd:com.example.f", "gone"),
+            ("runner:actions.runner.acme.box", "ok"), ("survey", "ran")))
+        (world.books / "observations.csv").write_text(header + good)
+        self.assertEqual(world.check()[0], 0, "every liveness fact and the heartbeat pass")
+        for rows, message, step in (
+                ("2026-11-28,liveness,launchd:com.example.a,ran,d\n", "liveness fact must be one of ok, failing, not-loaded, quiet, unread, gone", "ran on a job key"),
+                ("2026-11-28,liveness,survey,ok,d\n", "liveness fact must be one of ran", "a job fact on the survey subject"),
+                ("2026-11-28,liveness,survey,gone,d\n", "liveness fact must be one of ran", "gone on the survey subject"),
+                ("2026-11-28,liveness,launchd:com.example.a,stuck,d\n", "liveness fact must be one of", "an unknown fact"),
+                ("2026-11-28,liveness,task:weekly,ok,d\n", "subject must be survey, or launchd:LABEL or runner:LABEL", "a task subject"),
+                ("2026-11-28,liveness,alpha,ok,d\n", "subject must be survey", "a project id"),
+                ("2026-11-28,liveness,cron:x,ok,d\n", "subject must be survey", "an unknown kind"),
+                ("2026-11-28,liveness,runner:other,ok,d\n", "subject must be survey", "a runner key without the prefix"),
+                ("2026-11-28,liveness,survey,ran,d\n2026-11-01,liveness,survey,ran,d\n", "earlier than this subject's previous row", "a heartbeat going back"),
+                ("2026-12-30,liveness,survey,ran,d\n", "is in the future", "a future heartbeat")):
+            (world.books / "observations.csv").write_text(header + rows)
+            self.assertProblem(world, message, step)
+
+    def test_check_judges_quiet_after_days(self):
+        def systems(value):
+            return systems_text(("nightly", ["launchd:com.example.a"], value))
+
+        for value, ok in ((1, True), (60, True), (7, True), (0, False), (61, False), (-3, False), ("1.0", False), ("1.5", False), ("true", False),
+                          ('"7"', False), ("~", False), ("[7]", False), ("'07'", False)):
+            world = self.world(systems=systems(value))
+            code, out, _ = world.check()
+            self.assertEqual(code, 0 if ok else 1, f"quiet_after_days: {value} {'passes' if ok else 'fails'}\n{out}")
+            if not ok:
+                self.assertIn("quiet_after_days must be a whole number from 1 to 60", out, f"{value}: the problem says what is allowed")
+        world = self.world(systems=systems_text(("nightly", ["launchd:com.example.a"], None)))
+        self.assertEqual(world.check()[0], 0, "the key is optional")
 
     def test_check_with_a_base_catches_an_edited_or_deleted_past_observation(self):
         world = self.written()

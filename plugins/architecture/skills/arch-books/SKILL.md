@@ -42,7 +42,7 @@ A weekly run turns those rows and the owner's answers into a brief, as a pull re
 ```sh
 uv run --python 3.12 <skill dir>/scripts/arch.py check BOOKS [--base REF] [--projects FILE]
 uv run --python 3.12 <skill dir>/scripts/arch.py summary BOOKS [--json]
-uv run --python 3.12 <skill dir>/scripts/arch.py survey BOOKS --projects FILE --owner LOGIN [--sensors LIST] [--dry-run]
+uv run --python 3.12 <skill dir>/scripts/arch.py survey BOOKS --projects FILE --owner LOGIN [--sensors LIST] [--launchd-list FILE] [--dry-run]
 uv run --python 3.12 <skill dir>/scripts/arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME] [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N] [--base REF] [--dry-run]
 ```
 
@@ -64,13 +64,13 @@ Run `check` after every row you add. Each problem prints as `file:line: message`
 
 ## Survey
 
-`survey` runs two sensors and writes only what they found. It never changes a project, a plist or `systems.yaml`.
+`survey` runs the `schedule` and `activity` sensors by default, and the `liveness` sensor when `--sensors` names it. It writes only what they found. It never changes a project, a plist or `systems.yaml`.
 
 1. Run `survey BOOKS --projects FILE --owner LOGIN --dry-run` and read the report: jobs by fact, projects by fact, every skip with its reason, and the rows, risks and questions it would add.
 2. Run it again without `--dry-run`. It appends to `observations.csv` and `risks.csv` and adds bullets to `questions.md`. A second run on an unchanged machine adds nothing.
 3. Run `check BOOKS` and commit the books.
 
-An `unlisted` launchd or runner job opens one `unlisted-job` risk, scored by the rubric. A scheduled task is observed and never opens a risk, because the survey sees only its folder name. A job or project that is no longer found gets one `gone` row and opens nothing. A project that looks active but quiet, or dormant but busy, adds one question and no risk when its fact changes: the state in the projects file is the user's to change. An observation's `detail` is as of its row's date, not today. The activity date is when a local branch last moved on this machine, not when a commit was written, and git drops those logs after 90 days by default, so the window is 1 to 60 days. Answer by editing `systems.yaml` or the projects file, never by editing a past row. Exit 0 is ok, 1 is books that fail `check` (nothing is written) and 2 is an input the survey cannot use, such as unparseable YAML, a rubric with no `unlisted-job` row, a `questions.md` with no `## Open` section, a books file or the books folder that is a symlink, or a file that changed while the survey ran. Files are replaced whole, questions first and observations last, so a rerun after a crash finishes the work without repeating a risk or a question.
+An `unlisted` launchd or runner job opens one `unlisted-job` risk, scored by the rubric. A scheduled task is observed and never opens a risk, because the survey sees only its folder name. The `liveness` sensor records, for each job a component claims, whether launchd has it loaded, whether its last run failed and whether its log has been quiet too long; it reads the saved text of `launchctl list` from `--launchd-list` and never runs `launchctl`. See [references/survey.md](references/survey.md). A job or project that is no longer found gets one `gone` row and opens nothing. A project that looks active but quiet, or dormant but busy, adds one question and no risk when its fact changes: the state in the projects file is the user's to change. An observation's `detail` is as of its row's date, not today. The activity date is when a local branch last moved on this machine, not when a commit was written, and git drops those logs after 90 days by default, so the window is 1 to 60 days. Answer by editing `systems.yaml` or the projects file, never by editing a past row. Exit 0 is ok, 1 is books that fail `check` (nothing is written) and 2 is an input the survey cannot use, such as unparseable YAML, a rubric with no `unlisted-job` row, a `questions.md` with no `## Open` section, a books file or the books folder that is a symlink, or a file that changed while the survey ran. Files are replaced whole, questions first and observations last, so a rerun after a crash finishes the work without repeating a risk or a question.
 
 ## Score and tier
 
@@ -90,6 +90,6 @@ An `unlisted` launchd or runner job opens one `unlisted-job` risk, scored by the
 | `is fixed by the observe row` | Leave component and failure_mode empty on later rows, or repeat them exactly. |
 | `starts with = + - or @`, `invisible character`, `leading or trailing whitespace`, `longer than 1000 characters` | Rewrite the cell. A spreadsheet or terminal would act on it, or it hides what the text says. |
 | `a past row was edited or deleted` | Restore the row. Add a new row instead. |
-| `observations.csv` `sensor must be` or `fact must be` | A sensor is `schedule` or `activity`, each with its own facts; see [references/survey.md](references/survey.md). |
+| `observations.csv` `sensor must be` or `fact must be` | A sensor is `schedule`, `activity` or `liveness`, each with its own facts; see [references/survey.md](references/survey.md). |
 | `systems.yaml` `is claimed by` | A job key belongs to one component. |
 | `systems.yaml` `project ... is not in the projects file` | Fix the project id or add the project to the projects file. |

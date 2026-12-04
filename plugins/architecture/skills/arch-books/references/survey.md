@@ -4,12 +4,12 @@
 
 ```sh
 uv run --python 3.12 scripts/arch.py survey BOOKS --projects FILE --owner LOGIN \
-  [--launch-agents DIR] [--tasks-dir DIR] [--home DIR] [--window-days 30] [--sensors LIST] [--dry-run]
+  [--launch-agents DIR] [--tasks-dir DIR] [--home DIR] [--window-days 30] [--sensors LIST] [--launchd-list FILE] [--dry-run]
 ```
 
 `--launch-agents` defaults to `HOME/Library/LaunchAgents`, `--tasks-dir` to `HOME/.claude/scheduled-tasks` and `--home` to the current user's home. A missing folder exits 2. `--window-days` is 1 to 60.
 
-`--sensors` is a comma-separated list of the sensors to run. The names are `schedule` and `activity`, and the default is `schedule,activity`, which is what the survey always did. An unknown name, an empty list, an empty item or a name given twice exits 2. A sensor that is off reads none of its inputs: `--sensors activity` needs no launchd folder. Each sensor is one entry in a registry in `arch.py` (its name, its facts, the function that produces its observations and the risk it can open), so a new sensor adds one entry.
+`--sensors` is a comma-separated list of the sensors to run. The names are `schedule`, `activity` and `liveness`, and the default is `schedule,activity`, which is what the survey always did: `liveness` runs only when you name it. `--launchd-list` needs `liveness` and exits 2 without it. An unknown name, an empty list, an empty item or a name given twice exits 2. A sensor that is off reads none of its inputs: `--sensors activity` needs no launchd folder. Each sensor is one entry in a registry in `arch.py` (its name, its facts, the function that produces its observations and the risk it can open), so a new sensor adds one entry.
 
 ## systems.yaml
 
@@ -24,11 +24,13 @@ components:
     runs_on: mac
     state: proposed
     jobs: [launchd:com.example.nightly, task:weekly-report]
+    quiet_after_days: 3
 ignore: [launchd:com.vendor.updater, "launchd:com.vendor.*"]
 ```
 
 - A job key is `<kind>:<label>`. Kinds are `launchd`, `runner` (a launchd plist whose label starts with `actions.runner.`) and `task` (a scheduled-task folder name that holds a `SKILL.md`).
 - `state` is `proposed` or `confirmed`. Both count as listed.
+- `quiet_after_days` is optional: a whole number from 1 to 60 (not `1.0`, not `true`, not text). One value covers every job the component claims. The liveness sensor calls a job `quiet` when its newest log is older than that many days. A component without it never has a `quiet` job.
 - `ignore` marks jobs that are known and not yours. An entry matches exactly, or as a prefix when it ends in `*`.
 - `components` may be `{}`. `ignore` may be absent. A job key belongs to one component. Unknown keys are problems.
 - `version` must be the integer `1`; `1.0` and `true` are problems.
@@ -46,6 +48,7 @@ Header `date,sensor,subject,fact,detail`. Only `survey` appends. The key is `(se
 | sensor | subject | facts |
 |---|---|---|
 | `schedule` | a job key | `listed` (a component claims it), `ignored`, `unlisted`, `missing` (a component claims a job that was not found), `gone` |
+| `liveness` | a `launchd:` or `runner:` job key that a component claims | `ok`, `failing`, `not-loaded`, `quiet`, `unread`, `gone` |
 | `activity` | a project id | `consistent`, `active-quiet` (active, no branch move in the window), `dormant-busy` (dormant, a branch move in the window), `unread` (no readable clone), `gone` |
 
 `gone` is for a key of a sensor that ran, whose latest fact is not `gone` and that this run did not produce: a job no longer found and not claimed, or a project no longer in the projects file. A sensor that is off sweeps nothing, so a run without the `activity` sensor never marks a project `gone`. It gets one row with the detail `not found`. A key that comes back gets its normal fact as a new row. `gone` opens and closes nothing, and a third unchanged run adds nothing.
@@ -53,6 +56,31 @@ Header `date,sensor,subject,fact,detail`. Only `survey` appends. The key is `(se
 A `proposed` project is `consistent` when a clone is readable. A job's `detail` is `program=<base name>; schedule=<sorted schedule keys>`, from `Label`, the base name of `Program` or `ProgramArguments[0]`, and which of `StartInterval`, `StartCalendarInterval`, `RunAtLoad`, `KeepAlive` and `WatchPaths` are present. The base name is kept only when it fully matches `[A-Za-z0-9._+-]{1,64}`; otherwise the detail says `program=unreadable`, so a query string, a space or a pasted `; schedule=` never reaches a file. A bare token made only of those characters cannot be told from a program name and is kept. Nothing else in a plist is read, and a task's folder name is all that is read of a task. A project's `detail` is `last_ref_move=<date or none>; read=<n>; skipped=<n>`.
 
 A plist that does not parse, or whose label fails the cell text rules, is over 200 characters or has a non-ASCII character, is skipped and named by its sanitized file name. Symlinks in either folder are not followed.
+
+## Liveness
+
+The `liveness` sensor judges each job a component claims: a `launchd:` or `runner:` key, never a `task:` key, and never an unlisted or ignored job. Its detail is `exit=<integer or none>; running=<yes, no or unread>; loaded=<yes, no or unread>; last_output=<UTC date or none>`.
+
+It reads two things, both as files, and starts no process.
+
+- **`--launchd-list FILE`**: the text of `launchctl list`, saved by the caller. `arch.py` never runs `launchctl`. Three tab-separated columns: pid (`-` when the job is not running), the last exit status (an integer, which may be negative) and the label, after a header line. The file must be a regular file of at most 1 MB and not a symlink, or the survey exits 2. A line counts only when its label equals a claimed job's label exactly and it has exactly those three well-formed columns. Every other line is dropped at once and never reaches a row, the report or an error. When a label repeats, the first good line wins. Without the flag, `loaded` and `running` are `unread` and `exit` is `none`.
+- **The job's log files**: the plist's `StandardOutPath` and `StandardErrorPath`. The sensor takes the newest modification time of the two with one `lstat` each. It never opens the file, never follows a symlink (a symlink, a folder, a relative path or a missing file counts as no file) and never writes a path anywhere. A time later than the end of tomorrow (UTC) is ignored, as in the activity sensor. `last_output=none` means the sensor cannot tell. It never means quiet. Nothing else new is read from a plist, and nothing under `EnvironmentVariables` reaches a row, the report or an error.
+
+The fact is the first rule that applies:
+
+| # | Fact | When |
+|---|---|---|
+| 1 | `not-loaded` | A list was given and the label is not in it |
+| 2 | `failing` | A list was given, the job is not running (pid `-`) and its last exit status is not 0 |
+| 3 | `quiet` | The component sets `quiet_after_days`, the job has a log time and that date is more than that many days before today (UTC) |
+| 4 | `ok` | A list was given and the job is loaded, or a log time exists |
+| 5 | `unread` | No list and no log time |
+
+A running job is never `failing`: its status belongs to an earlier run. A claimed job whose plist was not found (the schedule sensor says `missing`) goes through the same table with the list alone, because a job can stay loaded after its plist is gone. With no list it is `unread`.
+
+A job key gets a row when it is new or its fact changes, like every other key. A job key that no component claims any more gets `gone` from a run that has the sensor on.
+
+**What it misses.** It does not see a job that runs, logs and does nothing useful, or a job that hangs: a running job reads `ok`. With no list, a job with no log path reads `unread`. `launchctl list` reports the last exit status and no last-run time, so a loaded job that never fires reads `ok` unless its component sets `quiet_after_days`, and then only if its log has a time.
 
 ## Reading a project
 

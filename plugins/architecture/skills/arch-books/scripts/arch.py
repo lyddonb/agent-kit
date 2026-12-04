@@ -4,7 +4,7 @@
     uv run --python 3.12 arch.py check BOOKS [--base REF] [--projects FILE]
     uv run --python 3.12 arch.py summary BOOKS [--json] [--base REF]
     uv run --python 3.12 arch.py survey BOOKS --projects FILE --owner LOGIN [--launch-agents DIR]
-        [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--dry-run]
+        [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--launchd-list FILE] [--dry-run]
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
         [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
         [--base REF] [--dry-run]
@@ -45,6 +45,9 @@ LOCK = ".arch.lock"
 OBS_COLUMNS = ("date", "sensor", "subject", "fact", "detail")
 SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing", "gone")
 ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread", "gone")
+LIVENESS_FACTS = ("ok", "failing", "not-loaded", "quiet", "unread", "gone")
+HEARTBEAT = ("liveness", "survey")
+HEARTBEAT_FACT = "ran"
 GONE = "gone"
 RISK_KINDS = ("launchd", "runner")
 DEFAULT_SENSORS = ("schedule", "activity")
@@ -52,7 +55,7 @@ KINDS = ("launchd", "runner", "task")
 RUNNER_PREFIX = "actions.runner."
 SCHEDULE_KEYS = ("KeepAlive", "RunAtLoad", "StartCalendarInterval", "StartInterval", "WatchPaths")
 COMPONENT_STATES = ("proposed", "confirmed")
-COMPONENT_KEYS = ("project", "what", "runs_on", "state", "jobs")
+COMPONENT_KEYS = ("project", "what", "runs_on", "state", "jobs", "quiet_after_days")
 SYSTEMS_KEYS = ("version", "components", "ignore")
 PROJECT_STATES = ("active", "dormant", "proposed")
 UNLISTED = "unlisted-job"
@@ -63,6 +66,8 @@ MAX_LOG_TAIL = 65_536
 MAX_LOG_ENTRIES = 2000
 MAX_LOG_DEPTH = 16
 MAX_WINDOW_DAYS = 60
+MAX_QUIET_DAYS = 60
+MAX_LIST_BYTES = 1_000_000
 UNCOUNTED_MOVES = ("clone:", "branch:", "reset:")
 RISK_COLUMNS = ("risk_id", "date", "event", "component", "failure_mode", "consequence",
                 "likelihood", "detection", "evidence", "question", "note")
@@ -730,6 +735,9 @@ class Systems:
     claims: dict
     ignore: tuple
 
+    def quiet_after(self, key: str) -> int | None:
+        return self.components[self.claims[key]].get("quiet_after_days")
+
 
 def _line_of(text: str, name: str) -> int:
     for number, line in enumerate(text.splitlines(), 1):
@@ -785,6 +793,10 @@ def read_systems(data: bytes, project_ids: set | None = None) -> tuple["Systems 
             plain_text(str(cid), f"component {cid} {field_name}", body.get(field_name))
         if body.get("state") not in COMPONENT_STATES:
             report(str(cid), f"component {cid} state must be one of {', '.join(COMPONENT_STATES)}")
+        if "quiet_after_days" in body:
+            days = body["quiet_after_days"]
+            if type(days) is not int or not 1 <= days <= MAX_QUIET_DAYS:
+                report(str(cid), f"component {cid} quiet_after_days must be a whole number from 1 to {MAX_QUIET_DAYS}")
         project = body.get("project")
         if project_ids is not None and isinstance(project, str) and project and project not in project_ids:
             report(str(cid), f"component {cid} project {sanitize(project)} is not in the projects file")
@@ -824,7 +836,7 @@ def read_systems(data: bytes, project_ids: set | None = None) -> tuple["Systems 
         entries.append(entry)
     if problems:
         return None, problems
-    return Systems(components, claims, tuple(entries)), []
+    return Systems({str(cid): body for cid, body in components.items()}, claims, tuple(entries)), []
 
 
 def fold_observations(rows: list[Row]) -> tuple[dict, list[Problem]]:
@@ -841,8 +853,9 @@ def fold_observations(rows: list[Row]) -> tuple[dict, list[Problem]]:
         if sensor not in SENSORS:
             report(f"sensor must be one of {', '.join(SENSORS)}")
             continue
-        if fact not in SENSORS[sensor].facts:
-            report(f"{sensor} fact must be one of {', '.join(SENSORS[sensor].facts)}")
+        allowed = SENSORS[sensor].facts_for(subject)
+        if fact not in allowed:
+            report(f"{sensor} fact must be one of {', '.join(allowed)}")
         why = SENSORS[sensor].subject_problem(subject)
         if why:
             report(f"subject {why}")
@@ -1092,6 +1105,7 @@ class Job(NamedTuple):
     key: str
     program: str
     schedule: str
+    logs: tuple = ()
 
 
 class Obs(NamedTuple):
@@ -1189,7 +1203,8 @@ def scan_launch_agents(root: Path) -> tuple[dict, list]:
             skips.append(f"launchd {shown}: repeats the label of an earlier file")
             continue
         schedule = ",".join(item for item in SCHEDULE_KEYS if item in data) or "none"
-        jobs[key] = Job(key, base, schedule)
+        logs = tuple(path for path in (data.get("StandardOutPath"), data.get("StandardErrorPath")) if isinstance(path, str) and path)
+        jobs[key] = Job(key, base, schedule, logs)
     return jobs, skips
 
 
@@ -1279,7 +1294,12 @@ def read_small(path: Path, limit: int) -> bytes | None:
         descriptor = open_regular(path)
     except OSError:
         return None
-    with os.fdopen(descriptor, "rb") as handle:
+    try:
+        handle = os.fdopen(descriptor, "rb")
+    except OSError:
+        os.close(descriptor)
+        return None
+    with handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
             return None
@@ -1331,6 +1351,10 @@ def read_tail(path: Path) -> bytes | None:
     if data[:1] == b"\n":
         return data[1:]
     return data.partition(b"\n")[2]
+
+
+def stamp_limit(today: date) -> int:
+    return int(datetime.combine(today + timedelta(days=2), time.min, tzinfo=timezone.utc).timestamp())
 
 
 def counted_move(line: str, limit: int) -> int | None:
@@ -1392,7 +1416,7 @@ def scan_project(project: Project, home: Path, owner: str, today: date, window_d
     last = ""
     read = 0
     skips: list = []
-    limit = int(datetime.combine(today + timedelta(days=2), time.min, tzinfo=timezone.utc).timestamp())
+    limit = stamp_limit(today)
     for position, raw in enumerate(project.paths, 1):
         path = expand_path(raw, home)
         if path is None:
@@ -1446,6 +1470,84 @@ def scan_project(project: Project, home: Path, owner: str, today: date, window_d
         else:
             fact = "dormant-busy" if recent else "consistent"
     return Activity(fact, last or "none", read, skips)
+
+
+class Entry(NamedTuple):
+    running: bool
+    status: int
+
+
+class Standing(NamedTuple):
+    loaded: bool | None
+    running: bool | None
+    status: int | None
+    last_output: date | None
+
+
+_LIST_PID = re.compile(r"-|[0-9]{1,10}")
+_LIST_STATUS = re.compile(r"-?[0-9]{1,10}")
+
+
+def read_launchd_list(path: str, wanted: set) -> dict:
+    data = read_small(Path(path), MAX_LIST_BYTES)
+    if data is None:
+        raise Unusable(f"--launchd-list is not a readable regular file of at most {MAX_LIST_BYTES} bytes (a symlink is not followed)")
+    entries: dict = {}
+    for line in data.decode("utf-8", "replace").split("\n"):
+        parts = line.split("\t")
+        if len(parts) != 3 or parts[2] not in wanted or parts[2] in entries:
+            continue
+        pid, status, label = parts
+        if _LIST_PID.fullmatch(pid) and _LIST_STATUS.fullmatch(status):
+            entries[label] = Entry(pid != "-", int(status))
+    return entries
+
+
+def newest_output(paths: tuple, today: date) -> date | None:
+    limit = stamp_limit(today)
+    newest = None
+    for raw in paths:
+        if not os.path.isabs(raw):
+            continue
+        try:
+            info = os.lstat(raw)
+        except (OSError, ValueError):
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        stamp = info.st_mtime
+        if 0 <= stamp < limit and (newest is None or stamp > newest):
+            newest = stamp
+    return None if newest is None else datetime.fromtimestamp(int(newest), timezone.utc).date()
+
+
+def liveness_fact(standing: Standing, quiet_after: int | None, today: date) -> str:
+    if standing.loaded is False:
+        return "not-loaded"
+    if standing.loaded and not standing.running and standing.status != 0:
+        return "failing"
+    if quiet_after is not None and standing.last_output is not None and (today - standing.last_output).days > quiet_after:
+        return "quiet"
+    if standing.loaded or standing.last_output is not None:
+        return "ok"
+    return "unread"
+
+
+def standing_of(entry: Entry | None, listed: bool, last_output: date | None) -> Standing:
+    if not listed:
+        return Standing(None, None, None, last_output)
+    if entry is None:
+        return Standing(False, False, None, last_output)
+    return Standing(True, entry.running, entry.status, last_output)
+
+
+def standing_detail(standing: Standing) -> str:
+    def word(value: bool | None) -> str:
+        return "unread" if value is None else "yes" if value else "no"
+
+    status = "none" if standing.status is None else str(standing.status)
+    last = "none" if standing.last_output is None else standing.last_output.isoformat()
+    return f"exit={status}; running={word(standing.running)}; loaded={word(standing.loaded)}; last_output={last}"
 
 
 def component_for(key: str) -> str:
@@ -1502,8 +1604,9 @@ def csv_bytes(columns: tuple, rows: list) -> bytes:
 
 class Reading:
     def __init__(self, names: tuple, systems: Systems, projects: dict, launch_agents: Path, tasks_dir: Path,
-                 home: Path, owner: str, today: date, window_days: int):
+                 home: Path, owner: str, today: date, window_days: int, launchd_list: str | None = None):
         self.names = names
+        self.launchd_list = launchd_list
         self.systems = systems
         self.projects = projects
         self.launch_agents = launch_agents
@@ -1530,6 +1633,13 @@ class Reading:
         return {pid: scan_project(self.projects[pid], self.home, self.owner, self.today, self.window_days)
                 for pid in sorted(self.projects)}
 
+    @cached_property
+    def launchd(self) -> dict | None:
+        if self.launchd_list is None:
+            return None
+        wanted = {key.partition(":")[2] for key in self.systems.claims if key.partition(":")[0] in RISK_KINDS}
+        return read_launchd_list(self.launchd_list, wanted)
+
     def skips(self) -> list:
         out: list = []
         if "agents" in self.__dict__:
@@ -1545,6 +1655,7 @@ class Sensor(NamedTuple):
     name: str
     heading: str
     facts: tuple
+    facts_for: Callable
     observe: Callable
     subject_problem: Callable
     risk_for: Callable
@@ -1558,6 +1669,33 @@ def observe_activity(reading: Reading) -> list:
     return [Obs("activity", pid, activity.fact,
                 f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}")
             for pid, activity in sorted(reading.activities.items())]
+
+
+def observe_liveness(reading: Reading) -> list:
+    systems = reading.systems
+    jobs = reading.agents[0]
+    listing = reading.launchd
+    out = []
+    for key in sorted(systems.claims):
+        kind, _, label = key.partition(":")
+        if kind not in RISK_KINDS:
+            continue
+        plist = jobs.get(key)
+        last = newest_output(plist.logs if plist else (), reading.today)
+        standing = standing_of(None if listing is None else listing.get(label), listing is not None, last)
+        fact = liveness_fact(standing, systems.quiet_after(key), reading.today)
+        out.append(Obs("liveness", key, fact, standing_detail(standing)))
+    return out
+
+
+def liveness_subject_problem(subject: str) -> str | None:
+    if subject == HEARTBEAT[1] or (job_key_problem(subject) is None and subject.partition(":")[0] in RISK_KINDS):
+        return None
+    return "must be survey, or launchd:LABEL or runner:LABEL"
+
+
+def liveness_facts_for(subject: str) -> tuple:
+    return (HEARTBEAT_FACT,) if subject == HEARTBEAT[1] else LIVENESS_FACTS
 
 
 def schedule_subject_problem(subject: str) -> str | None:
@@ -1576,14 +1714,21 @@ def schedule_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
     return (component_for(obs.subject), UNLISTED, f"survey {today}: {obs.subject} has no component in systems.yaml")
 
 
+def every_fact(facts: tuple) -> Callable:
+    return lambda subject: facts
+
+
 def no_risk(obs: Obs, systems: Systems, today: str) -> None:
     return None
 
 
 SENSORS = {sensor.name: sensor for sensor in (
     Sensor("schedule", "jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):",
-           SCHEDULE_FACTS, observe_schedule, schedule_subject_problem, schedule_risk),
-    Sensor("activity", "projects by fact:", ACTIVITY_FACTS, observe_activity, activity_subject_problem, no_risk),
+           SCHEDULE_FACTS, every_fact(SCHEDULE_FACTS), observe_schedule, schedule_subject_problem, schedule_risk),
+    Sensor("activity", "projects by fact:", ACTIVITY_FACTS, every_fact(ACTIVITY_FACTS), observe_activity,
+           activity_subject_problem, no_risk),
+    Sensor("liveness", "liveness by fact:", LIVENESS_FACTS + (HEARTBEAT_FACT,), liveness_facts_for, observe_liveness,
+           liveness_subject_problem, no_risk),
 )}
 
 
@@ -1666,12 +1811,14 @@ def observation_summary(latest: dict) -> dict:
         cells = latest[key]
         counts[cells["sensor"]][cells["fact"]] += 1
         items.append({column: cells[column] for column in ("sensor", "subject", "date", "fact", "detail")})
-    return {"latest": items, "counts": counts}
+    beat = latest.get(HEARTBEAT)
+    return {"latest": items, "counts": counts, "heartbeat": beat["date"] if beat else None}
 
 
 def render_observations(observations: dict) -> str:
     parts = [f"{sensor} " + ", ".join(f"{fact} {n}" for fact, n in counts.items())
              for sensor, counts in observations["counts"].items()]
+    parts.append(f"heartbeat {observations['heartbeat'] or 'none'}")
     return "observations: " + "; ".join(parts) + "\n"
 
 
@@ -1760,6 +1907,8 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
     if not 1 <= args.window_days <= MAX_WINDOW_DAYS:
         raise Unusable(f"--window-days must be from 1 to {MAX_WINDOW_DAYS}")
     names = parse_sensors(args.sensors)
+    if args.launchd_list is not None and "liveness" not in names:
+        raise Unusable("--launchd-list needs the liveness sensor; add it to --sensors")
     launch_agents = Path(args.launch_agents) if args.launch_agents else home / "Library" / "LaunchAgents"
     tasks_dir = Path(args.tasks_dir) if args.tasks_dir else home / ".claude" / "scheduled-tasks"
     today = utc_today()
@@ -1778,7 +1927,8 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
         return 1, out + f"{len(inspection.problems)} problems; the books fail check, so the survey wrote nothing\n"
     if UNLISTED not in inspection.rubric:
         raise Unusable(f"{RUBRIC} has no {UNLISTED} row; add one before surveying")
-    reading = Reading(names, inspection.systems, projects, launch_agents, tasks_dir, home, args.owner, today, args.window_days)
+    reading = Reading(names, inspection.systems, projects, launch_agents, tasks_dir, home, args.owner, today, args.window_days,
+                      args.launchd_list)
     plan = plan_survey(files, inspection, reading, questions, today.isoformat())
     after = inspect_books(plan["files"], project_ids=set(projects))
     if after.problems:
@@ -1979,6 +2129,7 @@ def main(argv: list[str] | None = None) -> int:
     survey.add_argument("--home", metavar="DIR", help="home folder for ~ in project paths; default the current user's")
     survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a branch move this recent counts as activity, 1 to 60; default 30")
     survey.add_argument("--sensors", metavar="LIST", help=f"comma-separated sensors to run, from {', '.join(SENSORS)}; default {','.join(DEFAULT_SENSORS)}")
+    survey.add_argument("--launchd-list", metavar="FILE", help="the text of launchctl list, read as a file; arch.py never runs launchctl; needs the liveness sensor")
     survey.add_argument("--dry-run", action="store_true", help="print the report and write nothing")
     survey.set_defaults(func=cmd_survey)
     risk = sub.add_parser("risk", help="append one row for one event in a risk's life, judged by the same rules as check")
