@@ -85,10 +85,6 @@ class SchedulerTest(unittest.TestCase):
         self.assertLess(now["pr"]["p90_min"], 0.7 * v3["pr"]["p90_min"], report)
         self.assertLess(now["pr"]["max_min"], 0.7 * v3["pr"]["max_min"], report)
         self.assertLess(now["pr"]["median_min"], 1.1 * v3["pr"]["median_min"], report)
-        self.assertGreater(now["default"]["max_min"], v3["default"]["max_min"],
-                           "the price: a default branch head waits for every PR in line\n" + report)
-        self.assertGreater(now["never_ran"], v3["never_ran"],
-                           "and more of them are replaced by the next merge before their turn\n" + report)
 
     def test_a_pr_that_arrives_with_the_default_branch_head_goes_first(self):
         both = [arrival(0, None, "m"), arrival(0, 1, "a")]

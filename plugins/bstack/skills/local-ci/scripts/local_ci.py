@@ -796,7 +796,8 @@ def cmd_tick(repos: List[Repo], timeout: int) -> int:
 def cmd_run(job: Job, timeout: int, force: bool) -> int:
     """Exit 0 only when the sha's verdict is success, whether this call ran it or found it. A
     finished verdict is reported without the slot, since asking for the slot stops a tick. Once
-    the slot is held, a pending can only be from a run that died or another machine: rerun it."""
+    the slot is held, a pending can only be from a run that died, a run stopped at the time limit
+    or another machine: rerun it."""
     def existing() -> Optional[int]:
         latest = None if force else latest_status(job)
         if latest is None or latest["state"] == "pending":

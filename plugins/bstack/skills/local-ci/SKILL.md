@@ -64,9 +64,9 @@ Install from a checkout that stays put (the plist records the script's path and 
 One job runs at a time on the machine. A tick reads the queue from GitHub again before each job, so a head pushed while it works takes its place in the same tick:
 
 1. Open PR heads, the oldest PR first (lowest number), repo by repo in `--repo` order. A PR keeps its place when it is rebased, and no PR waits behind every PR opened after it. To run one PR now, use `run --pr N`: it goes next, whatever its number.
-2. The default branch head of every watched repo, in `--repo` order, once no PR head waits. Someone waits on a PR's verdict; a default branch head mostly has the files of a PR head that already passed.
+2. The default branch head of every watched repo, in `--repo` order, once no PR head waits. Someone waits on a PR's verdict.
 
-- **A default branch head waits for every PR in line.** A merge with new files (its base had moved) is checked later than it used to be, and a head that is replaced by the next merge before its turn gets no verdict of its own: the newer head's run covers its files. To check a branch head now, use `run --branch NAME`.
+- **A default branch head waits for every PR in line.** That includes a head whose files already passed: its `success` is posted with no run, but only when its turn comes. A merge with new files is checked later than it used to be, and a head that is replaced by the next merge before its turn gets no verdict of its own: the newer head's run covers its files. To give a branch head its verdict now, use `run --branch NAME`.
 - **No run is stopped to let another in.** A PR that arrives while a default branch head runs goes next, after that run.
 
 - **A PR head that conflicts with its base is not run.** After the fetch, local_ci.py tries the merge with `git merge-tree` (git 2.38 or newer), not GitHub's `mergeable`, which is unknown for minutes after a push. A conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` and no run. That head is not looked at again; the rebased head runs. If git cannot try the merge, the head runs and a line says why.
