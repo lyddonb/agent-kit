@@ -38,6 +38,14 @@
       "commit": "8ae9aa1",
       "record": "",
       "remaining": "The context-prune charter's ablation covers whether agents still follow the shortened text."
+    },
+    {
+      "claim": "Run from a skill folder with --project naming the project file, role.py prefers the project entry; an unknown role, a tab indent or a broken file exits 2; {} roles, 4-space indents, a BOM, --- and quoted commas in flow lists parse",
+      "verdict": "VERIFIED",
+      "check": "tests.test_role: 18 tests OK, including one run with cwd in the arena skill folder; two-model review (Opus subagent, GPT via cursor-agent) reproduced each bug before the fix",
+      "commit": "2563cc8",
+      "record": "tests/test_role.py",
+      "remaining": ""
     }
   ],
   "next": [
