@@ -1678,7 +1678,7 @@ def is_manifest_name(name: str) -> bool:
     return name in ("package.json", "pyproject.toml") or name.startswith("requirements") and name.endswith(".txt")
 
 
-def judge_manifest(name: str, text: str, locks: set) -> tuple | None:
+def judge_manifest(name: str, text: str, locks: set, listed_fully: bool = True) -> tuple | None:
     if name == "package.json":
         try:
             tree = json.loads(text)
@@ -1687,10 +1687,10 @@ def judge_manifest(name: str, text: str, locks: set) -> tuple | None:
         if not isinstance(tree, dict):
             return None
         declares = any(isinstance(tree.get(key), dict) and tree[key] for key in NODE_DEPENDENCY_KEYS)
-        return declares, declares and not locks.intersection(NODE_LOCKS)
+        return declares, declares and listed_fully and not locks.intersection(NODE_LOCKS)
     if name == "pyproject.toml":
         declares = pyproject_declares(text)
-        return declares, declares and not locks.intersection(PYTHON_LOCKS)
+        return declares, declares and listed_fully and not locks.intersection(PYTHON_LOCKS)
     lines = requirement_lines(text)
     return bool(lines), any("==" not in line for line in lines)
 
@@ -1847,7 +1847,7 @@ def read_manifests(root: int, found: CloneFindings) -> None:
                     capped += 1
                     continue
                 text = read_pin_text(folder, entry.name, found)
-                judged = judge_manifest(entry.name, text, locks) if text is not None else None
+                judged = judge_manifest(entry.name, text, locks, not cut) if text is not None else None
                 if judged is None:
                     unreadable += 1
                     continue

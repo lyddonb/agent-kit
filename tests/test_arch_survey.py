@@ -1795,6 +1795,25 @@ class PinsTests(Case):
         self.assertIn("workflows listing stopped at 10 entries", out, "the cut is counted in the report")
         self.assertIn("clone listing stopped at 10 entries", out, "and so is the one that ran out of budget")
 
+    def test_a_manifest_in_a_cut_listing_is_not_unlocked_for_lack_of_a_lockfile_the_cut_may_have_hidden(self):
+        cases = {
+            "cutlock": {"pyproject.toml": '[project]\ndependencies = ["a"]\n', "uv.lock": ""},
+            "cutnode": {"package.json": '{"dependencies": {"a": "1"}}', "package-lock.json": "{}"},
+            "cutloose": {"requirements.txt": "a>=1\n", "uv.lock": ""},
+        }
+        real = arch.sorted_entries
+
+        def cut_before_the_lockfiles(folder, limit):
+            entries, _ = real(folder, limit)
+            return [entry for entry in entries if entry.name not in arch.LOCK_NAMES], True
+
+        with mock.patch.object(arch, "sorted_entries", cut_before_the_lockfiles):
+            self.fleet(cases, {
+                "cutlock:deps": ("unread", "manifests=1; unlocked=0"),
+                "cutnode:deps": ("unread", "manifests=1; unlocked=0"),
+                "cutloose:deps": ("unlocked", "manifests=1; unlocked=1"),
+            })
+
     def test_a_folder_is_not_listed_past_the_entry_budget(self):
         world = self.pinned()
         root = pins_repo(world, "alpha")
