@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "goal": "Replace the commit-subject and Verified-trailer prose in Opening a PR with a check that fails the commit and names the fix.",
+  "changed": [
+    "debrief.py check --base lints every non-merge commit on the branch for a Conventional Commits subject and exactly one Verified trailer with an allowed value.",
+    "A Verified line typed outside the trailer block fails with the amend command that fixes it.",
+    "Opening a PR steps 2 and 3 keep the rule, the allowed values and the receipt guidance, and drop the type list, the trailer-block explanation and the git log one-liner."
+  ],
+  "claims": [
+    {
+      "claim": "The lint fails a subject that is not Conventional Commits, zero or two Verified trailers, a value outside the allowed ones, and a Verified line outside the trailer block, and passes the allowed values, scopes, breaking marks and merge commits",
+      "verdict": "VERIFIED",
+      "check": "python3 -m unittest tests.test_debrief in a throwaway git repo per test: 59 tests OK",
+      "commit": "c75a473",
+      "record": "tests/test_debrief.py",
+      "remaining": "CI runs the checker from the base branch, so it first applies to the pull request after this one merges"
+    },
+    {
+      "claim": "Replayed over the 121 pull requests merged since the Verified rule landed, the lint failed 44 and none of those failures was a commit that obeyed the rule",
+      "verdict": "UNCHECKED",
+      "check": "Each of the 44 failing pull requests' commits has no Verified text at all, a Verified line git does not read, a value outside the allowed ones, or a non-Conventional subject, read from the replay output",
+      "commit": "c75a473",
+      "record": "",
+      "remaining": "The replay output is in the pull request description, not in a kept file"
+    }
+  ],
+  "next": [
+    {
+      "item": "Decide whether CI keeps the commit lint enforcing or runs it with --observe for a week",
+      "source": "inferred",
+      "why_now": "The replay failed 36% of merged pull requests, all true breaches of the written rule",
+      "impact": "Agents fix a failing commit with one amend command instead of a reviewer finding it"
+    }
+  ],
+  "release": {
+    "note": "`debrief.py check --base` now fails a branch whose commits lack a Conventional Commits subject or exactly one Verified trailer, and prints the amend command."
+  }
+}
