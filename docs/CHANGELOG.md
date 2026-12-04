@@ -3,6 +3,15 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## cfo 0.7.0 (2026-12-03)
+
+- `books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions.
+- Try: `Run `books.py forecast BOOKS_DIR --runs 3=2`.`
+
+## bstack 0.69.4 (2026-12-03)
+
+- beau-help lists cfo 0.7.0.
+
 ## bstack 0.69.2 (2026-12-03)
 
 - `debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing.

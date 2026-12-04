@@ -8,6 +8,19 @@
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
 - date: 2026-12-03
+  plugin: cfo
+  version: 0.7.0
+  changes:
+    - "`books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions."
+  try: "Run `books.py forecast BOOKS_DIR --runs 3=2`."
+
+- date: 2026-12-03
+  plugin: bstack
+  version: 0.69.4
+  changes:
+    - "beau-help lists cfo 0.7.0."
+
+- date: 2026-12-03
   plugin: bstack
   version: 0.69.2
   changes:
