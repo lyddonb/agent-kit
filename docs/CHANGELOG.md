@@ -3,6 +3,20 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## cfo 0.6.1 (2026-12-03)
+
+- `books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.
+- cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books.
+
+## architecture 0.5.1 (2026-12-03)
+
+- `arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone.
+- `references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift.
+
+## bstack 0.69.5 (2026-12-03)
+
+- beau-help lists cfo 0.6.1 and architecture 0.5.1, whose check messages name the fix.
+
 ## bstack 0.69.2 (2026-12-03)
 
 - `debrief.py check --base` now also lints every commit on the branch: a Conventional Commits subject and exactly one `Verified:` trailer (receipt <run-id>, verify-work, tests, or none <reason>). A `Verified:` line typed outside the trailer block fails, and the message names the command that fixes that commit. `--observe` still reports without failing.

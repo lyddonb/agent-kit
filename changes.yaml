@@ -8,6 +8,26 @@
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
 - date: 2026-12-03
+  plugin: cfo
+  version: 0.6.1
+  changes:
+    - "`books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone."
+    - "cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books."
+
+- date: 2026-12-03
+  plugin: architecture
+  version: 0.5.1
+  changes:
+    - "`arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone."
+    - "`references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift."
+
+- date: 2026-12-03
+  plugin: bstack
+  version: 0.69.5
+  changes:
+    - "beau-help lists cfo 0.6.1 and architecture 0.5.1, whose check messages name the fix."
+
+- date: 2026-12-03
   plugin: bstack
   version: 0.69.2
   changes:
