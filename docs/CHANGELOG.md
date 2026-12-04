@@ -12,6 +12,15 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 
 - beau-help lists cfo 0.7.0.
 
+## cfo 0.6.0 (2026-12-03)
+
+- estimate-run calibrates from your past runs. `books.py history BOOKS_DIR --tier N` lists the sealed runs of that tier with each estimate, actual and ratio, and prints `Past tier N runs cost X times their estimate, from A to B, over N runs`. It also prints `typical $T, high $H`, the high figure being the typical figure times the highest ratio, and `--typical USD` scales your own price. With fewer than five comparable runs it says so and estimate-run prices from first principles. A charter's `estimate.usd` and `budget.usd` are now API-equivalent cost, the unit `ledger spend` records.
+- Try: `Run `books.py history BOOKS_DIR --tier 2`, then ask estimate-run for a tier 2 run.`
+
+## bstack 0.69.4 (2026-12-03)
+
+- beau-help lists cfo 0.6.0.
+
 ## bstack 0.69.3 (2026-12-03)
 
 - The qualitydirector skill shrinks from 74.5 KB to under 7 KB. Each command's flags, columns, caps and validation rules now print from `quality.py help TOPIC` (topics: record, record-junit, books, fetch, ingest, local-runs, job-books, visibility, volume, pulls, summary, book-skills, leak-check, audit-ci, check), and `quality.py COMMAND --help` names the topics it needs. The skill keeps when to use each command, the order of a run and the judgment rules.

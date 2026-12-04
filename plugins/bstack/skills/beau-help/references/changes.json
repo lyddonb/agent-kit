@@ -20,6 +20,25 @@
       ]
     },
     {
+      "id": "cfo@0.6.0",
+      "date": "2026-12-03",
+      "plugin": "cfo",
+      "version": "0.6.0",
+      "changes": [
+        "estimate-run calibrates from your past runs. `books.py history BOOKS_DIR --tier N` lists the sealed runs of that tier with each estimate, actual and ratio, and prints `Past tier N runs cost X times their estimate, from A to B, over N runs`. It also prints `typical $T, high $H`, the high figure being the typical figure times the highest ratio, and `--typical USD` scales your own price. With fewer than five comparable runs it says so and estimate-run prices from first principles. A charter's `estimate.usd` and `budget.usd` are now API-equivalent cost, the unit `ledger spend` records."
+      ],
+      "try": "Run `books.py history BOOKS_DIR --tier 2`, then ask estimate-run for a tier 2 run."
+    },
+    {
+      "id": "bstack@0.69.4",
+      "date": "2026-12-03",
+      "plugin": "bstack",
+      "version": "0.69.4",
+      "changes": [
+        "beau-help lists cfo 0.6.0."
+      ]
+    },
+    {
       "id": "bstack@0.69.3",
       "date": "2026-12-03",
       "plugin": "bstack",
