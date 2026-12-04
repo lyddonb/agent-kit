@@ -1543,6 +1543,15 @@ def uses_value(line: str) -> str | None:
     return value.strip() or None
 
 
+def list_declares(lines: list, position: int, value: str) -> bool:
+    if value == "[":
+        following = position + 1
+        while following < len(lines) and not lines[following]:
+            following += 1
+        return following < len(lines) and not lines[following].startswith("]")
+    return value.startswith("[") and value.strip("[] ") != ""
+
+
 def pyproject_declares(text: str) -> bool:
     section = ""
     lines = [line.split("#", 1)[0].strip() for line in text.splitlines()]
@@ -1555,11 +1564,7 @@ def pyproject_declares(text: str) -> bool:
         if not equals:
             continue
         if (section, key) in (("project", "dependencies"), ("tool.uv", "dev-dependencies")):
-            if value == "[":
-                rest = [other for other in lines[position + 1:] if other]
-                if rest and not rest[0].startswith("]"):
-                    return True
-            elif value.startswith("[") and value.strip("[] ") != "":
+            if list_declares(lines, position, value):
                 return True
         elif section in ("project.optional-dependencies", "dependency-groups"):
             return True

@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import unittest
 from pathlib import Path
@@ -1607,6 +1608,14 @@ class PinsTests(Case):
             "each hostile uses line is one more reference and nothing else, a depth-4 manifest, node_modules and .venv are not read, and the symlinked file is not followed")
         self.assertIn("1 workflow symlinks, not followed", out, "the symlink is counted, not named")
         self.assertCheckClean(world, "after the hostile survey")
+
+    def test_a_manifest_made_of_empty_dependency_lists_is_judged_in_linear_time(self):
+        text = "[project]\n" + "dependencies=[\n]\n" * 58000
+        started = time.monotonic()
+        declared = arch.pyproject_declares(text)
+        elapsed = time.monotonic() - started
+        self.assertFalse(declared, "empty lists declare nothing")
+        self.assertLess(elapsed, 5, f"986 KB of empty lists took {elapsed:.1f}s: the look-ahead must not rebuild the rest of the file per list")
 
     def test_a_symlinked_workflows_folder_or_github_folder_is_not_followed(self):
         world = self.pinned(projects_of(("alpha", "~/code/alpha"), ("beta", "~/code/beta")))
