@@ -1,0 +1,58 @@
+# help topics and subcommand --help
+## record --help (epilog)
+               no other child took (default 1)
+
+Full reference: quality.py help record; quality.py help books
+## record-junit --help (epilog)
+                GITHUB_SHA and git)
+
+Full reference: quality.py help record-junit; quality.py help books
+## check --help (epilog)
+  --base REF  fail if a runs.csv line at REF changed or was removed
+
+Full reference: quality.py help check; quality.py help books
+## fetch --help (epilog)
+Full reference: quality.py help fetch; quality.py help local-runs; quality.py
+help job-books; quality.py help visibility; quality.py help volume; quality.py
+help pulls
+## ingest --help (epilog)
+
+Full reference: quality.py help ingest; quality.py help job-books; quality.py
+help visibility; quality.py help volume; quality.py help pulls
+## summary --help (epilog)
+  --public-only    leave private repos out; needs books/repos.csv
+
+Full reference: quality.py help summary
+## book-skills --help (epilog)
+  --json
+
+Full reference: quality.py help book-skills
+## migrate-skills --help (epilog)
+  --dry-run   say what would change; write nothing
+
+Full reference: quality.py help book-skills
+## audit-ci --help (epilog)
+  --json
+
+Full reference: quality.py help audit-ci
+## leak-check --help (epilog)
+  --json
+
+Full reference: quality.py help leak-check
+## help (topics)
+quality.py help TOPIC prints the reference for one command or book. Topics:
+  record
+  record-junit
+  books
+  fetch
+  ingest
+  local-runs
+  job-books
+  visibility
+  volume
+  pulls
+  summary
+  book-skills
+  leak-check
+  audit-ci
+  check
