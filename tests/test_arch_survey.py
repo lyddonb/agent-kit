@@ -57,6 +57,35 @@ projects:
       - ~/code/delta
 """
 PLAIN_PROJECTS = "version: 1\nprojects:\n  alpha:\n    state: active\n    paths: [~/code/alpha]\n  beta:\n    state: dormant\n    paths: [~/code/beta]\n"
+GOLDEN_SYSTEMS = (
+    "version: 1\ncomponents:\n  nightly-sync:\n    project: alpha\n    what: Syncs the feed\n    runs_on: mac\n"
+    "    state: proposed\n    jobs: [launchd:com.example.listed, launchd:com.example.vanished, task:weekly-report]\n"
+    "ignore: [launchd:com.vendor.updater]\n")
+GOLDEN_OBSERVATIONS = (
+    "date,sensor,subject,fact,detail\n"
+    "2026-11-28,schedule,launchd:com.example.listed,listed,program=run-listed; schedule=StartInterval\n"
+    "2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n"
+    "2026-11-28,schedule,launchd:com.vendor.updater,ignored,program=up; schedule=none\n"
+    "2026-11-28,schedule,task:stray-task,unlisted,program=none; schedule=unseen\n"
+    "2026-11-28,schedule,task:weekly-report,listed,program=none; schedule=unseen\n"
+    "2026-11-28,schedule,launchd:com.example.vanished,missing,component=nightly-sync\n"
+    "2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=1; skipped=1\n"
+    "2026-11-28,activity,beta,dormant-busy,last_ref_move=2026-11-20; read=1; skipped=0\n"
+    "2026-11-28,activity,delta,active-quiet,last_ref_move=2026-01-01; read=1; skipped=0\n"
+    "2026-11-28,activity,gamma,unread,last_ref_move=none; read=0; skipped=0\n"
+    "2026-11-28,schedule,launchd:com.example.stray,gone,not found\n")
+GOLDEN_RISKS = (
+    RISKS_HEADER +
+    "A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,"
+    "survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n"
+    "A1,2026-11-28,open,,,3,3,3,,,\n")
+GOLDEN_QUESTIONS = (
+    "# Questions\n\n## Open\n\n"
+    "- **Q2 (2026-11-28) Is beta still dormant?** The survey saw last_ref_move=2026-11-20; read=1; skipped=0. "
+    "Best guess: active. Key: `activity:beta:dormant-busy`.\n"
+    "- **Q3 (2026-11-28) Is delta still active?** The survey saw last_ref_move=2026-01-01; read=1; skipped=0. "
+    "Best guess: dormant. Key: `activity:delta:active-quiet`.\n\n"
+    "## Answered\n\n- **Q1 (2026-01-01) Old?** Answer: yes.\n")
 BOOK_FILES = ("risks.csv", "rubric.csv", "observations.csv", "systems.yaml", "questions.md")
 
 
@@ -753,6 +782,33 @@ class QuestionTests(Case):
             self.assertEqual(new.count("Is alpha still active?"), 1, "the bullet is added")
             code, _, _ = world.survey()
             self.assertEqual(code, 0, "and the file stays valid")
+
+
+class DefaultSensorsTests(Case):
+    def golden_world(self):
+        world = self.world(projects=PROJECTS, systems=GOLDEN_SYSTEMS)
+        write_plist(world.agents, "listed.plist", "com.example.listed", Program="/usr/bin/run-listed", StartInterval=60)
+        write_plist(world.agents, "stray.plist", "com.example.stray", ProgramArguments=["/usr/bin/stray"], RunAtLoad=True)
+        write_plist(world.agents, "ignored.plist", "com.vendor.updater", Program="/x/up")
+        write_task(world.tasks, "weekly-report")
+        write_task(world.tasks, "stray-task")
+        world.repo("alpha", "https://github.com/acme/alpha", RECENT)
+        world.repo("beta", "https://github.com/acme/beta", RECENT)
+        world.repo("delta", "https://github.com/acme/delta", OLD)
+        return world
+
+    def assertGolden(self, world, step):
+        self.assertEqual(
+            (world.read("observations.csv"), world.read("risks.csv"), world.read("questions.md")),
+            (GOLDEN_OBSERVATIONS, GOLDEN_RISKS, GOLDEN_QUESTIONS),
+            f"{step}: the three books files are byte for byte what the survey wrote before sensors could be chosen")
+
+    def test_a_default_survey_writes_the_bytes_the_two_sensor_survey_always_wrote(self):
+        world = self.golden_world()
+        self.survey_ok(world)
+        (world.agents / "stray.plist").unlink()
+        self.survey_ok(world)
+        self.assertGolden(world, "no --sensors flag")
 
 
 class RunRuleTests(Case):
