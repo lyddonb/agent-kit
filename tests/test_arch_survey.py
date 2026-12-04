@@ -887,7 +887,7 @@ class DefaultSensorsTests(Case):
     def test_a_bad_sensor_list_exits_two_and_writes_nothing(self):
         world = self.golden_world()
         before = world.snapshot()
-        for flag in ("pins", "", ",", "schedule,", "schedule,schedule", "Schedule", "schedule activity"):
+        for flag in ("pin", "", ",", "schedule,", "schedule,schedule", "Schedule", "schedule activity"):
             code, out, err = world.survey("--sensors", flag)
             self.assertEqual((code, out), (2, ""), f"--sensors {flag!r} is refused\n{err}")
             self.assertIn("--sensors", err, f"--sensors {flag!r}: the message names the flag")
@@ -1155,7 +1155,7 @@ class LivenessTests(Case):
         self.assertEqual(block["counts"]["liveness"], {"ok": 1, "failing": 1, "not-loaded": 0, "quiet": 0, "unread": 0, "gone": 0, "ran": 0},
                          "counts by liveness fact")
         self.assertIsNone(block["heartbeat"], "no heartbeat row, no date")
-        self.assertIn("liveness ok 1, failing 1, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; context-audit ok 0, due 0, unread 0, gone 0; heartbeat none\n", world.summary()[1],
+        self.assertIn("liveness ok 1, failing 1, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; pins sha 0, floating 0, locked 0, unlocked 0, none 0, unread 0, gone 0; context-audit ok 0, due 0, unread 0, gone 0; heartbeat none\n", world.summary()[1],
                       "the text line follows")
 
     RUBRIC_WITH_JOBS = RUBRIC + "job-failing,3,2,2,a job's last run failed\njob-stopped,4,2,3,a job is not loaded or has gone quiet\n"
@@ -1282,6 +1282,518 @@ class LivenessTests(Case):
         self.assertTrue(out.startswith("survey 2026-11-28, window 30 days\n"), "and so does the first line")
 
 
+PINS = ("--sensors", "pins")
+SHA40 = "a" * 40
+DIGEST = "sha256:" + "b" * 64
+PINS_RUBRIC = RUBRIC + "floating-action,3,3,3,a third-party action can change under us\nunlocked-deps,2,3,3,a dependency can change under us\n"
+
+
+def workflow(*uses):
+    return "name: ci\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n" + "".join(f"      - uses: {use}\n" for use in uses)
+
+
+def put(root, relative, text="", binary=False):
+    path = Path(root) / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.write_bytes if binary else path.write_text)(text)
+    return path
+
+
+def pins_repo(world, name, branch="main", default="main", origin=None):
+    root = world.home / "code" / name
+    plain_repo(root, origin or f"https://github.com/acme/{name}")
+    put(root, ".git/HEAD", f"ref: refs/heads/{branch}\n")
+    if default:
+        put(root, ".git/refs/remotes/origin/HEAD", f"ref: refs/remotes/origin/{default}\n")
+    return root
+
+
+def projects_of(*specs):
+    return "version: 1\nprojects:\n" + "".join(f"  {pid}:\n    state: active\n    paths: [{', '.join(paths)}]\n" for pid, *paths in specs)
+
+
+class PinsTests(Case):
+    def pinned(self, projects=None, rubric=PINS_RUBRIC):
+        world = self.world(projects=projects or projects_of(("alpha", "~/code/alpha")))
+        (world.books / "rubric.csv").write_text(rubric)
+        return world
+
+    def rows(self, world):
+        found = {}
+        if not (world.books / "observations.csv").exists():
+            return found
+        for line in world.read("observations.csv").splitlines()[1:]:
+            _, sensor, subject, fact, detail = line.split(",", 4)
+            if sensor == "pins":
+                found[subject] = (fact, detail)
+        return found
+
+    def run_pins(self, world, *extra):
+        return self.survey_ok(world, *PINS, *extra)
+
+    def fleet(self, cases, halves):
+        world = self.pinned(projects_of(*[(name, f"~/code/{name}") for name in cases]))
+        for name, files in cases.items():
+            root = pins_repo(world, name)
+            for relative, text in files.items():
+                put(root, relative, text)
+        self.run_pins(world)
+        got = self.rows(world)
+        for name, (fact, detail) in halves.items():
+            self.assertEqual(got[name], (fact, detail), f"{name}: fact and detail follow the rules")
+        self.assertCheckClean(world, "after the pins survey")
+        return world
+
+    def test_each_actions_fact_follows_the_rules(self):
+        flow = lambda *uses: {".github/workflows/ci.yml": workflow(*uses)}
+        cases = {
+            "pinned": flow(f"acme/tool@{SHA40}", f"docker://img@{DIGEST}"),
+            "tagged": flow(f"acme/tool@{SHA40}", "other/tool@v2"),
+            "branched": flow("other/tool@main"),
+            "noref": flow("other/tool"),
+            "dockertag": flow("docker://img:1.2"),
+            "firstparty": flow("actions/checkout@v4", "github/codeql-action/init@v3", "Actions/setup-node@v4"),
+            "firstbranch": flow("actions/checkout@main"),
+            "firstmixed": flow("actions/checkout@v4", f"acme/tool@{SHA40}"),
+            "localonly": flow("./local-action", "./.github/actions/x"),
+            "nouses": {".github/workflows/ci.yml": "name: ci\non: push\njobs: {}\n"},
+            "noworkflows": {"README.md": "hi\n"},
+            "quoted": flow(f"'acme/tool@{SHA40}' # v4.1", f'"other/tool@v1" # pinned?'),
+            "short": flow("acme/tool@" + "a" * 39, "acme/tool@" + "1" * 41),
+            "yamlext": {".github/workflows/a.yaml": workflow("o/t@v1"), ".github/workflows/b.yml": workflow(f"o/t@{SHA40}"),
+                        ".github/workflows/c.txt": workflow("o/t@v9")},
+            "reusable": flow(f"o/r/.github/workflows/x.yml@{SHA40}"),
+            "barekey": {".github/workflows/ci.yml": "jobs:\n  a:\n    uses: o/r/.github/workflows/x.yml@v1\n"},
+        }
+        halves = {
+            "pinned:actions": ("sha", "sha=2; tag=0; branch=0; first_party_tag=0; files=1"),
+            "tagged:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=1"),
+            "branched:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "noref:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "dockertag:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "firstparty:actions": ("sha", "sha=0; tag=0; branch=0; first_party_tag=3; files=1"),
+            "firstbranch:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "firstmixed:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=1; files=1"),
+            "localonly:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "nouses:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "noworkflows:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=0"),
+            "quoted:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=1"),
+            "short:actions": ("floating", "sha=0; tag=1; branch=1; first_party_tag=0; files=1"),
+            "yamlext:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=2"),
+            "reusable:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "barekey:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+        }
+        self.fleet(cases, halves)
+
+    def test_each_deps_fact_follows_the_rules(self):
+        node = lambda deps='{"a": "^1"}', key="dependencies": f'{{"name": "x", "{key}": {deps}}}'
+        cases = {
+            "nodelocked": {"package.json": node(), "package-lock.json": "{}"},
+            "pnpmlocked": {"package.json": node(key="devDependencies"), "pnpm-lock.yaml": ""},
+            "yarnlocked": {"package.json": node(), "yarn.lock": ""},
+            "bunlocked": {"package.json": node(), "bun.lock": ""},
+            "nodeopen": {"package.json": node()},
+            "nodeempty": {"package.json": node("{}")},
+            "nodenodeps": {"package.json": '{"name": "x"}'},
+            "nodewrongkind": {"package.json": node(), "uv.lock": ""},
+            "nodebroken": {"package.json": "{not json"},
+            "uvlocked": {"pyproject.toml": '[project]\nname = "x"\ndependencies = ["a>=1"]\n', "uv.lock": ""},
+            "poetrylocked": {"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.10"\nrequests = "^2"\n', "poetry.lock": ""},
+            "pyopen": {"pyproject.toml": '[project]\nname = "x"\ndependencies = [\n  "a>=1",\n]\n'},
+            "pyempty": {"pyproject.toml": '[project]\nname = "x"\ndependencies = []\n'},
+            "pyemptymulti": {"pyproject.toml": '[project]\nname = "x"\ndependencies = [\n]\n'},
+            "pypythononly": {"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.10"\n'},
+            "pyextras": {"pyproject.toml": '[project.optional-dependencies]\ndev = ["a"]\n'},
+            "pygroups": {"pyproject.toml": '[dependency-groups]\ndev = ["a"]\n'},
+            "pycommented": {"pyproject.toml": '[project]\n# dependencies = ["a"]\nname = "x"\n'},
+            "reqpinned": {"requirements.txt": "# deps\na==1.0\nb==2 ; python_version > '3'  # why\n-r other.txt\n"},
+            "reqloose": {"requirements-dev.txt": "a==1.0\nb>=2\n"},
+            "reqonlyincludes": {"requirements.txt": "-r base.txt\n--index-url https://example.invalid/simple\n"},
+            "nothing": {"README.md": "x\n"},
+            "mixed": {"package.json": node(), "package-lock.json": "{}", "tools/pyproject.toml": '[project]\ndependencies = ["a"]\n'},
+            "sublock": {"web/package.json": node(), "web/package-lock.json": "{}", "api/package.json": node()},
+            "monorepo": {"package.json": node(), "package-lock.json": "{}", "packages/ui/package.json": node()},
+        }
+        halves = {
+            "nodelocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "pnpmlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "yarnlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "bunlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "nodeopen:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "nodeempty:deps": ("none", "manifests=0; unlocked=0"),
+            "nodenodeps:deps": ("none", "manifests=0; unlocked=0"),
+            "nodewrongkind:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "nodebroken:deps": ("unread", "manifests=0; unlocked=0"),
+            "uvlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "poetrylocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "pyopen:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "pyempty:deps": ("none", "manifests=0; unlocked=0"),
+            "pyemptymulti:deps": ("none", "manifests=0; unlocked=0"),
+            "pypythononly:deps": ("none", "manifests=0; unlocked=0"),
+            "pyextras:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "pygroups:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "pycommented:deps": ("none", "manifests=0; unlocked=0"),
+            "reqpinned:deps": ("locked", "manifests=1; unlocked=0"),
+            "reqloose:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "reqonlyincludes:deps": ("none", "manifests=0; unlocked=0"),
+            "nothing:deps": ("none", "manifests=0; unlocked=0"),
+            "mixed:deps": ("unlocked", "manifests=2; unlocked=1"),
+            "sublock:deps": ("unlocked", "manifests=2; unlocked=1"),
+            "monorepo:deps": ("unlocked", "manifests=2; unlocked=1"),
+        }
+        self.fleet(cases, halves)
+
+    def test_a_second_survey_of_an_unchanged_tree_adds_nothing(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        self.run_pins(world)
+        self.assertEqual(sorted(self.rows(world)), ["alpha:actions", "alpha:deps"], "one row for each half")
+        settled = world.snapshot()
+        self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "an unchanged tree adds no row, risk or question")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v2"))
+        self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "and a changed detail with the same fact adds nothing")
+
+    def test_a_fact_that_changes_adds_one_row_and_a_return_adds_another(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}"))
+        self.run_pins(world)
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        facts = [line.split(",")[3] for line in world.read("observations.csv").splitlines() if "pins,alpha:actions" in line]
+        self.assertEqual(facts, ["floating", "sha", "floating"], "each change of fact is a row")
+        self.assertEqual(world.read("risks.csv").count(",open,"), 1, "and the floating risk opened once")
+
+    def test_a_clone_off_its_default_branch_adds_no_row_and_is_named_in_the_skips(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        settled = world.snapshot()
+        put(root, ".git/HEAD", "ref: refs/heads/feature\n")
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}"))
+        out = self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "no new row, and the old rows are not swept to gone")
+        self.assertIn("pins, project alpha: ~/code/alpha: not on its default branch, not read", out, "the skipped section says why")
+        self.assertNotIn("alpha:actions", out.split("skipped:")[0], "the report lists no pins fact for it")
+        put(root, ".git/HEAD", "ref: refs/heads/main\n")
+        self.run_pins(world)
+        self.assertEqual([line.split(",")[3] for line in world.read("observations.csv").splitlines() if "pins,alpha:actions" in line],
+                         ["floating", "sha"], "back on the default branch the tree is read again")
+
+    def test_a_clone_whose_branch_is_unknown_or_hostile_is_not_read(self):
+        cases = {
+            "detached": lambda root: put(root, ".git/HEAD", SHA40 + "\n"),
+            "nodefault": lambda root: (root / ".git/refs/remotes/origin/HEAD").unlink(),
+            "odddefault": lambda root: put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/ma\x07in\n"),
+            "otherremote": lambda root: put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/upstream/main\n"),
+            "emptyname": lambda root: put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/\n"),
+            "linkedhead": lambda root: ((root / ".git/HEAD").unlink(), os.symlink(root / ".git/config", root / ".git/HEAD")),
+            "linkedrefs": lambda root: (shutil.rmtree(root / ".git/refs"), os.symlink(root / ".github", root / ".git/refs")),
+            "longname": lambda root: (put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/" + "m" * 300 + "\n"),
+                                      put(root, ".git/HEAD", "ref: refs/heads/" + "m" * 300 + "\n")),
+        }
+        for name, arrange in cases.items():
+            world = self.pinned(projects_of((name, f"~/code/{name}")))
+            root = pins_repo(world, name)
+            put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+            arrange(root)
+            out = self.run_pins(world)
+            self.assertEqual(self.rows(world), {}, f"{name}: no row")
+            self.assertIn("not on its default branch, not read", out, f"{name}: named in the skips")
+
+    def test_a_project_that_leaves_the_projects_file_is_gone_for_both_subjects(self):
+        world = self.pinned(projects_of(("alpha", "~/code/alpha"), ("beta", "~/code/beta")))
+        for name in ("alpha", "beta"):
+            put(pins_repo(world, name), "package.json", '{"dependencies": {"a": "1"}}')
+        self.run_pins(world)
+        world.projects.write_text(projects_of(("beta", "~/code/beta")))
+        self.run_pins(world)
+        rows = self.rows(world)
+        self.assertEqual((rows["alpha:actions"][0], rows["alpha:deps"][0], rows["beta:deps"][0]), ("gone", "gone", "unlocked"),
+                         "both halves of the dropped project are gone and the other project is untouched")
+        self.assertEqual(rows["alpha:actions"][1], "not found", "with the plain detail")
+        settled = world.snapshot()
+        self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "a rerun adds nothing")
+        self.assertCheckClean(world, "after gone")
+
+    def test_a_run_without_pins_never_sweeps_pins_rows(self):
+        world = self.pinned(projects_of(("alpha", "~/code/alpha")))
+        pins_repo(world, "alpha")
+        self.run_pins(world)
+        world.projects.write_text(projects_of(("beta", "~/code/beta")))
+        before = world.read("observations.csv")
+        self.survey_ok(world)
+        self.assertNotIn("pins,alpha:actions,gone", world.read("observations.csv"), "a default survey does not sweep pins")
+        self.assertEqual(world.read("observations.csv").count(",pins,"), before.count(",pins,"), "and adds no pins row")
+
+    def test_several_clones_of_one_project_add_up_over_those_on_their_default_branch(self):
+        world = self.pinned(projects_of(("alpha", "~/code/one", "~/code/two", "~/code/off", "~/code/gone")))
+        for name, uses in (("one", "o/t@v1"), ("two", f"o/t@{SHA40}"), ("off", "o/t@main")):
+            root = pins_repo(world, name, origin="https://github.com/acme/alpha")
+            put(root, ".github/workflows/ci.yml", workflow(uses))
+            put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        put(world.home / "code" / "off", ".git/HEAD", "ref: refs/heads/topic\n")
+        out = self.run_pins(world)
+        self.assertEqual(self.rows(world), {
+            "alpha:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=2"),
+            "alpha:deps": ("unlocked", "manifests=2; unlocked=2")}, "counts are summed over the two clones on their default branch")
+        self.assertIn("~/code/off: not on its default branch, not read", out, "the third is named")
+        self.assertIn("~/code/gone: path is missing", out, "and so is a missing path, once, because activity is off")
+
+    def test_a_project_with_no_clone_on_its_default_branch_gets_no_row(self):
+        world = self.pinned(projects_of(("alpha", "~/code/missing"), ("beta",), ("gamma", "~/code/gamma")))
+        pins_repo(world, "gamma", origin="https://github.com/other/gamma")
+        out = self.run_pins(world)
+        self.assertEqual(self.rows(world), {}, "no owned clone on its default branch, no row")
+        self.assertIn("path is missing", out, "the cause is named")
+        self.assertIn("origin is not acme's", out, "whatever it is")
+
+    def test_activity_and_pins_name_a_missing_path_once(self):
+        world = self.pinned(projects_of(("alpha", "~/code/missing")))
+        out = self.survey_ok(world, "--sensors", "activity,pins")
+        self.assertEqual(out.count("path is missing"), 1, "the shared gate reports once\n" + out)
+
+    def test_a_file_that_cannot_be_read_makes_its_half_unread_unless_the_half_already_found_a_floating_one(self):
+        cases = {
+            "bigmanifest": {"package.json": "x" * 1_200_000},
+            "bigworkflow": {".github/workflows/ci.yml": "# " + "x" * 1_200_000},
+            "bigbutfloating": {".github/workflows/a.yml": workflow("o/t@v1"), ".github/workflows/b.yml": "# " + "x" * 1_200_000},
+            "bigbutunlocked": {"a/package.json": '{"dependencies": {"a": "1"}}', "b/package.json": "x" * 1_200_000},
+            "bigbutpinned": {".github/workflows/a.yml": workflow(f"o/t@{SHA40}"), ".github/workflows/b.yml": "# " + "x" * 1_200_000},
+        }
+        world = self.fleet(cases, {
+            "bigmanifest:deps": ("unread", "manifests=0; unlocked=0"),
+            "bigmanifest:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=0"),
+            "bigworkflow:actions": ("unread", "sha=0; tag=0; branch=0; first_party_tag=0; files=0"),
+            "bigbutfloating:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "bigbutunlocked:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "bigbutpinned:actions": ("unread", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+        })
+        self.assertEqual(world.read("questions.md"), QUESTIONS, "the sensor asks nothing")
+
+    def test_a_hostile_tree_leaves_no_clone_text_in_a_row_or_the_report_and_stays_within_the_caps(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        secret = "SECRET-TOKEN-1234"
+        put(root, ".npmrc", f"//registry.example.invalid/:_authToken={secret}\n")
+        put(root, ".env", f"KEY={secret}\n")
+        put(root, ".github/workflows/ci.yml",
+            f"env:\n  TOKEN: {secret}\njobs:\n  a:\n    steps:\n      - uses: o/t@v1; tag=99; sha=99\n"
+            f"      - uses: o/t@v\x07\x1b[31m{secret}\n      - uses: '{secret}\n      - uses: o/t@v2 # {secret}\n")
+        outside = put(world.root, "elsewhere/real.yml", workflow("o/t@main"))
+        os.symlink(outside, root / ".github/workflows/linked.yml")
+        for index in range(250):
+            put(root, f"many/f{index:03d}.txt", "x\n")
+        put(root, "a/b/c/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "a/b/c/d/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "node_modules/p/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, ".venv/pyproject.toml", '[project]\ndependencies = ["a"]\n')
+        out = self.run_pins(world)
+        observations = world.read("observations.csv")
+        for text in (out, observations):
+            self.assertNotIn(secret, text, "no text from a read or unread file reaches a row or the report")
+            self.assertNotIn("\x07", text, "and no control character")
+        self.assertEqual(self.rows(world), {
+            "alpha:actions": ("floating", "sha=0; tag=1; branch=3; first_party_tag=0; files=1"),
+            "alpha:deps": ("unlocked", "manifests=1; unlocked=1")},
+            "each hostile uses line is one more reference and nothing else, a depth-4 manifest, node_modules and .venv are not read, and the symlinked file is not followed")
+        self.assertIn("1 workflow symlinks, not followed", out, "the symlink is counted, not named")
+        self.assertCheckClean(world, "after the hostile survey")
+
+    def test_a_symlinked_workflows_folder_or_github_folder_is_not_followed(self):
+        world = self.pinned(projects_of(("alpha", "~/code/alpha"), ("beta", "~/code/beta")))
+        outside = world.root / "elsewhere"
+        put(outside, "ci.yml", workflow("o/t@v1"))
+        alpha = pins_repo(world, "alpha")
+        put(alpha, ".github/keep", "")
+        os.symlink(outside, alpha / ".github" / "workflows")
+        beta = pins_repo(world, "beta")
+        os.symlink(outside.parent, beta / ".github")
+        out = self.run_pins(world)
+        got = self.rows(world)
+        self.assertEqual((got["alpha:actions"][0], got["beta:actions"][0]), ("unread", "unread"), "a linked folder is unread, never floating")
+        self.assertIn("workflows folder is not a plain readable folder", out, "and named")
+
+    def test_the_file_and_depth_caps_hold(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        for index in range(250):
+            put(root, f"pkgs/p{index:03d}/requirements.txt", "a==1\n" if index < 150 else "a>=1\n")
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}"))
+        reads = []
+        real = arch.read_small
+
+        def counting(path, limit):
+            if Path(path).name in ("requirements.txt", "ci.yml"):
+                reads.append(path)
+            return real(path, limit)
+
+        with mock.patch.object(arch, "read_small", counting):
+            out = self.run_pins(world)
+        self.assertEqual(len(reads), arch.MAX_PIN_FILES, "no more than 200 files are opened")
+        self.assertEqual(self.rows(world)["alpha:deps"], ("unlocked", "manifests=199; unlocked=49"),
+                         "the first 199 folders in name order are the ones read, and what they hold decides the fact")
+        self.assertIn("51 manifests past the 200 file cap, not read", out, "the rest are counted")
+        for relative in ("pkgs/p150", "pkgs/p249"):
+            (root / relative / "requirements.txt").write_text("a==1\n")
+        for index in range(150, 199):
+            (root / f"pkgs/p{index:03d}/requirements.txt").write_text("a==1\n")
+        self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"], ("unread", "manifests=199; unlocked=0"),
+                         "with nothing loose in the part that was read, a clone cut short by the cap cannot claim locked")
+        again = world.snapshot()
+        self.run_pins(world)
+        self.assertEqual(world.snapshot(), again, "the same files are chosen on every run")
+
+    def test_the_shallowest_folders_are_read_first(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "package-lock.json", "{}")
+        for index in range(250):
+            put(root, f"deep/p{index:03d}/package.json", '{"dependencies": {"a": "1"}}')
+        self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"][1], "manifests=200; unlocked=199", "the root manifest is among the 200 read")
+
+    def test_a_floating_action_opens_one_risk_and_an_unlocked_dependency_another(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        out = self.run_pins(world)
+        component = arch.component_for("project:alpha")
+        risks = [line.split(",") for line in world.read("risks.csv").splitlines()[1:]]
+        self.assertEqual([(row[0], row[2], row[3], row[4]) for row in risks if row[2] == "observe"],
+                         [("A1", "observe", component, "floating-action"), ("A2", "observe", component, "unlocked-deps")],
+                         "one risk per project and failure mode, on the project's own component")
+        self.assertIn("survey 2026-11-28: alpha:actions is floating", world.read("risks.csv"), "the evidence names the subject and the fact")
+        self.assertRegex(out, r"(?m)^added 2 observations, 2 risks, 0 questions$", "the report counts them")
+        self.assertCheckClean(world, "after the risks")
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}"))
+        self.run_pins(world)
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        self.assertEqual(world.read("risks.csv").count(",open,"), 2, "a floating action that comes back opens no second risk")
+
+    def test_the_longest_project_id_makes_a_legal_component_name(self):
+        pid = "A" + "b._-" * 15 + "Z" + "9" * 2
+        self.assertEqual(len(pid), 64, "the longest id")
+        world = self.pinned(projects_of((pid, f"~/code/{pid}")))
+        put(pins_repo(world, pid), "package.json", '{"dependencies": {"a": "1"}}')
+        self.run_pins(world)
+        self.assertEqual(world.read("risks.csv").count(",open,"), 1, "the risk opened")
+        self.assertCheckClean(world, "with a 64 character id")
+
+    def test_a_project_with_no_rubric_row_gets_the_observation_and_no_risk(self):
+        for rubric, expected in ((RUBRIC, 0), (RUBRIC + "floating-action,3,3,3,x\n", 1), (RUBRIC + "unlocked-deps,2,3,3,x\n", 1)):
+            world = self.pinned(rubric=rubric)
+            root = pins_repo(world, "alpha")
+            put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+            put(root, "package.json", '{"dependencies": {"a": "1"}}')
+            self.run_pins(world)
+            self.assertEqual(world.read("risks.csv").count(",open,"), expected, f"{expected} risk with rubric {rubric!r}")
+            self.assertEqual(sorted(self.rows(world)), ["alpha:actions", "alpha:deps"], "the observations are written either way")
+            self.assertCheckClean(world, "without the rubric row")
+
+    def test_a_pinned_or_locked_project_opens_no_risk(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}", "actions/checkout@v4"))
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "package-lock.json", "{}")
+        self.run_pins(world)
+        self.assertEqual(world.read("risks.csv"), RISKS_HEADER, "no risk")
+
+    def test_pins_alone_needs_no_launchd_folders_and_a_default_survey_adds_no_pins_row(self):
+        world = self.pinned()
+        put(pins_repo(world, "alpha"), "package.json", '{"dependencies": {"a": "1"}}')
+        shutil.rmtree(world.agents)
+        shutil.rmtree(world.tasks)
+        out = self.run_pins(world)
+        self.assertNotIn("jobs by fact", out, "the report names only the pins sensor")
+        self.assertIn("pins by fact:", out, "and names it")
+        self.assertIn("  unlocked: alpha:deps  manifests=1; unlocked=1", out, "with the fact and its detail")
+        world.agents.mkdir(parents=True)
+        world.tasks.mkdir(parents=True)
+        settled = world.snapshot()
+        out = self.survey_ok(world)
+        self.assertEqual(world.read("observations.csv").count(",pins,"), 2, "a default survey adds no pins row")
+        put(world.home / "code" / "alpha", "package-lock.json", "{}")
+        later = self.survey_ok(world)
+        self.assertNotIn("pins by fact", out + later, "the default report has no pins section")
+        self.assertEqual(world.read("observations.csv").count(",pins,"), 2, "even after a pins fact moved")
+        self.assertEqual(world.read("risks.csv"), settled["risks.csv"].decode(), "and no risk")
+
+    def test_the_default_and_pins_sensors_together_write_pins_after_the_first_two(self):
+        world = self.pinned()
+        pins_repo(world, "alpha")
+        out = self.survey_ok(world, "--sensors", "pins,activity,schedule")
+        self.assertLess(out.index("jobs by fact"), out.index("projects by fact"), "schedule then activity")
+        self.assertLess(out.index("projects by fact"), out.index("pins by fact"), "then pins")
+
+    def test_check_accepts_pins_rows_and_rejects_a_bad_subject_or_a_fact_from_the_other_half(self):
+        world = self.world()
+        header = "date,sensor,subject,fact,detail\n"
+        good = ("2026-11-28,pins,alpha:actions,sha,sha=1; tag=0; branch=0; first_party_tag=0; files=1\n"
+                "2026-11-28,pins,alpha:deps,locked,manifests=1; unlocked=0\n"
+                "2026-11-28,pins,Al.p_h-a:deps,gone,not found\n")
+        (world.books / "observations.csv").write_text(header + good)
+        self.assertCheckClean(world, "valid pins rows")
+        for rows, message, step in (
+                ("2026-11-28,pins,alpha,sha,d\n", "subject must be PROJECT:actions or PROJECT:deps", "no suffix"),
+                ("2026-11-28,pins,alpha:other,sha,d\n", "subject must be PROJECT:actions", "an unknown half"),
+                ("2026-11-28,pins,al pha:actions,sha,d\n", "subject must be PROJECT:actions", "a bad project id"),
+                ("2026-11-28,pins,:actions,sha,d\n", "subject must be PROJECT:actions", "an empty project id"),
+                ("2026-11-28,pins,alpha:actions,locked,d\n", "pins fact must be one of sha, floating, none, unread, gone", "locked on actions"),
+                ("2026-11-28,pins,alpha:deps,floating,d\n", "pins fact must be one of locked, unlocked, none, unread, gone", "floating on deps"),
+                ("2026-11-28,pins,alpha:deps,sha,d\n", "pins fact must be one of locked", "sha on deps"),
+                ("2026-11-28,pins,alpha:actions,unlocked,d\n", "pins fact must be one of sha", "unlocked on actions"),
+                ("2026-11-28,pins,alpha:deps:actions,none,d\n", "subject must be PROJECT:actions", "two suffixes"),
+                ("2026-11-28,pins,alpha:actions,sha,=1\n", "starts with = + - or @", "a formula in detail")):
+            (world.books / "observations.csv").write_text(header + rows)
+            code, out, _ = world.check()
+            self.assertEqual(code, 1, f"{step}: check fails\n{out}")
+            self.assertIn(message, out, f"{step}: check says why\n{out}")
+
+    def test_summary_counts_pins_in_json_and_text(self):
+        import json
+        world = self.pinned(projects_of(("alpha", "~/code/alpha"), ("beta", "~/code/beta")))
+        put(pins_repo(world, "alpha"), "package.json", '{"dependencies": {"a": "1"}}')
+        put(pins_repo(world, "beta"), ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        counts = json.loads(world.summary("--json")[1])["observations"]["counts"]["pins"]
+        self.assertEqual(counts, {"sha": 0, "floating": 1, "locked": 0, "unlocked": 1, "none": 2, "unread": 0, "gone": 0},
+                         "counts by fact, the two halves together")
+        self.assertIn("pins sha 0, floating 1, locked 0, unlocked 1, none 2, unread 0, gone 0;", world.summary()[1], "and in the text line")
+
+    def test_the_survey_on_a_real_git_clone_reads_its_default_branch(self):
+        world = self.pinned()
+        source = world.root / "source"
+        make_repo(source, None, "2026-11-20T12:00:00+00:00")
+        put(source, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        git(source, "add", "-A")
+        git(source, "commit", "-q", "-m", "ci")
+        target = world.home / "code" / "alpha"
+        target.parent.mkdir(parents=True)
+        git(world.root, "clone", "-q", str(source), str(target))
+        git(target, "remote", "set-url", "origin", "https://github.com/acme/alpha")
+        self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:actions"][0], "floating", "git's own HEAD and origin/HEAD files are read as written")
+        git(target, "checkout", "-q", "-b", "topic")
+        settled = world.snapshot()
+        out = self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "on another branch nothing is added")
+        self.assertIn("not on its default branch", out, "and it says so")
+
+
 class RunRuleTests(Case):
     def populated(self):
         world = self.world(projects=PLAIN_PROJECTS)
@@ -1369,7 +1881,7 @@ class RunRuleTests(Case):
                          "the latest row per key, sorted")
         code, text, _ = world.summary()
         self.assertIn("observations: schedule listed 0, ignored 0, unlisted 1, missing 0, gone 0; activity consistent 0, active-quiet 1, dormant-busy 0, unread 1, gone 0; "
-                      "liveness ok 0, failing 0, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; context-audit ok 0, due 0, unread 0, gone 0; heartbeat none\n", text,
+                      "liveness ok 0, failing 0, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; pins sha 0, floating 0, locked 0, unlocked 0, none 0, unread 0, gone 0; context-audit ok 0, due 0, unread 0, gone 0; heartbeat none\n", text,
                       "text output gets one line of counts")
         self.assertEqual(world.summary()[1], text, "and is stable")
 
@@ -1471,6 +1983,11 @@ class NoProcessTests(Case):
         world.repo("alpha", "https://github.com/acme/alpha", RECENT)
         world.repo("beta", "https://github.com/acme/beta", RECENT)
         world.repo("delta", "https://github.com/acme/delta", OLD)
+        alpha = world.home / "code" / "alpha"
+        put(alpha, ".git/HEAD", "ref: refs/heads/main\n")
+        put(alpha, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n")
+        put(alpha, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        put(alpha, "package.json", '{"dependencies": {"a": "1"}}')
 
         def refuse(*args, **kwargs):
             raise AssertionError(f"the survey started a process: {args!r}")
@@ -1482,7 +1999,7 @@ class NoProcessTests(Case):
                 refused.enter_context(mock.patch(target, refuse))
             code, out, err = world.survey()
             (world.books / "systems.yaml").write_text(systems_text(("one", ["launchd:com.example.stray"], None)))
-            live_code, live_out, live_err = world.survey("--sensors", "schedule,activity,liveness", "--launchd-list", str(listing), "--heartbeat")
+            live_code, live_out, live_err = world.survey("--sensors", "schedule,activity,liveness,pins", "--launchd-list", str(listing), "--heartbeat")
         self.assertEqual(code, 0, f"a full survey succeeds with every way to start a process refused\n{out}{err}")
         self.assertEqual(live_code, 0, f"and so does one that reads a launchctl list from a file\n{live_out}{live_err}")
         self.assertIn("liveness,launchd:com.example.stray,", world.read("observations.csv"), "the liveness sensor ran")
@@ -1491,6 +2008,8 @@ class NoProcessTests(Case):
         self.assertIn("activity,alpha,consistent,last_ref_move=2026-11-20; read=1", observations, "a clone was really read, with a date")
         self.assertIn("activity,delta,active-quiet,last_ref_move=2026-01-01", observations, "and another")
         self.assertIn("schedule,launchd:com.example.stray,unlisted,", observations, "and the schedule sensor ran")
+        self.assertIn("pins,alpha:actions,floating,", observations, "and the pins sensor read a workflow file as text")
+        self.assertIn("pins,alpha:deps,unlocked,", observations, "and a manifest")
 
     def test_the_reader_agrees_with_git_on_a_real_repository(self):
         world = self.world(projects=self.ACTIVE_ALPHA)

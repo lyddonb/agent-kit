@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from functools import cached_property
@@ -46,6 +47,21 @@ OBS_COLUMNS = ("date", "sensor", "subject", "fact", "detail")
 SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing", "gone")
 ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread", "gone")
 LIVENESS_FACTS = ("ok", "failing", "not-loaded", "quiet", "unread", "gone")
+PINS_ACTIONS_FACTS = ("sha", "floating", "none", "unread", "gone")
+PINS_DEPS_FACTS = ("locked", "unlocked", "none", "unread", "gone")
+PINS_FACTS = ("sha", "floating", "locked", "unlocked", "none", "unread", "gone")
+PINS_HALVES = {"actions": PINS_ACTIONS_FACTS, "deps": PINS_DEPS_FACTS}
+PINS_MODES = {"floating": "floating-action", "unlocked": "unlocked-deps"}
+FIRST_PARTY_OWNERS = ("actions", "github")
+SKIPPED_FOLDERS = ("node_modules", ".venv", ".git")
+NODE_LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock")
+PYTHON_LOCKS = ("uv.lock", "poetry.lock")
+NODE_DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+MAX_PIN_DEPTH = 3
+MAX_PIN_FILES = 200
+MAX_PIN_ENTRIES = 5000
+MAX_PIN_FILE_BYTES = 1_000_000
+MAX_BRANCH_NAME = 200
 HEARTBEAT = ("liveness", "survey")
 HEARTBEAT_FACT = "ran"
 GONE = "gone"
@@ -132,6 +148,12 @@ _SECTION = re.compile(r'\[\s*([A-Za-z][A-Za-z0-9.-]*)(?:\s+"([^"\\]*)")?\s*\]')
 _KEYLINE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*=(.*)")
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+_USES = re.compile(r"(?:-\s*)?uses\s*:\s*(.*)")
+_USE_SHA = re.compile(r"[0-9a-fA-F]{40}")
+_USE_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}\Z")
+_USE_TAG = re.compile(r"v?[0-9][0-9A-Za-z._+-]*")
+_HEAD_REF = re.compile(r"ref:\s*(refs/\S+)")
+_REQUIREMENT_HEAD = re.compile(r"[A-Za-z0-9]")
 _FORMULA_FIRST = "=+-@＝＋－＠"
 
 
@@ -1495,6 +1517,279 @@ def scan_project(project: Project, home: Path, owner: str, today: date, window_d
     return Activity(fact, last or "none", read, skips)
 
 
+def classify_use(value: str) -> str | None:
+    if value.startswith("./"):
+        return None
+    if value.startswith("docker://"):
+        return "sha" if _USE_DIGEST.search(value) else "tag"
+    repo, at, ref = value.rpartition("@")
+    if at and _USE_SHA.fullmatch(ref):
+        return "sha"
+    if at and _USE_TAG.fullmatch(ref):
+        return "first_party_tag" if repo.partition("/")[0].lower() in FIRST_PARTY_OWNERS else "tag"
+    return "branch"
+
+
+def uses_value(line: str) -> str | None:
+    found = _USES.fullmatch(line.strip())
+    if found is None:
+        return None
+    value = found[1].strip()
+    if value[:1] in ("'", '"'):
+        end = value.find(value[0], 1)
+        value = value[1:end] if end > 0 else value[1:]
+    else:
+        value = re.split(r"\s#", value, maxsplit=1)[0]
+    return value.strip() or None
+
+
+def pyproject_declares(text: str) -> bool:
+    section = ""
+    lines = [line.split("#", 1)[0].strip() for line in text.splitlines()]
+    for position, line in enumerate(lines):
+        if line.startswith("["):
+            section = line.strip("[] ")
+            continue
+        key, equals, value = line.partition("=")
+        key, value = key.strip().strip('"'), value.strip()
+        if not equals:
+            continue
+        if (section, key) in (("project", "dependencies"), ("tool.uv", "dev-dependencies")):
+            if value == "[":
+                rest = [other for other in lines[position + 1:] if other]
+                if rest and not rest[0].startswith("]"):
+                    return True
+            elif value.startswith("[") and value.strip("[] ") != "":
+                return True
+        elif section in ("project.optional-dependencies", "dependency-groups"):
+            return True
+        elif key != "python" and (section == "tool.poetry.dependencies"
+                                  or section.startswith("tool.poetry.group.") and section.endswith(".dependencies")):
+            return True
+    return False
+
+
+def requirement_lines(text: str) -> list:
+    lines = (re.split(r"\s#", raw.strip().rstrip("\\"), maxsplit=1)[0].strip() for raw in text.splitlines())
+    return [line for line in lines if _REQUIREMENT_HEAD.match(line)]
+
+
+def is_manifest_name(name: str) -> bool:
+    return name in ("package.json", "pyproject.toml") or name.startswith("requirements") and name.endswith(".txt")
+
+
+def judge_manifest(name: str, text: str, siblings: set) -> tuple | None:
+    if name == "package.json":
+        try:
+            tree = json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(tree, dict):
+            return None
+        declares = any(isinstance(tree.get(key), dict) and tree[key] for key in NODE_DEPENDENCY_KEYS)
+        return declares, declares and not siblings.intersection(NODE_LOCKS)
+    if name == "pyproject.toml":
+        declares = pyproject_declares(text)
+        return declares, declares and not siblings.intersection(PYTHON_LOCKS)
+    lines = requirement_lines(text)
+    return bool(lines), any("==" not in line for line in lines)
+
+
+@dataclass
+class CloneFindings:
+    uses: dict = field(default_factory=lambda: {"sha": 0, "tag": 0, "branch": 0, "first_party_tag": 0})
+    files: int = 0
+    reads: int = 0
+    manifests: int = 0
+    unlocked: int = 0
+    actions_incomplete: bool = False
+    deps_incomplete: bool = False
+    notes: list = field(default_factory=list)
+
+    def add(self, other: "CloneFindings") -> None:
+        for kind, count in other.uses.items():
+            self.uses[kind] += count
+        self.files += other.files
+        self.manifests += other.manifests
+        self.unlocked += other.unlocked
+        self.actions_incomplete |= other.actions_incomplete
+        self.deps_incomplete |= other.deps_incomplete
+
+
+def branch_of(data: bytes | None, prefix: str) -> str | None:
+    found = _HEAD_REF.fullmatch(data.decode("utf-8", "replace").strip()) if data is not None else None
+    if found is None or not found[1].startswith(prefix):
+        return None
+    name = found[1][len(prefix):]
+    return name if name and len(name) <= MAX_BRANCH_NAME and name.isprintable() else None
+
+
+def on_default_branch(clone: Path) -> bool:
+    git_dir = clone / ".git"
+    chain = [git_dir / "refs", git_dir / "refs" / "remotes", git_dir / "refs" / "remotes" / "origin"]
+    if any(link_kind(folder) != "dir" for folder in chain):
+        return False
+    default = branch_of(read_small(chain[-1] / "HEAD", MAX_CONFIG_BYTES), "refs/remotes/origin/")
+    current = branch_of(read_small(git_dir / "HEAD", MAX_CONFIG_BYTES), "refs/heads/")
+    return default is not None and default == current
+
+
+def read_pin_text(path: Path, found: CloneFindings) -> str | None:
+    found.reads += 1
+    data = read_small(path, MAX_PIN_FILE_BYTES)
+    return None if data is None else data.decode("utf-8", "replace")
+
+
+def sorted_entries(folder: Path) -> list | None:
+    try:
+        with os.scandir(folder) as listing:
+            return sorted(listing, key=lambda entry: entry.name)
+    except OSError:
+        return None
+
+
+def read_workflows(root: Path, found: CloneFindings) -> None:
+    github = link_kind(root / ".github")
+    if github is None:
+        return
+    folder = root / ".github" / "workflows"
+    kind = link_kind(folder) if github == "dir" else "link"
+    if kind is None:
+        return
+    entries = sorted_entries(folder) if kind == "dir" else None
+    if entries is None:
+        found.actions_incomplete = True
+        found.notes.append("the workflows folder is not a plain readable folder, not read")
+        return
+    links = unreadable = capped = 0
+    for entry in entries:
+        if not entry.name.endswith((".yml", ".yaml")):
+            continue
+        if entry.is_symlink():
+            links += 1
+        elif not entry.is_file(follow_symlinks=False):
+            unreadable += 1
+        elif found.reads >= MAX_PIN_FILES:
+            capped += 1
+        else:
+            text = read_pin_text(Path(entry.path), found)
+            if text is None:
+                unreadable += 1
+                continue
+            found.files += 1
+            for line in text.splitlines():
+                value = uses_value(line)
+                kind = classify_use(value) if value is not None else None
+                if kind is not None:
+                    found.uses[kind] += 1
+    for count, why in ((links, "workflow symlinks, not followed"), (unreadable, "workflow files that could not be read"),
+                       (capped, f"workflow files past the {MAX_PIN_FILES} file cap, not read")):
+        if count:
+            found.actions_incomplete = True
+            found.notes.append(f"{count} {why}")
+
+
+def read_manifests(root: Path, found: CloneFindings) -> None:
+    pending = deque([(root, 0)])
+    seen = links = unreadable = capped = 0
+    stopped = False
+    while pending and not stopped:
+        folder, depth = pending.popleft()
+        entries = sorted_entries(folder)
+        if entries is None:
+            unreadable += 1
+            continue
+        siblings: set = set()
+        candidates = []
+        for entry in entries:
+            if seen >= MAX_PIN_ENTRIES:
+                stopped = True
+                break
+            seen += 1
+            if entry.is_symlink():
+                links += is_manifest_name(entry.name)
+            elif entry.is_dir(follow_symlinks=False):
+                if entry.name not in SKIPPED_FOLDERS and depth < MAX_PIN_DEPTH:
+                    pending.append((Path(entry.path), depth + 1))
+            elif entry.is_file(follow_symlinks=False):
+                siblings.add(entry.name)
+                if is_manifest_name(entry.name):
+                    candidates.append(entry)
+        for entry in candidates:
+            if found.reads >= MAX_PIN_FILES:
+                capped += 1
+                continue
+            text = read_pin_text(Path(entry.path), found)
+            judged = judge_manifest(entry.name, text, siblings) if text is not None else None
+            if judged is None:
+                unreadable += 1
+                continue
+            found.manifests += judged[0]
+            found.unlocked += judged[1]
+    for count, why in ((links, "manifest symlinks, not followed"), (unreadable, "manifests or folders that could not be read"),
+                       (capped, f"manifests past the {MAX_PIN_FILES} file cap, not read"),
+                       (int(stopped), f"clone listing stopped at {MAX_PIN_ENTRIES} entries")):
+        if count:
+            found.deps_incomplete = True
+            found.notes.append(f"{count} {why}")
+
+
+def scan_clone_pins(root: Path) -> CloneFindings:
+    found = CloneFindings()
+    read_workflows(root, found)
+    read_manifests(root, found)
+    return found
+
+
+def actions_fact(found: CloneFindings) -> str:
+    uses = found.uses
+    if uses["tag"] + uses["branch"]:
+        return "floating"
+    if found.actions_incomplete:
+        return "unread"
+    return "sha" if sum(uses.values()) else "none"
+
+
+def deps_fact(found: CloneFindings) -> str:
+    if found.unlocked:
+        return "unlocked"
+    if found.deps_incomplete:
+        return "unread"
+    return "locked" if found.manifests else "none"
+
+
+class PinsReading(NamedTuple):
+    actions: Obs | None
+    deps: Obs | None
+    skips: list
+    path_skips: list
+
+
+def scan_pins(pid: str, project: Project, home: Path, owner: str) -> PinsReading:
+    total = CloneFindings()
+    skips: list = []
+    path_skips: list = []
+    read = False
+    for position, raw in enumerate(project.paths, 1):
+        clone = owned_clone(raw, position, home, owner)
+        if isinstance(clone, str):
+            path_skips.append(clone)
+        elif not on_default_branch(clone.path):
+            skips.append(f"{clone.shown}: not on its default branch, not read")
+        else:
+            found = scan_clone_pins(clone.path)
+            total.add(found)
+            skips += [f"{clone.shown}: {note}" for note in found.notes]
+            read = True
+    if not read:
+        return PinsReading(None, None, skips, path_skips)
+    uses = total.uses
+    actions = Obs("pins", f"{pid}:actions", actions_fact(total),
+                  f"sha={uses['sha']}; tag={uses['tag']}; branch={uses['branch']}; first_party_tag={uses['first_party_tag']}; files={total.files}")
+    deps = Obs("pins", f"{pid}:deps", deps_fact(total), f"manifests={total.manifests}; unlocked={total.unlocked}")
+    return PinsReading(actions, deps, skips, path_skips)
+
+
 class Entry(NamedTuple):
     running: bool
     status: int
@@ -1764,6 +2059,7 @@ class Sensor(NamedTuple):
     subject_problem: Callable
     risk_for: Callable
     ask_for: Callable
+    listed: Callable
 
 
 def observe_schedule(reading: Reading) -> tuple[list, list]:
@@ -1776,6 +2072,17 @@ def observe_activity(reading: Reading) -> tuple[list, list]:
                  f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}")
              for pid, activity in found],
             [f"project {pid}: {skip}" for pid, activity in found for skip in activity.skipped])
+
+
+def observe_pins(reading: Reading) -> tuple[list, list]:
+    out: list = []
+    skips: list = []
+    for pid in sorted(reading.projects):
+        found = scan_pins(pid, reading.projects[pid], reading.home, reading.owner)
+        out += [obs for obs in (found.actions, found.deps) if obs is not None]
+        skips += [f"pins, project {pid}: {skip}"
+                  for skip in found.skips + ([] if "activity" in reading.names else found.path_skips)]
+    return out, skips
 
 
 def observe_context_audit(reading: Reading) -> tuple[list, list]:
@@ -1815,6 +2122,32 @@ def liveness_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
 
 def liveness_facts_for(subject: str) -> tuple:
     return (HEARTBEAT_FACT,) if subject == HEARTBEAT[1] else LIVENESS_FACTS
+
+
+def pins_subject_problem(subject: str) -> str | None:
+    pid, colon, half = subject.rpartition(":")
+    if colon and half in PINS_HALVES and _PROJECT.fullmatch(pid):
+        return None
+    return "must be PROJECT:actions or PROJECT:deps, with a project id of letters, digits, dots, underscores and hyphens, at most 64 characters"
+
+
+def pins_facts_for(subject: str) -> tuple:
+    return PINS_HALVES.get(subject.rpartition(":")[2], PINS_FACTS)
+
+
+def pins_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+    mode = PINS_MODES.get(obs.fact)
+    if mode is None:
+        return None
+    return component_for(f"project:{obs.subject.rpartition(':')[0]}"), mode, f"survey {today}: {obs.subject} is {obs.fact}"
+
+
+def pins_listed(reading: Reading) -> set:
+    return {("pins", f"{pid}:{half}") for pid in reading.projects for half in PINS_HALVES}
+
+
+def no_keys(reading: Reading) -> set:
+    return set()
 
 
 def schedule_subject_problem(subject: str) -> str | None:
@@ -1858,13 +2191,15 @@ def no_question(obs: Obs, reading: Reading) -> None:
 SENSORS = {sensor.name: sensor for sensor in (
     Sensor("schedule", "jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):",
            SCHEDULE_FACTS, every_fact(SCHEDULE_FACTS), observe_schedule, schedule_subject_problem, schedule_risk,
-           no_question),
+           no_question, no_keys),
     Sensor("activity", "projects by fact:", ACTIVITY_FACTS, every_fact(ACTIVITY_FACTS), observe_activity,
-           activity_subject_problem, no_risk, activity_question),
+           activity_subject_problem, no_risk, activity_question, no_keys),
     Sensor("liveness", "liveness by fact:", LIVENESS_FACTS + (HEARTBEAT_FACT,), liveness_facts_for, observe_liveness,
-           liveness_subject_problem, liveness_risk, no_question),
+           liveness_subject_problem, liveness_risk, no_question, no_keys),
+    Sensor("pins", "pins by fact:", PINS_FACTS, pins_facts_for, observe_pins, pins_subject_problem, pins_risk,
+           no_question, pins_listed),
     Sensor(CONTEXT_AUDIT, "repos by context audit:", CONTEXT_AUDIT_FACTS, every_fact(CONTEXT_AUDIT_FACTS),
-           observe_context_audit, activity_subject_problem, no_risk, audit_question),
+           observe_context_audit, activity_subject_problem, no_risk, audit_question, no_keys),
 )}
 FLAGGED_SENSORS = (CONTEXT_AUDIT,)
 NAMED_SENSORS = tuple(name for name in SENSORS if name not in FLAGGED_SENSORS)
@@ -1892,6 +2227,8 @@ def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, ques
     current = [obs for found, _ in seen for obs in found]
     skips = [skip for _, found in seen for skip in found]
     produced = {(obs.sensor, obs.subject) for obs in current}
+    for name in reading.names:
+        produced |= SENSORS[name].listed(reading)
     for key in sorted(inspection.observations):
         if key[0] in reading.names and key != HEARTBEAT and key not in produced and inspection.observations[key]["fact"] != GONE:
             current.append(Obs(key[0], key[1], GONE, "not found"))
