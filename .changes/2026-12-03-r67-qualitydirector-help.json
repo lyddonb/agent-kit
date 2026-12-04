@@ -13,7 +13,7 @@
       "claim": "The size test fails on the SKILL.md of origin/main and passes after.",
       "verdict": "VERIFIED",
       "check": "the test ran with the old SKILL.md copied back in: it failed on the byte budget (74555 bytes over 20000); with the new file it passes",
-      "commit": "373b656",
+      "commit": "1c5441a",
       "record": ".changes/2026-12-03-r67-qualitydirector-help/tests.txt",
       "remaining": "The flag check was shown failing by appending an invented flag to SKILL.md, not on a past commit."
     },
@@ -21,7 +21,7 @@
       "claim": "Every moved fact is in quality.py help, and the help runs.",
       "verdict": "VERIFIED",
       "check": "the topics were cut from the old SKILL.md by heading, with only cross-references rewritten; 16 phrases from 12 topics were found in the help output; every subcommand's --help prints its epilog",
-      "commit": "373b656",
+      "commit": "1c5441a",
       "record": ".changes/2026-12-03-r67-qualitydirector-help/help.txt",
       "remaining": "No model has yet run the shorter skill end to end."
     },
@@ -29,7 +29,7 @@
       "claim": "Every command the skill names runs as written.",
       "verdict": "VERIFIED",
       "check": "make validate checks each command and flag in SKILL.md and references against quality.py's argparse: 0 errors",
-      "commit": "373b656",
+      "commit": "1c5441a",
       "record": ".changes/2026-12-03-r67-qualitydirector-help/tests.txt",
       "remaining": "Network commands (fetch) were not run."
     }
