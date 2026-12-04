@@ -1,0 +1,22 @@
+test_each_section_is_that_commands_output (test_next.NextTest.test_each_section_is_that_commands_output) ... ok
+test_flags_reach_their_scripts (test_next.NextTest.test_flags_reach_their_scripts) ... ok
+test_the_exit_code_is_the_highest (test_next.NextTest.test_the_exit_code_is_the_highest) ... ok
+test_a_clean_commit_logs_nothing (test_leak_gate.LeakGateTest.test_a_clean_commit_logs_nothing) ... ok
+test_a_clean_push_logs_nothing (test_leak_gate.LeakGateTest.test_a_clean_push_logs_nothing) ... ok
+test_a_commit_in_a_public_repo_that_carries_a_private_link_is_logged_and_allowed (test_leak_gate.LeakGateTest.test_a_commit_in_a_public_repo_that_carries_a_private_link_is_logged_and_allowed) ... ok
+test_a_line_already_in_the_repo_is_not_checked_again (test_leak_gate.LeakGateTest.test_a_line_already_in_the_repo_is_not_checked_again) ... ok
+test_a_private_repo_is_not_checked (test_leak_gate.LeakGateTest.test_a_private_repo_is_not_checked) ... ok
+test_a_private_string_in_the_commit_message_is_found (test_leak_gate.LeakGateTest.test_a_private_string_in_the_commit_message_is_found) ... ok
+test_a_push_checks_what_the_branch_adds_over_the_default_branch (test_leak_gate.LeakGateTest.test_a_push_checks_what_the_branch_adds_over_the_default_branch) ... ok
+test_a_repos_own_config_runs_nothing (test_leak_gate.LeakGateTest.test_a_repos_own_config_runs_nothing) ... ok
+test_enforce_still_only_observes (test_leak_gate.LeakGateTest.test_enforce_still_only_observes) ... ok
+test_off_does_nothing (test_leak_gate.LeakGateTest.test_off_does_nothing) ... ok
+test_the_books_path_can_come_from_the_config_file (test_leak_gate.LeakGateTest.test_the_books_path_can_come_from_the_config_file) ... ok
+test_unstaged_edits_count_for_commit_a (test_leak_gate.LeakGateTest.test_unstaged_edits_count_for_commit_a) ... ok
+test_with_no_books_it_does_nothing_and_says_so_once (test_leak_gate.LeakGateTest.test_with_no_books_it_does_nothing_and_says_so_once) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 40.840s
+
+OK
+exit 0

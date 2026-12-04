@@ -1,0 +1,11 @@
+leak-gate replay, last 30 days on main of agent-kit and agent-ledger (counts only)
+push unit = a merged PR or direct commit; commit unit = each non-merge commit in them
+
+repo          push fires   commit fires
+agent-kit     2 of 160     2 of 402
+agent-ledger  5 of 60      15 of 168
+both          7 of 220     17 of 570    (3.2% and 3.0%; the written target was under 2%)
+
+Every fire is public text naming a private repo (bare name in all 7 pushes, slug in 2).
+Ignoring bare names, after the fact: 2 of 220 pushes (0.9%), 2 of 570 commits (0.4%).
+Past commits it fires on: 5225684398 (agent-kit), ad5ac013b5 (agent-ledger).

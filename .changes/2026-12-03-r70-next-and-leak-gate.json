@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "goal": "One command for what's next, and a leak-check that runs from the commit and push gates in observe mode, with the replay's fire rate under 2%.",
+  "changed": [
+    "next.py in parallel-next runs waiting.py, inflight.py and roadmap.py in order and prints each output unchanged under a `== name ==` line; the exit code is the highest of the three.",
+    "leak_gate.py, called from commit_gate.py and push_gate.py: in a public GitHub repo it runs quality.py leak-check on what a commit or push adds, and logs a hit to the flags run. It never blocks. The books path comes from BSTACK_LEAK_BOOKS or ~/.agents/leak.yaml; with neither it does nothing and says so once.",
+    "bstack 0.69.4, a leak-gate row in docs/ARCHITECTURE.md, and a line in parallel-next's SKILL.md."
+  ],
+  "claims": [
+    {
+      "claim": "next.py's output equals the three commands' output on a fixture workspace.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_next.py compares each section with that script run alone over a two-repo fixture, flags included, and the exit code with the highest of the three (16 tests pass, tests.txt)",
+      "commit": "6ad3a24",
+      "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
+      "remaining": "Fixture only: a real workspace's in-flight hours change between runs, so equality there is not a stable check."
+    },
+    {
+      "claim": "A commit or push in a public repo that adds a private-repo string is logged and allowed; clean, private-repo, no-books and off cases log nothing.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_leak_gate.py (13 tests) with real repos, a fake gh and ledger and the quality tests' books; then the commit hook run by hand against real books and real gh, which logged one leak-gate observation in about 3 seconds and printed nothing",
+      "commit": "11e8bfe",
+      "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
+      "remaining": "Push of a ref other than HEAD, and `git add && git commit` in one command, read the wrong diff."
+    },
+    {
+      "claim": "A repo's own git config cannot run code through the gate.",
+      "verdict": "VERIFIED",
+      "check": "the test fails with the core.fsmonitor override removed from leak_gate.py and passes with it (run by hand), and is in the 16 passing tests of tests.txt",
+      "commit": "11e8bfe",
+      "record": ".changes/2026-12-03-r70-next-and-leak-gate/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "The gate's replay over 30 days of pushes stays under a 2% fire rate.",
+      "verdict": "NOT VERIFIED",
+      "check": "replay over 220 pushes and 570 commits of the two public repos, target written in the PR first: 3.2% of pushes and 3.0% of commits fire",
+      "commit": "11e8bfe",
+      "record": ".changes/2026-12-03-r70-next-and-leak-gate/replay.txt",
+      "remaining": "Every fire is a real mention of a private repo's name. Counting only slugs, links and the other kinds gives 0.9% and 0.4%, measured after the fact. Whether a bare name is a leak is Beau's call."
+    }
+  ],
+  "next": [
+    {
+      "item": "Decide whether a bare private-repo name in public text is a leak, then set the gate's name matching to match",
+      "source": "inferred, from the replay in this PR",
+      "why_now": "It is the whole gap between 3.2% and 0.9%, and R70's done-when needs the rate under 2%.",
+      "impact": "Beau stops seeing a flags lesson for each public mention of a private repo he means to name, or keeps seeing them and decides to scrub the public text."
+    },
+    {
+      "item": "Shrink the workspace agent file's three what's-next commands to next.py",
+      "source": "ROADMAP.md R70",
+      "why_now": "next.py exists once this merges and bstack 0.69.4 is installed.",
+      "impact": "Agents run one command with fewer flags to get wrong."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.69.4"
+  }
+}
