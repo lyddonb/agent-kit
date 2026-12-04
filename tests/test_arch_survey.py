@@ -969,11 +969,22 @@ class LivenessTests(Case):
     def test_a_claimed_job_with_no_plist_is_judged_by_the_list_alone(self):
         for listing, expected in ((launchctl_list(("-", "0", "com.example.nope")), "ok,exit=0; running=no; loaded=yes; last_output=none"),
                                   (launchctl_list(("-", "3", "com.example.nope")), "failing,exit=3; running=no; loaded=yes; last_output=none"),
-                                  (launchctl_list(), "not-loaded,exit=none; running=no; loaded=no; last_output=none"),
+                                  (launchctl_list(), "unread,exit=none; running=unread; loaded=unread; last_output=none"),
                                   (None, "unread,exit=none; running=unread; loaded=unread; last_output=none")):
             world = self.jobs(("com.example.nope", None), listing=listing)
             self.run_live(world)
             self.assertEqual(self.rows(world), {"launchd:com.example.nope": expected}, f"a job with no plist and list {listing!r}")
+
+    def test_a_job_missing_from_the_list_is_not_loaded_only_when_its_plist_is_in_the_folder(self):
+        world = self.jobs(("com.example.agent", {}), ("com.example.daemon", None), ("com.example.other", {}),
+                          listing=launchctl_list(("-", "0", "com.example.other")),
+                          components=[("a", ["launchd:com.example.agent", "launchd:com.example.daemon", "launchd:com.example.other"], None)])
+        self.run_live(world)
+        self.assertEqual({key: value.split(",")[0] for key, value in self.rows(world).items()},
+                         {"launchd:com.example.agent": "not-loaded", "launchd:com.example.daemon": "unread",
+                          "launchd:com.example.other": "ok"},
+                         "a plist in the folder and no line in the list is not loaded; no plist and no line cannot be told, so it is unread")
+        self.assertEqual(world.read("risks.csv").count("job-stopped"), 0, "the rubric here has no job-stopped row, so no risk opens")
 
     def test_only_claimed_launchd_and_runner_jobs_are_judged(self):
         runner = "actions.runner.acme.box"

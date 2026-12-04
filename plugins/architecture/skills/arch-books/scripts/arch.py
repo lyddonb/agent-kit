@@ -1560,7 +1560,7 @@ def liveness_fact(standing: Standing, quiet_after: int | None, today: date) -> s
 
 
 def standing_of(entry: Entry | None, listed: bool, has_plist: bool, last_output: date | None) -> Standing:
-    if not listed:
+    if not listed or (entry is None and not has_plist):
         return Standing(None, None, None, last_output)
     if entry is None:
         return Standing(False, False, None, last_output)
