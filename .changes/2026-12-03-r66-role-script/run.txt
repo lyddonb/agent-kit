@@ -1,0 +1,15 @@
+$ role.py reviewers --tool claude-code   (real ~/.agents/roles.yaml, read once by hand, not in tests)
+opus
+sonnet
+cli:cursor-agent:gpt-5.6-sol-high
+$ role.py code --tool codex
+inherit
+$ unittest tests.test_role
+----------------------------------------------------------------------
+Ran 12 tests in 9.236s
+
+OK
+$ make check validate versions
+kitgen: 29 generated files and 27 files with GENERATED blocks up to date
+validate: 46 skills in 8 plugins, 214 script commands, 0 errors, 0 warnings
+versions: 0 plugin(s) changed without a version bump
