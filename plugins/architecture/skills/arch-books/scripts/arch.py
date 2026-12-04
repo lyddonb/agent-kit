@@ -62,6 +62,7 @@ MAX_PIN_DEPTH = 3
 MAX_PIN_FILES = 200
 MAX_PIN_ENTRIES = 5000
 MAX_PIN_FILE_BYTES = 1_000_000
+MAX_PIN_FLOW_CHARS = 4096
 MAX_BRANCH_NAME = 200
 HEARTBEAT = ("liveness", "survey")
 HEARTBEAT_FACT = "ran"
@@ -149,7 +150,7 @@ _SECTION = re.compile(r'\[\s*([A-Za-z][A-Za-z0-9.-]*)(?:\s+"([^"\\]*)")?\s*\]')
 _KEYLINE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*=(.*)")
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
-_USES = re.compile(r"(?:-\s*)?uses\s*:\s*(.*)")
+_INDICATOR = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?")
 _USE_SHA = re.compile(r"[0-9a-fA-F]{40}")
 _USE_DIGEST = re.compile(r"@sha256:[0-9a-f]{64}\Z")
 _USE_TAG = re.compile(r"v?[0-9][0-9A-Za-z._+-]*")
@@ -1531,17 +1532,105 @@ def classify_use(value: str) -> str | None:
     return "branch"
 
 
-def uses_value(line: str) -> str | None:
-    found = _USES.fullmatch(line.strip())
-    if found is None:
-        return None
-    value = found[1].strip()
+def use_text(value: str) -> str | None:
+    value = value.strip()
     if value[:1] in ("'", '"'):
         end = value.find(value[0], 1)
         value = value[1:end] if end > 0 else value[1:]
     else:
         value = re.split(r"\s#", value, maxsplit=1)[0]
     return value.strip() or None
+
+
+def split_key(text: str) -> tuple | None:
+    if text[:1] in ("'", '"'):
+        end = text.find(text[0], 1)
+        after = text[end + 1:].lstrip() if end > 0 else ""
+        if not after.startswith(":"):
+            return None
+        key, value = text[1:end], after[1:]
+    else:
+        key, colon, value = text.partition(":")
+        if not colon:
+            return None
+        key = key.strip()
+    if value[:1] not in ("", " ", "\t"):
+        return None
+    return key, value.strip()
+
+
+def is_indicator(value: str) -> bool:
+    words = value.split(None, 1)
+    return bool(words) and _INDICATOR.fullmatch(words[0]) is not None and (len(words) == 1 or words[1].startswith("#"))
+
+
+def flow_pairs(text: str) -> list | None:
+    depth, start, quote, escaped = 0, 1, "", False
+    pieces = []
+    for position, char in enumerate(text):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+            if depth == 0:
+                pieces.append(text[start:position])
+                return [pair for pair in (split_key(piece.strip()) for piece in pieces) if pair is not None]
+        elif char == "," and depth == 1:
+            pieces.append(text[start:position])
+            start = position + 1
+    return None
+
+
+def workflow_uses(text: str) -> tuple:
+    values: list = []
+    unreadable = 0
+    below = None
+    for raw in text.splitlines():
+        body = raw.lstrip(" ")
+        if not body.strip():
+            continue
+        indent = len(raw) - len(body)
+        if below is not None:
+            if indent > below:
+                continue
+            below = None
+        dash = column = indent
+        while body[:1] == "-" and body[1:2] in ("", " ", "\t"):
+            dash = column
+            rest = body[1:].lstrip(" \t")
+            column += len(body) - len(rest)
+            body = rest
+        if not body:
+            continue
+        if body[0] == "{":
+            pairs = flow_pairs(body) if len(body) <= MAX_PIN_FLOW_CHARS else None
+            if pairs is None:
+                unreadable += 1
+                continue
+        elif is_indicator(body):
+            below = dash
+            continue
+        else:
+            pair = split_key(body)
+            pairs = [pair] if pair is not None else []
+            if pair is not None and is_indicator(pair[1]):
+                below = column
+                unreadable += pair[0] == "uses"
+                continue
+        for key, value in pairs:
+            used = use_text(value) if key == "uses" else None
+            if used is not None:
+                values.append(used)
+    return values, unreadable
 
 
 def list_declares(lines: list, position: int, value: str) -> bool:
@@ -1668,7 +1757,7 @@ def read_workflows(root: Path, found: CloneFindings) -> None:
         found.actions_incomplete = True
         found.notes.append("the workflows folder is not a plain readable folder, not read")
         return
-    links = unreadable = capped = 0
+    links = unreadable = capped = unread_uses = 0
     for entry in entries:
         if not entry.name.endswith((".yml", ".yaml")):
             continue
@@ -1684,13 +1773,15 @@ def read_workflows(root: Path, found: CloneFindings) -> None:
                 unreadable += 1
                 continue
             found.files += 1
-            for line in text.splitlines():
-                value = uses_value(line)
-                kind = classify_use(value) if value is not None else None
+            values, hidden = workflow_uses(text)
+            unread_uses += hidden
+            for value in values:
+                kind = classify_use(value)
                 if kind is not None:
                     found.uses[kind] += 1
     for count, why in ((links, "workflow symlinks, not followed"), (unreadable, "workflow files that could not be read"),
-                       (capped, f"workflow files past the {MAX_PIN_FILES} file cap, not read")):
+                       (capped, f"workflow files past the {MAX_PIN_FILES} file cap, not read"),
+                       (unread_uses, "uses entries that could not be read")):
         if count:
             found.actions_incomplete = True
             found.notes.append(f"{count} {why}")

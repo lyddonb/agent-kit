@@ -1386,6 +1386,51 @@ class PinsTests(Case):
         }
         self.fleet(cases, halves)
 
+    def test_the_uses_scan_reads_flow_steps_and_quoted_keys_and_skips_block_scalars(self):
+        steps = lambda *lines: {".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n" + "".join(f"      {line}\n" for line in lines)}
+        cases = {
+            "flow": steps("- { uses: evil/act@main, with: { a: b } }"),
+            "flowsha": steps(f"- {{ uses: acme/tool@{SHA40}, with: {{ ref: main, uses: x/y@main }} }}"),
+            "flowquoted": steps("- { 'uses': \"evil/act@v1\", name: x }"),
+            "flowother": steps("- { name: x, run: echo }"),
+            "flowopen": steps("- { name: x,", "  run: y }"),
+            "flowlong": steps("- { name: " + "x" * 5000 + " }"),
+            "dquotedkey": steps('- "uses": evil/act@main'),
+            "squotedkey": steps("- 'uses': evil/act@main"),
+            "runblock": steps(f"- uses: acme/tool@{SHA40}", "- run: |", "    cat <<X", "    uses: someone/thing@main", "    X"),
+            "runfolded": steps(f"- uses: acme/tool@{SHA40}", "- run: >-", "    uses: someone/thing@main", "  name: after"),
+            "runkeepindent": steps(f"- uses: acme/tool@{SHA40}", "- run: |2+  # why", "      uses: someone/thing@main", "", "      uses: other/thing@v1"),
+            "siblingafterblock": steps("- name: x", "  run: |", "    uses: bad/act@main", f"  uses: acme/tool@{SHA40}"),
+            "afterblockfloating": steps("- run: |", "    echo hi", "- uses: evil/act@main"),
+            "scalaritem": steps(f"- uses: acme/tool@{SHA40}", "- |", "  uses: bad/act@main"),
+            "usesfolded": steps(f"- uses: acme/tool@{SHA40}", "- uses: >-", "    evil/act@main"),
+            "usesliteral": steps("- uses: |", "    evil/act@main"),
+            "usesfoldedbutfloating": steps("- uses: evil/act@v1", "- uses: >-", "    other/act@main"),
+        }
+        halves = {
+            "flow:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "flowsha:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "flowquoted:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "flowother:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "flowopen:actions": ("unread", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "flowlong:actions": ("unread", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "dquotedkey:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "squotedkey:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "runblock:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "runfolded:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "runkeepindent:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "siblingafterblock:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "afterblockfloating:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "scalaritem:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "usesfolded:actions": ("unread", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "usesliteral:actions": ("unread", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "usesfoldedbutfloating:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+        }
+        world = self.fleet(cases, halves)
+        out = self.run_pins(world)
+        self.assertIn("uses entries that could not be read", out, "an unreadable value is counted, not quoted")
+        self.assertNotIn("evil/act", out, "no text from a file reaches the report")
+
     def test_each_deps_fact_follows_the_rules(self):
         node = lambda deps='{"a": "^1"}', key="dependencies": f'{{"name": "x", "{key}": {deps}}}'
         cases = {
