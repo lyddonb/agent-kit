@@ -47,7 +47,7 @@ Rules that always apply:
 
 ## Reply
 
-A short table (item, assumption, API-equivalent, cash) and the typical and high totals. Then one line from the history command, `Past tier N estimates ran X times actual, from A to B, over N runs`. X, A and B are the median, lowest and highest ratio the command printed, and N is its run count. With too little history, copy the command's `history: N runs, too few to calibrate` line instead. Then the proposed budget in the charter's front-matter format. `estimate.usd` and `budget.usd` are API-equivalent, the unit `ledger spend` records and the `spend` gate compares. Cash stays its own line in the table.
+A short table (item, assumption, API-equivalent, cash) and the typical and high totals. Then copy the history command's `Past tier N runs cost X times their estimate, from A to B, over N runs` line word for word, or its `history: N runs, too few to calibrate` line when history is thin. Then the proposed budget in the charter's front-matter format. `estimate.usd` and `budget.usd` are API-equivalent, the unit `ledger spend` records and the `spend` gate compares. Cash stays its own line in the table.
 
 ```yaml
 estimate: {usd: <typical API-equivalent>, tokens: <typical>, wall_clock: <typical>, calls: {...}}

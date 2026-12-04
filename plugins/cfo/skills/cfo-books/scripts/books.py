@@ -34,6 +34,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
@@ -1411,12 +1412,6 @@ def _role_set(staffing: str) -> tuple[str, ...]:
     return tuple(sorted({part.split()[0] for part in staffing.split(";") if part.strip()}))
 
 
-def _median(values: list[Decimal]) -> Decimal:
-    ordered = sorted(values)
-    mid = len(ordered) // 2
-    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
-
-
 def _history(books: Books, tier: int, roles: tuple[str, ...] | None) -> dict[str, Any]:
     comparable = sorted((r for r in run_records(books)
                          if r.tier == tier and r.estimate_usd and r.actual_usd is not None),
@@ -1440,18 +1435,19 @@ def _history(books: Books, tier: int, roles: tuple[str, ...] | None) -> dict[str
                   "actual_usd": _m(r.actual_usd), "ratio": str(ratio)}
                  for r, ratio in zip(chosen, ratios)]}
     if chosen:
-        out.update(median_ratio=str(_q(_median(exact))), lowest_ratio=str(min(ratios)),
-                   highest_ratio=str(max(ratios)), median_actual_usd=_m(_median([r.actual_usd for r in chosen])))
+        out.update(median_ratio=str(_q(statistics.median(exact))), lowest_ratio=str(min(ratios)),
+                   highest_ratio=str(max(ratios)), median_actual_usd=_m(statistics.median([r.actual_usd for r in chosen])))
     return out
 
 
 def render_history(h: dict[str, Any]) -> str:
     if not h["enough"]:
-        return f"history: {h['count']} runs, too few to calibrate"
+        return f"history: {h['count']} run{'' if h['count'] == 1 else 's'}, too few to calibrate"
     out = [h["fallback"]] if h["fallback"] else []
     out.extend(f"  {r['run_id']} (sealed {r['sealed_date']}): estimate ${r['estimate_usd']},"
                f" actual ${r['actual_usd']}, ratio {r['ratio']}" for r in h["runs"])
-    out.append(f"median ratio {h['median_ratio']}, from {h['lowest_ratio']} to {h['highest_ratio']}, over {h['count']} runs")
+    out.append(f"Past tier {h['tier']} runs cost {h['median_ratio']} times their estimate,"
+               f" from {h['lowest_ratio']} to {h['highest_ratio']}, over {h['count']} runs")
     out.append(f"median actual ${h['median_actual_usd']} per run")
     return "\n".join(out)
 
@@ -1462,7 +1458,14 @@ def cmd_history(args: argparse.Namespace) -> int:
         print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
         return 2
     roles = None if args.roles is None else tuple(sorted({r.strip() for r in args.roles.split(",") if r.strip()}))
-    result = _history(load(books_dir), args.tier, roles)
+    books = load(books_dir)
+    problems = run_checks(books)
+    if problems:
+        for p in problems:
+            print(p)
+        print(f"{len(problems)} problems; no history from unchecked books")
+        return 1
+    result = _history(books, args.tier, roles)
     print(json.dumps(result, indent=2) if args.json else render_history(result))
     return 0
 

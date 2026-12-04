@@ -70,7 +70,7 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(code, 0)
         lines = out.splitlines()
         self.assertEqual(len([ln for ln in lines if "ratio" in ln and "estimate $" in ln]), 5)
-        self.assertIn("median ratio 1.50, from 0.50 to 2.50, over 5 runs", lines)
+        self.assertIn("Past tier 2 runs cost 1.50 times their estimate, from 0.50 to 2.50, over 5 runs", lines)
         self.assertIn("median actual $30.00 per run", lines)
 
     def test_adjustments_are_applied_before_the_ratio(self):
@@ -138,6 +138,16 @@ class HistoryTest(unittest.TestCase):
 
     def test_books_without_runs_report_no_history(self):
         self.assertEqual(self.history("--tier", "2"), (0, "history: 0 runs, too few to calibrate\n"))
+
+    def test_one_run_reads_singular(self):
+        self.write(row(0))
+        self.assertEqual(self.history("--tier", "2"), (0, "history: 1 run, too few to calibrate\n"))
+
+    def test_unchecked_books_give_no_history(self):
+        self.write(*self.five(), row(9, run_id="bad id"))
+        code, out = self.history("--tier", "2")
+        self.assertEqual(code, 1, "books that fail check must not be calibrated from")
+        self.assertIn("no history from unchecked books", out)
 
 
 if __name__ == "__main__":
