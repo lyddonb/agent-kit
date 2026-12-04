@@ -54,10 +54,10 @@ PINS_HALVES = {"actions": PINS_ACTIONS_FACTS, "deps": PINS_DEPS_FACTS}
 PINS_MODES = {"floating": "floating-action", "unlocked": "unlocked-deps"}
 FIRST_PARTY_OWNERS = ("actions", "github")
 SKIPPED_FOLDERS = ("node_modules", ".venv", ".git")
-NODE_LOCKS = ("package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock")
-PYTHON_LOCKS = ("uv.lock", "poetry.lock")
+NODE_LOCKS = ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb")
+PYTHON_LOCKS = ("uv.lock", "poetry.lock", "pdm.lock", "pylock.toml")
 LOCK_NAMES = frozenset(NODE_LOCKS + PYTHON_LOCKS)
-NODE_DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
+NODE_DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies")
 MAX_PIN_DEPTH = 3
 MAX_PIN_FILES = 200
 MAX_PIN_ENTRIES = 5000
@@ -1568,7 +1568,8 @@ def pyproject_declares(text: str) -> bool:
             if list_declares(lines, position, value):
                 return True
         elif section in ("project.optional-dependencies", "dependency-groups"):
-            return True
+            if list_declares(lines, position, value):
+                return True
         elif key != "python" and (section == "tool.poetry.dependencies"
                                   or section.startswith("tool.poetry.group.") and section.endswith(".dependencies")):
             return True
