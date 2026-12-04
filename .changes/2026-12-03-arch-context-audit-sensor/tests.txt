@@ -1,0 +1,14 @@
+test_a_clone_config_that_would_run_a_program_runs_nothing (tests.test_arch_survey.ContextAuditTests.test_a_clone_config_that_would_run_a_program_runs_nothing) ... ok
+test_a_missing_script_exits_two_and_writes_nothing (tests.test_arch_survey.ContextAuditTests.test_a_missing_script_exits_two_and_writes_nothing) ... ok
+test_a_relative_script_path_works (tests.test_arch_survey.ContextAuditTests.test_a_relative_script_path_works) ... ok
+test_an_answer_the_survey_cannot_read_is_unread_and_its_text_reaches_no_file (tests.test_arch_survey.ContextAuditTests.test_an_answer_the_survey_cannot_read_is_unread_and_its_text_reaches_no_file) ... ok
+test_an_audit_that_lands_turns_the_fact_to_ok_and_asks_nothing_more (tests.test_arch_survey.ContextAuditTests.test_an_audit_that_lands_turns_the_fact_to_ok_and_asks_nothing_more) ... ok
+test_one_observation_per_repo_when_two_paths_name_it (tests.test_arch_survey.ContextAuditTests.test_one_observation_per_repo_when_two_paths_name_it) ... ok
+test_reasons_come_from_a_closed_list (tests.test_arch_survey.ContextAuditTests.test_reasons_come_from_a_closed_list) ... ok
+test_two_of_three_repos_are_due_each_asks_one_question_and_a_second_run_adds_nothing (tests.test_arch_survey.ContextAuditTests.test_two_of_three_repos_are_due_each_asks_one_question_and_a_second_run_adds_nothing) ... ok
+test_without_the_flag_the_survey_neither_runs_the_audit_nor_sweeps_its_rows (tests.test_arch_survey.ContextAuditTests.test_without_the_flag_the_survey_neither_runs_the_audit_nor_sweeps_its_rows) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 28.014s
+
+OK

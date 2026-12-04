@@ -1,0 +1,4 @@
+arch.py survey BOOKS --projects FILE --owner OWNER --context-audit <relative path to context_audit.py> --dry-run
+Run on the private architecture books and the private projects file. Repo names and counts are left out because both are private.
+Before the fix: every repo 'unread  reasons=no-answer', 0 questions.
+After resolving the script path: every repo 'due  reasons=no-record' (none has an audit record yet), one question per repo, 0 risks; the books folder was unchanged (git status clean).
