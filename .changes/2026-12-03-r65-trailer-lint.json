@@ -3,7 +3,7 @@
   "goal": "Replace the commit-subject and Verified-trailer prose in Opening a PR with a check that fails the commit and names the fix.",
   "changed": [
     "debrief.py check --base lints every non-merge commit on the branch for a Conventional Commits subject and exactly one Verified trailer with an allowed value.",
-    "A Verified line typed outside the trailer block fails with the amend command that fixes it.",
+    "A Verified line typed outside the trailer block, with no real trailer, fails; an earlier commit gets a rebase command that edits that commit, HEAD gets the amend command.",
     "Opening a PR steps 2 and 3 keep the rule, the allowed values and the receipt guidance, and drop the type list, the trailer-block explanation and the git log one-liner."
   ],
   "claims": [
@@ -22,6 +22,14 @@
       "commit": "c75a473",
       "record": "",
       "remaining": "The replay output is in the pull request description, not in a kept file"
+    },
+    {
+      "claim": "Messages with separator or control bytes are linted rather than crashing, prose lines starting with Verified: do not fail a commit with a real trailer, and a shallow clone is refused",
+      "verdict": "VERIFIED",
+      "check": "tests.test_debrief regression tests added after a two-model review (Opus subagent and GPT via cursor-agent) reproduced each bug; suite OK; the earlier-commit rebase hint was run in a scratch repo and fixed the commit",
+      "commit": "f06787e",
+      "record": "tests/test_debrief.py",
+      "remaining": ""
     }
   ],
   "next": [
