@@ -1431,6 +1431,15 @@ class PinsTests(Case):
         self.assertIn("uses entries that could not be read", out, "an unreadable value is counted, not quoted")
         self.assertNotIn("evil/act", out, "no text from a file reaches the report")
 
+    def test_a_workflow_line_built_to_be_slow_is_scanned_in_linear_time(self):
+        hostile = {"dashes": "- " * 500_000, "spaces": "uses" + " " * 1_000_000 + "x", "open flow": "- {" + " " * 1_000_000,
+                   "nested flow": "- {" + "{" * 1_000_000, "colons": "a:" * 500_000, "quotes": "'" * 1_000_000 + ":"}
+        for name, text in hostile.items():
+            started = time.monotonic()
+            arch.workflow_uses(text)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 3, f"a 1 MB workflow line of {name} took {elapsed:.1f}s")
+
     def test_each_deps_fact_follows_the_rules(self):
         node = lambda deps='{"a": "^1"}', key="dependencies": f'{{"name": "x", "{key}": {deps}}}'
         cases = {

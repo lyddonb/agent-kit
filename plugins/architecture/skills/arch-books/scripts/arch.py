@@ -1603,12 +1603,15 @@ def workflow_uses(text: str) -> tuple:
             if indent > below:
                 continue
             below = None
-        dash = column = indent
-        while body[:1] == "-" and body[1:2] in ("", " ", "\t"):
-            dash = column
-            rest = body[1:].lstrip(" \t")
-            column += len(body) - len(rest)
-            body = rest
+        dash = indent
+        position = 0
+        while body[position:position + 1] == "-" and body[position + 1:position + 2] in ("", " ", "\t"):
+            dash = indent + position
+            position += 1
+            while body[position:position + 1] in (" ", "\t"):
+                position += 1
+        column = indent + position
+        body = body[position:]
         if not body:
             continue
         if body[0] == "{":
