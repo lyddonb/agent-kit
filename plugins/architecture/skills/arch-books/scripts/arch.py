@@ -69,6 +69,7 @@ MAX_LOG_DEPTH = 16
 MAX_WINDOW_DAYS = 60
 MAX_QUIET_DAYS = 60
 MAX_LIST_BYTES = 1_000_000
+LIST_HEADER = "PID\tStatus\tLabel"
 UNCOUNTED_MOVES = ("clone:", "branch:", "reset:")
 RISK_COLUMNS = ("risk_id", "date", "event", "component", "failure_mode", "consequence",
                 "likelihood", "detection", "evidence", "question", "note")
@@ -1493,8 +1494,11 @@ def read_launchd_list(path: str, wanted: set) -> dict:
     data = read_small(Path(path), MAX_LIST_BYTES)
     if data is None:
         raise Unusable(f"--launchd-list is not a readable regular file of at most {MAX_LIST_BYTES} bytes (a symlink is not followed)")
+    lines = data.decode("utf-8", "replace").split("\n")
+    if lines[0] != LIST_HEADER:
+        raise Unusable("--launchd-list does not start with the header line launchctl list prints, so it is not read as a list")
     entries: dict = {}
-    for line in data.decode("utf-8", "replace").split("\n"):
+    for line in lines[1:]:
         parts = line.split("\t")
         if len(parts) != 3 or parts[2] not in wanted or parts[2] in entries:
             continue

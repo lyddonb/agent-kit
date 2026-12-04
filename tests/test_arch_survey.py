@@ -1039,7 +1039,7 @@ class LivenessTests(Case):
         for lines, expected in (
                 (junk, "not-loaded"),
                 (junk + (f"-\t5\t{label}\n", f"-\t0\t{label}\n"), "failing"),
-                ((f"-\t0\t{label}\n", f"-\t5\t{label}\n"), "ok")):
+                ((junk[0], f"-\t0\t{label}\n", f"-\t5\t{label}\n"), "ok")):
             world = self.jobs((label, {}), listing="".join(lines))
             self.run_live(world)
             self.assertEqual(self.rows(world)[f"launchd:{label}"].split(",")[0], expected,
@@ -1054,10 +1054,16 @@ class LivenessTests(Case):
         link.symlink_to(real)
         big = world.root / "big.txt"
         big.write_bytes(b"x" * 1_000_001)
+        empty = world.root / "empty.txt"
+        empty.write_text("")
+        headless = world.root / "headless.txt"
+        headless.write_text("-\t0\tcom.example.one\n")
         for flags, why in ((LIVE + ("--launchd-list", str(world.root / "none.txt")), "a missing file"),
                            (LIVE + ("--launchd-list", str(link)), "a symlink"),
                            (LIVE + ("--launchd-list", str(big)), "a file over 1 MB"),
                            (LIVE + ("--launchd-list", str(world.root)), "a folder"),
+                           (LIVE + ("--launchd-list", str(empty)), "an empty file, which would read every job as not loaded"),
+                           (LIVE + ("--launchd-list", str(headless)), "a file without launchctl's header line"),
                            (("--launchd-list", str(real)), "the list with liveness off")):
             code, out, err = world.survey(*flags)
             self.assertEqual((code, out), (2, ""), f"{why} is refused\n{err}")
@@ -1686,6 +1692,7 @@ class LivenessPropertyTests(Case):
                     lines.append(f"{generator.choice(['-', '-', str(generator.randint(1, 99999))])}\t{generator.choice([0, 0, 1, -9, 78, 2 ** 31])}\t{label}")
             lines += [generator.choice(self.NOISE) for _ in range(generator.randint(0, 12))]
             generator.shuffle(lines)
+            lines.insert(0, "PID\tStatus\tLabel")
             given = generator.random() < 0.8
             listing = world.root / "list.txt"
             listing.write_text("\n".join(lines) + generator.choice(["", "\n"]), encoding="utf-8", errors="surrogatepass") if given else None
