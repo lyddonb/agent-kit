@@ -161,6 +161,8 @@ class LifecycleTests(Case):
             self.assertEqual(len(problems), 1, f"{event} from {state} fails for one reason only:\n{out}")
             self.assertIn(f"illegal move: {event} from {state}", problems[0], f"{event} from {state} names the move")
             legal = ", ".join(e for e in arch.EVENTS if (state, e) in arch.TRANSITIONS)
+            if state == "declined":
+                self.assertEqual(legal, "rescore, reopen", "the expected list is checked against a known state")
             self.assertIn(f"from {state} the legal events are {legal}", problems[0],
                           f"{event} from {state} names the events that state allows")
 
@@ -462,6 +464,14 @@ class AppendOnlyTests(Case):
         self.assertIn("risks.csv:2:", out, "it names the edited row's line")
         self.assertIn("restore it as it is at HEAD and record the change as a new row", out,
                       "the message says how to fix an edited row")
+
+    def test_an_edited_header_says_restore_it_without_a_new_row(self):
+        books = self.committed()
+        path = books.dir / "risks.csv"
+        path.write_text(path.read_text().replace("evidence", "proof", 1))
+        out = self.assertProblem(books, "risks.csv:1: a past row was edited or deleted", "the header edited", "--base", "HEAD")
+        line = next(l for l in out.splitlines() if l.startswith("risks.csv:1: a past row"))
+        self.assertTrue(line.endswith("restore it as it is at HEAD"), f"a header is restored, never re-added as a row: {line}")
 
     def test_deleting_a_past_row_fails(self):
         books = self.committed()

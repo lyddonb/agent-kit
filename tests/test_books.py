@@ -542,16 +542,33 @@ class FixInMessageTest(Case):
 
     def test_an_account_id_outside_evidence_says_where_a_receipt_number_belongs(self):
         line = self.append_row(service="123456789012")
-        self.assertFlags(books.LEDGER, line, "account ID; remove it from the file; a 12-digit receipt or invoice number belongs in the evidence column")
+        self.assertFlags(books.LEDGER, line, "account ID; remove it from the file; if it is already committed, tell the user, "
+                         "because history needs cleaning; a 12-digit receipt or invoice number belongs in the evidence column")
+
+    def test_an_account_id_outside_the_ledger_does_not_point_at_an_evidence_column(self):
+        self.write_q("AWS account 123456789012")
+        flagged = [p for p in self.problems() if p.startswith("questions.md:1: ") and "account ID" in p]
+        self.assertEqual(len(flagged), 1, flagged)
+        self.assertIn("if it is already committed, tell the user", flagged[0], "every file keeps the history warning")
+        self.assertNotIn("evidence column", flagged[0], "questions.md has no evidence column")
 
     def test_a_forbidden_file_name_says_rename_it(self):
         self.write("inbox-4242424242424242.md", "x\n")
-        self.assertFlags("inbox-4242424242424242.md", 1, "in file name: looks like a card number (Luhn-valid, 16 digits); rename the file")
+        self.assertFlags("inbox-4242424242424242.md", 1, "in file name: looks like a card number (Luhn-valid, 16 digits); "
+                         "rename the file; if it is already committed, tell the user")
+
+    def test_a_forbidden_file_name_renamed_after_its_commit_still_fails_history(self):
+        self.commit_text("inbox-4242424242424242.md", "x\n")
+        git(self.dir, "mv", "inbox-4242424242424242.md", "inbox.md")
+        git(self.dir, "commit", "-q", "-m", "rename")
+        self.assertFalse(any(p.startswith("inbox") for p in self.problems()), "the working tree alone is clean")
+        self.assertFlags("inbox-4242424242424242.md", 1, "in a file name in commit", "HEAD~2")
+        self.assertFlags("inbox-4242424242424242.md", 1, "history needs cleaning; tell the user", "HEAD~2")
 
     def test_a_forbidden_line_in_history_says_tell_the_user_before_a_push(self):
         original = (self.dir / "questions.md").read_text()
         self.commit_text("questions.md", original + "\ncard 4242424242424242\n")
-        self.assertTrue(any("in commit" in p and "history needs cleaning, so tell the user before anything is pushed" in p
+        self.assertTrue(any("in commit" in p and "history needs cleaning; tell the user, and push or merge nothing more" in p
                             for p in self.problems("HEAD~1")), self.problems("HEAD~1"))
 
     def test_an_edited_or_removed_ledger_line_says_restore_it_and_add_an_adjustment(self):
@@ -561,6 +578,14 @@ class FixInMessageTest(Case):
         fix = "restore the line as it is at HEAD and add an adjustment row instead"
         self.assertFlags(books.LEDGER, 2, f"changed since HEAD: {fix}", "HEAD")
         self.assertFlags(books.LEDGER, 4, f"removed since HEAD: {fix}", "HEAD")
+
+    def test_an_edited_ledger_header_says_restore_it_without_an_adjustment_row(self):
+        path = self.dir / books.LEDGER
+        path.write_text(path.read_text().replace("evidence", "proof", 1))
+        flagged = [p for p in self.problems("HEAD") if p.startswith(f"{books.LEDGER}:1: changed since HEAD")]
+        self.assertEqual(len(flagged), 1, self.problems("HEAD"))
+        self.assertIn("restore the header as it is at HEAD", flagged[0])
+        self.assertNotIn("adjustment", flagged[0], "a header is never fixed with an adjustment row")
 
     def commit_text(self, rel, text):
         self.write(rel, text)

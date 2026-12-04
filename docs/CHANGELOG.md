@@ -7,6 +7,7 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 
 - `books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.
 - cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books.
+- `books.py check --base REF` also fails a forbidden file name committed since REF and later renamed or deleted, because the name stays in history.
 
 ## architecture 0.5.1 (2026-12-03)
 

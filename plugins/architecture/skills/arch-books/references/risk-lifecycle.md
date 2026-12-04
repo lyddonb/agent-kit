@@ -56,14 +56,14 @@ initial: unseen
 | event | scores | evidence | question |
 |---|---|---|---|
 | observe | none | required | none |
-| open | all three, equal to the rubric row | optional | none |
-| rescore | all three | required | required (the question the answer is to) |
+| open | all three, equal to the rubric row for the failure_mode | optional | none |
+| rescore | all three; later rows use them | required: the human's answer | required (the question the answer is to) |
 | propose | none | optional | required |
-| accept | none | required | required, equal to the latest `propose` row's |
-| decline | none | required | required, equal to the latest `propose` row's |
-| mitigate | none | required | none |
+| accept | none | required: the user's answer | required, equal to the latest `propose` row's |
+| decline | none | required: the user's answer | required, equal to the latest `propose` row's |
+| mitigate | none | required: a roadmap id or a pull request | none |
 | close | none | required, starts with `receipt:` | none |
-| reopen | none | required | none |
+| reopen | none | required: what changed | none |
 
 `observe` also carries component and failure_mode. Every later row for the risk leaves both empty or repeats them; `arch.py risk` refuses the flags on every event but `observe`. Both match `[a-z0-9][a-z0-9-]*` and are at most 64 characters, as does each failure_mode in the rubric.
 
@@ -95,7 +95,7 @@ With `--base REF`, rows already in `risks.csv` at REF are not judged against the
 ## Assumptions
 - Scores come only from the rubric (at `open`) or from a human's recorded answer (`rescore`); the script never invents one.
 - `rescore` is legal in `open`, `proposed`, `accepted`, `declined` and `mitigating`, and never moves the risk. The first draft of this table also allowed it in `observed`; it is removed, because `observed` carries no scores and `open` is what sets them.
-- `reopen` is the only way out of `declined` and `closed`; a reopened risk goes to `open` and keeps its latest scores.
+- `reopen` is the only way out of `declined` and `closed`; a reopened risk goes to `open` and keeps its latest scores. `rescore` is illegal in `closed`: a closed risk keeps the scores it closed with until it is reopened.
 - Nothing leaves `accepted` or `mitigating` except forward. A mitigation that is abandoned stays `mitigating` until it is closed with a receipt; a way out is a decision for a later change.
 - An `observed` risk that turns out to be noise stays `observed`; it has no score and no tier, so it ranks last.
 - A row with an illegal move leaves the risk in the state it was in, so one bad row does not hide the rows after it.

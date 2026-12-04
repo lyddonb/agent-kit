@@ -1003,7 +1003,8 @@ def append_only_problems(ref: str, name: str, base_data: bytes | None, current: 
     old, new = _lines(base_data or b""), _lines(current)
     for index, line in enumerate(old):
         if index >= len(new) or new[index] != line:
-            yield Problem(name, index + 1, f"a past row was edited or deleted (line {index + 1} differs from {ref}); restore it as it is at {ref} and record the change as a new row")
+            fix = "" if index == 0 else " and record the change as a new row"
+            yield Problem(name, index + 1, f"a past row was edited or deleted (line {index + 1} differs from {ref}); restore it as it is at {ref}{fix}")
             return
 
 

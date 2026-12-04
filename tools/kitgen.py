@@ -494,7 +494,10 @@ def gen_risk_machine() -> str:
     spec = importlib.util.spec_from_file_location("kitgen_arch", ARCH_SCRIPT)
     arch = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = arch
-    spec.loader.exec_module(arch)
+    try:
+        spec.loader.exec_module(arch)
+    finally:
+        sys.modules.pop(spec.name, None)
     lines = [f"states: {', '.join(arch.STATES)}", f"events: {', '.join(arch.EVENTS)}", f"initial: {arch.UNSEEN}", "",
              "| state | event | next | note |", "|---|---|---|---|"]
     for state in arch.STATES:

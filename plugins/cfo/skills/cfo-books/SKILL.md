@@ -48,6 +48,8 @@ Use `--base origin/main` (or any ref) on a branch or PR. Leave it off for a quic
 
 ## What the problems mean
 
+The forbidden-content scan skips the `evidence` column of `ledger/charges.csv` for 12-digit numbers, so a receipt number belongs there. Under `.audit/` (agent-ledger run records) it does not flag sha256 or git hashes, and it skips session archives (`.audit/runs/<run>/sessions/*.jsonl.gz`): agent-ledger's `ledger scan` checks those in its `ledger-verify` CI check.
+
 | Problem | Meaning and fix |
 |---|---|
 | `header does not match the schema` | The first ledger line must be the 13 columns above, in order. |
