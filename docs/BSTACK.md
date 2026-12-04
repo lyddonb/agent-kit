@@ -6,7 +6,7 @@ New to it? Follow the [tutorial](BSTACK-TUTORIAL.md) first. For what each skill 
 
 It has two plugins:
 
-- **`bstack`**: the `beau-mode` router and its 13 playbooks, plus the workflow skills it calls.
+- **`bstack`**: the `beau-mode` router and its playbooks, plus the workflow skills it calls.
 - **`principles`**: 24 named rules, one file each, that the router and the playbooks cite.
 
 ## Set it up
@@ -50,21 +50,25 @@ More examples:
 
 ## The playbooks
 
+<!-- BEGIN GENERATED: playbooks-table (tools/kitgen.py; edit playbooks/*.md instead) -->
 | Playbook | For |
 |---|---|
-| Investigation | A read-only question: how, why, are we sure, X or Y. |
-| Bug fix | Reproduce, root-cause and fix with runtime evidence. |
+| Authoring a skill | Writing or editing a SKILL.md, a playbook, or a principle. |
+| Autonomous run | A long task to drive to completion without stopping: "run until done", "going to bed", "don't ask me". |
+| Bug fix | A reported defect to reproduce, root-cause, and fix with runtime evidence. |
+| Eval | Testing how a skill, principle or prompt change affects agent behavior before you keep it, including adopting someone else's skill. |
 | Feature | New or changed behavior, built from a named data shape. |
-| Refactoring | A structure change that holds behavior constant against a pinned contract. |
-| Prototype | A throwaway sketch to decide a design, or to settle a factual question by observing it. |
-| Perf issue | Measure, find the limiter, fix cheapest-first against a baseline. |
-| Autonomous run | Drive to a checkable predicate without stopping. |
-| Session pickup | Resume another agent's work from its trail without redoing it. |
-| Pause safely | Stop cleanly with a resume note any tool can pick up. |
-| Authoring a skill | Write or edit a skill, playbook or principle. |
-| Eval | Test a skill change blind before keeping it. |
-| Multi-phase plan | Turn an agreed design into a checklist of small, verifiable PRs, checked by a script. |
-| Opening a PR | The last step of every code playbook. |
+| Investigation | A read-only question: how does X work, why was Y built this way, are we sure about Z, should we do X or Y. |
+| Large work item | Work that spans several PRs, runs while the human is away, or touches a default gate (migration, public API, deploy, auth, a new dependency, secrets, deleting data). The human approves a charter before work starts, and every decision lands in a ledger. |
+| Multi-phase plan | Turning an agreed design into a tactical execution plan of small, verifiable PRs: "turn this design into a plan", a migration, or any change too big for one PR. |
+| Opening a PR | The last step of every playbook that changes code. |
+| Pause safely | An explicit request to pause, going offline, a restart, or imminent context compaction. Never on "keep going". |
+| Perf issue | A measured slowness to trace and improve against a baseline. |
+| Product phase | Product work in a repo with docs/VISION.md and docs/phases/: specifying the next phase, advancing one, adding a feature to a phase that is done, or closing it at its gate. Also the entry point for starting a product. After merges land, or when asked what's next, orient on live PR state and continue from there. |
+| Prototype | A throwaway sketch to make a design or behavior decision cheaply, or to settle a factual question by observing it instead of asking. |
+| Refactoring | A behavior-preserving change to structure: rename, extract, inline, dedupe, move, reshape an API. |
+| Session pickup | Resuming or taking over another agent's in-flight work from a transcript, a handoff note, or a pushed branch. |
+<!-- END GENERATED: playbooks-table -->
 
 Large, cross-cutting or unattended work that fits none of them goes to **figure-it-out**, which designs a playbook for the task first.
 
