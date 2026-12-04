@@ -1412,7 +1412,7 @@ def _role_set(staffing: str) -> tuple[str, ...]:
     return tuple(sorted({part.split()[0] for part in staffing.split(";") if part.strip()}))
 
 
-def _history(books: Books, tier: int, roles: tuple[str, ...] | None) -> dict[str, Any]:
+def _history(books: Books, tier: int, roles: tuple[str, ...] | None, typical: Decimal | None = None) -> dict[str, Any]:
     comparable = sorted((r for r in run_records(books)
                          if r.tier == tier and r.estimate_usd and r.actual_usd is not None),
                         key=lambda r: (r.sealed_date, r.run_id))
@@ -1430,14 +1430,23 @@ def _history(books: Books, tier: int, roles: tuple[str, ...] | None) -> dict[str
         "tier": tier, "roles": None if roles is None else list(roles),
         "scope": "roles" if chosen is not comparable else "tier", "fallback": fallback,
         "count": len(chosen), "enough": len(chosen) >= HISTORY_MIN_RUNS,
-        "median_ratio": None, "lowest_ratio": None, "highest_ratio": None, "median_actual_usd": None,
+        "median_ratio": None, "lowest_ratio": None, "highest_ratio": None, "median_actual_usd": None, "typical_usd": None, "high_usd": None,
         "runs": [{"run_id": r.run_id, "sealed_date": r.sealed_date, "estimate_usd": _m(r.estimate_usd),
                   "actual_usd": _m(r.actual_usd), "ratio": str(ratio)}
                  for r, ratio in zip(chosen, ratios)]}
     if chosen:
+        median_actual = statistics.median([r.actual_usd for r in chosen])
+        base = median_actual if typical is None else typical
         out.update(median_ratio=str(_q(statistics.median(exact))), lowest_ratio=str(min(ratios)),
-                   highest_ratio=str(max(ratios)), median_actual_usd=_m(statistics.median([r.actual_usd for r in chosen])))
+                   highest_ratio=str(max(ratios)), median_actual_usd=_m(median_actual),
+                   typical_usd=_m(base), high_usd=_m(base * max(ratios)))
     return out
+
+
+def _usd_arg(text: str) -> str:
+    if not (_decimal(text) and not text.startswith("-")):
+        raise argparse.ArgumentTypeError(f"must be a dollar amount like 36.00, got {text!r}")
+    return text
 
 
 def render_history(h: dict[str, Any]) -> str:
@@ -1449,6 +1458,7 @@ def render_history(h: dict[str, Any]) -> str:
     out.append(f"Past tier {h['tier']} runs cost {h['median_ratio']} times their estimate,"
                f" from {h['lowest_ratio']} to {h['highest_ratio']}, over {h['count']} runs")
     out.append(f"median actual ${h['median_actual_usd']} per run")
+    out.append(f"typical ${h['typical_usd']}, high ${h['high_usd']} (typical times the highest ratio {h['highest_ratio']})")
     return "\n".join(out)
 
 
@@ -1465,7 +1475,7 @@ def cmd_history(args: argparse.Namespace) -> int:
             print(p)
         print(f"{len(problems)} problems; no history from unchecked books")
         return 1
-    result = _history(books, args.tier, roles)
+    result = _history(books, args.tier, roles, None if args.typical is None else Decimal(args.typical))
     print(json.dumps(result, indent=2) if args.json else render_history(result))
     return 0
 
@@ -2383,6 +2393,8 @@ def main(argv: list[str] | None = None) -> int:
     hs.add_argument("books_dir", metavar="BOOKS_DIR")
     hs.add_argument("--tier", required=True, type=int, choices=(1, 2, 3))
     hs.add_argument("--roles", metavar="ROLES", help="narrow to runs staffed with exactly these roles, like judgment,code,reviewers")
+    hs.add_argument("--typical", metavar="USD", type=_usd_arg,
+                    help="the typical figure to scale, when it is not the median actual; prints typical times the highest ratio")
     hs.add_argument("--json", action="store_true")
     hs.set_defaults(func=cmd_history)
     args = parser.parse_args(argv)

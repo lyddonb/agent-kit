@@ -42,7 +42,7 @@ Rules that always apply:
 4. **Split the two numbers.**
    - **API-equivalent cost**: the token cost at metered prices, whatever plan the user is on.
    - **Cash cost**: what actually leaves the account. On a flat subscription it's usually zero extra, unless the run would push past the plan's limits or uses metered services (API keys, cloud usage).
-5. **Give a range**: a typical figure and a high figure (the high one covers retries, a scrapped design, or a longer run). With history from `books.py history`, the typical figure is the median actual per run it printed, or your step 3 price when this run differs from the past ones, and the high figure is the typical figure times the highest ratio in the output. When history is too thin, the high figure is typical plus 50%.
+5. **Give a range**: a typical figure and a high figure (the high one covers retries, a scrapped design, or a longer run). With history from `books.py history`, take both figures from its `typical $T, high $H` line. The typical figure is the median actual per run; when this run differs from the past ones, price it in step 3 and rerun with `--typical <that price>` so the command scales it. Never multiply by hand. When history is too thin, the high figure is typical plus 50%.
 6. **Propose limits**: dollars, tokens and wall-clock time for the charter's budget, set at the high figure, never above the project's ceiling in the books.
 
 ## Reply

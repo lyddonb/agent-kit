@@ -26,7 +26,7 @@ BASE = {"sealed_date": "2026-02-03", "source": "widget", "run_id": "2026-02-01-r
 
 ROLES = "judgment,code,reviewers"
 JSON_KEYS = {"tier", "roles", "scope", "fallback", "count", "enough", "median_ratio", "lowest_ratio",
-             "highest_ratio", "median_actual_usd", "runs"}
+             "highest_ratio", "median_actual_usd", "typical_usd", "high_usd", "runs"}
 
 
 def row(n, **cells):
@@ -138,6 +138,18 @@ class HistoryTest(unittest.TestCase):
 
     def test_books_without_runs_report_no_history(self):
         self.assertEqual(self.history("--tier", "2"), (0, "history: 0 runs, too few to calibrate\n"))
+
+    def test_high_figure_is_typical_times_highest_ratio(self):
+        self.write(*self.five())
+        d = self.data("--tier", "2")
+        self.assertEqual((d["typical_usd"], d["high_usd"]), ("30.00", "75.00"),
+                         "default typical is the median actual, and high is it times the highest ratio 2.50")
+        d = self.data("--tier", "2", "--typical", "40")
+        self.assertEqual((d["typical_usd"], d["high_usd"]), ("40.00", "100.00"))
+        self.assertIn("typical $30.00, high $75.00 (typical times the highest ratio 2.50)", self.history("--tier", "2")[1])
+        with self.assertRaises(SystemExit) as bad:
+            self.history("--tier", "2", "--typical", "-1")
+        self.assertEqual(bad.exception.code, 2, "a negative typical figure is a usage error")
 
     def test_one_run_reads_singular(self):
         self.write(row(0))
