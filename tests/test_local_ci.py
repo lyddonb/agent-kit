@@ -444,23 +444,49 @@ class QueueTest(Harness):
         self.write_state(st)
         return sha, checkout
 
-    def test_tick_runs_the_default_branch_then_prs_oldest_first(self):
+    def lib_pr(self, number):
+        dev = str(self.tmp / "lib-dev")
+        (self.tmp / "lib-dev" / "change").write_text(f"pr{number}")
+        sh("git", "-C", dev, "add", "-A")
+        sh("git", "-C", dev, "commit", "-q", "-m", f"pr{number}")
+        sha = sh("git", "-C", dev, "rev-parse", "HEAD")
+        sh("git", "-C", dev, "push", "-q", "origin", f"HEAD:refs/pull/{number}/head")
+        sh("git", "-C", dev, "reset", "-q", "--hard", "HEAD~1")
+        st = self.read_state()
+        st["repos"]["lib"]["pulls"].append({"number": number, "head": {"sha": sha, "repo": {"full_name": "owner/lib"}},
+                                            "base": {"ref": "main"}})
+        self.write_state(st)
+        return sha
+
+    def test_tick_runs_prs_oldest_first_then_the_default_branch(self):
         first, second, third = self.add_pr(41, "echo ok"), self.add_pr(42, "echo ok"), self.add_pr(43, "echo ok")
         st = self.read_state()
         st["pulls"].reverse()
         self.write_state(st)
         p = self.run_ci("tick")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.started(), [self.main_sha, first, second, third],
-                         "GitHub listed the newest PR first; the tick runs the oldest first")
+        self.assertEqual(self.started(), [first, second, third, self.main_sha],
+                         "GitHub listed the newest PR first; the tick runs the oldest first, "
+                         "and the default branch head after every PR that waits")
 
-    def test_every_default_branch_runs_before_any_pr(self):
+    def test_every_pr_runs_before_any_default_branch(self):
+        lib_main, lib_checkout = self.second_repo()
+        app_pr = self.add_pr(44, "echo ok")
+        lib_pr = self.lib_pr(7)
+        p = subprocess.run([sys.executable, str(SCRIPT), "tick", "--repo", f"{REPO}={self.checkout}",
+                            "--repo", f"owner/lib={lib_checkout}"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started(), [app_pr, lib_pr, self.main_sha, lib_main],
+                         "PR heads in --repo order, then default branch heads in --repo order")
+
+    def test_default_branches_run_in_repo_order_when_no_pr_waits(self):
         lib_main, lib_checkout = self.second_repo()
         pr = self.add_pr(44, "echo ok")
         p = subprocess.run([sys.executable, str(SCRIPT), "tick", "--repo", f"{REPO}={self.checkout}",
                             "--repo", f"owner/lib={lib_checkout}"], env=self.env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.started(), [self.main_sha, lib_main, pr])
+        self.assertEqual(self.final(pr)[-1]["state"], "success")
+        self.assertEqual(self.started(), [pr, self.main_sha, lib_main])
 
     def wait_until_waiting(self, seconds=5):
         """Return once an explicit command holds its place in line (best effort: a script without
@@ -489,7 +515,7 @@ class QueueTest(Harness):
         run_out, run_err = run.communicate(timeout=60)
         tick_out, tick_err = tick.communicate(timeout=60)
         self.assertEqual(run.returncode, 0, run_out + run_err)
-        self.assertEqual(self.started(), [self.main_sha, slow, wanted],
+        self.assertEqual(self.started(), [slow, wanted],
                          "the run went right after the job in progress, ahead of the tick's next job")
         self.assertEqual([s["state"] for s in self.read_state()["statuses"][wanted]], ["pending", "success"],
                          "one run of the sha, by the explicit run")
@@ -509,7 +535,7 @@ class QueueTest(Harness):
         self.assertIn("skipping", p.stdout)
         self.assertEqual(self.started(), [], "the slot was free, and the tick left it to the command holding a place in line as `run` does")
         self.run_ci("tick")
-        self.assertEqual(self.started(), [self.main_sha, pr])
+        self.assertEqual(self.started(), [pr, self.main_sha])
 
     def test_run_reports_a_finished_verdict_without_waiting_for_the_slot(self):
         done = self.add_pr(60, "echo ok")
@@ -532,6 +558,32 @@ class QueueTest(Harness):
             go.touch()
             tick.communicate(timeout=60)
         self.assertEqual(self.final(slow)[-1]["state"], "success", "a run that only read a verdict does not stop the tick")
+
+    def test_a_pr_pushed_while_the_tick_works_runs_before_the_default_branch_head(self):
+        go = self.tmp / "go"
+        slow = self.add_pr(73, self.gated(go))
+        tick = self.background("tick")
+        self.wait_for("the tick to start #73", lambda: self.has_status(slow), tick)
+        late = self.add_pr(74, "echo ok")
+        go.touch()
+        out, err = tick.communicate(timeout=60)
+        self.assertEqual(tick.returncode, 0, err)
+        self.assertEqual(self.started(), [slow, late, self.main_sha],
+                         "a PR someone waits on goes ahead of the default branch head, which was there first")
+
+    def test_a_default_branch_run_that_started_finishes_before_a_pr_that_arrives(self):
+        go = self.tmp / "go"
+        main = self.move_main(self.gated(go))
+        tick = self.background("tick")
+        self.wait_for("the tick to start main", lambda: self.has_status(main), tick)
+        late = self.add_pr(75, "echo ok")
+        self.assertEqual(self.final(main), [], "the branch run is still going")
+        go.touch()
+        out, err = tick.communicate(timeout=60)
+        self.assertEqual(tick.returncode, 0, err)
+        self.assertEqual([s["state"] for s in self.read_state()["statuses"][main]], ["pending", "success"],
+                         "a run that started is never stopped to let a PR in")
+        self.assertEqual(self.started(), [main, late], "the PR ran once the branch run was over")
 
     def test_a_head_pushed_during_a_tick_runs_in_that_tick(self):
         go = self.tmp / "go"
@@ -583,7 +635,7 @@ class SupersededTest(Harness):
         again = self.repush(91, "echo new")
         out, err = tick.communicate(timeout=60)
         self.assertEqual(tick.returncode, 0, err)
-        self.assertEqual(self.started(), [self.main_sha, busy, other, again],
+        self.assertEqual(self.started(), [busy, other, again, self.main_sha],
                          "the new head of a PR this tick already started waits for the PRs it has not")
 
     def test_a_branch_run_goes_on_when_the_branch_moves(self):
@@ -689,8 +741,8 @@ class SameFilesTest(Harness):
         app, lib = N(github="owner/app"), N(github="owner/lib")
         jobs = [N(repo=app, pr=None), N(repo=app, pr=1), N(repo=app, pr=2), N(repo=lib, pr=None), N(repo=lib, pr=7)]
         order = [(j.repo.github, j.pr) for j in local_ci.turn(jobs, {("owner/app", 1): 1})]
-        self.assertEqual(order, [("owner/app", None), ("owner/lib", None), ("owner/app", 2), ("owner/lib", 7),
-                                 ("owner/app", 1)])
+        self.assertEqual(order, [("owner/app", 2), ("owner/lib", 7), ("owner/app", 1), ("owner/app", None),
+                                 ("owner/lib", None)])
 
 
 class AgentPlistTest(Harness):

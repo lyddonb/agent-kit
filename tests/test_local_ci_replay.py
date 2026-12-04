@@ -78,6 +78,25 @@ class SchedulerTest(unittest.TestCase):
             *replay.schedulers().values(), replace(v2, name="v2 and reuse", reuse_trees=True),
             replace(v2, name="v2 and interval", interval=local_ci.DEFAULT_INTERVAL)])
 
+    def test_a_pr_waits_less_now_that_prs_go_before_the_default_branch(self):
+        v3, now = self.rows["v3"], self.rows["current"]
+        report = "\n".join(f"{k}: {json.dumps(r)}" for k, r in self.rows.items())
+        self.assertIs(replay.schedulers()["v3"].order, replay.order_v2, "v3 keeps the order current had before")
+        self.assertLess(now["pr"]["p90_min"], 0.7 * v3["pr"]["p90_min"], report)
+        self.assertLess(now["pr"]["max_min"], 0.7 * v3["pr"]["max_min"], report)
+        self.assertLess(now["pr"]["median_min"], 1.1 * v3["pr"]["median_min"], report)
+        self.assertGreater(now["default"]["max_min"], v3["default"]["max_min"],
+                           "the price: a default branch head waits for every PR in line\n" + report)
+        self.assertGreater(now["never_ran"], v3["never_ran"],
+                           "and more of them are replaced by the next merge before their turn\n" + report)
+
+    def test_a_pr_that_arrives_with_the_default_branch_head_goes_first(self):
+        both = [arrival(0, None, "m"), arrival(0, 1, "a")]
+        self.assertEqual(replay.simulate(both, replay.parse_scheduler("v3"), [APP]),
+                         {"m": ("verdict", 100), "a": ("verdict", 200)})
+        self.assertEqual(replay.simulate(both, replay.parse_scheduler("current"), [APP]),
+                         {"a": ("verdict", 100), "m": ("verdict", 200)})
+
     def test_current_is_local_ci_itself(self):
         current = replay.schedulers()["current"]
         self.assertIs(current.order, local_ci.turn)
@@ -96,10 +115,10 @@ class SchedulerTest(unittest.TestCase):
         self.assertLess(now["all"]["median_min"], v1["all"]["median_min"], report)
         self.assertLess(now["ran_min"], v2["ran_min"], report)
         self.assertGreater(now["reused"], 10, report)
-        self.assertLessEqual(now["never_ran"], v2["never_ran"], report)
+        self.assertLessEqual(self.rows["v3"]["never_ran"], v2["never_ran"], report)
 
     def test_every_row_covers_the_same_commits(self):
-        self.assertGreater(self.compared, 0.7 * len(self.day))
+        self.assertGreater(self.compared, 0.6 * len(self.day))
         for name, row in self.rows.items():
             self.assertEqual(row["all"]["n"], self.compared, name)
 

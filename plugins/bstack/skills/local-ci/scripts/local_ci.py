@@ -14,13 +14,15 @@ finished `local-ci` status, and re-runs one whose `pending` is older than the ti
 died), so ticks can repeat safely.
 
 The queue. A tick runs one job at a time and reads the queue from GitHub again before each one:
-the default branch head of every repo, then open PR heads, the oldest PR first. A PR head that
+open PR heads, the oldest PR first, then the default branch head of every repo: someone waits
+on a PR's verdict, and nobody on a branch head's. A PR head that
 conflicts with its base (git merge-tree, after the fetch) is not run: it gets an `error` status
 that says so, and its new head runs. `run` refuses a conflicted head the same way; --force runs
 the head as it is. A PR run whose PR gets a new head is stopped (the remote is asked every 30
 seconds) and the old head's `pending` becomes `error`; its new head runs after the PRs the tick
-has not yet run. A branch run always finishes. The tick gives up the machine's one slot after each job, and stops when a `run`
-or `fallback` is waiting for it, so that command goes next and the next tick goes on with the queue.
+has not yet run. A branch run always finishes, and no run is stopped to let another job in. The
+tick gives up the machine's one slot after each job, and stops when a `run` or `fallback` is
+waiting for it, so that command goes next and the next tick goes on with the queue.
 
 Same files. A branch head whose tree is the tree of a commit that already has a `success` status
 (a merge of a PR that was up to date with its base) is not run again: it gets `success` with a
@@ -28,7 +30,7 @@ description naming that commit. A PR head always runs, and so does everything un
 replay.py, next to this file, replays a day of results.jsonl through the queue.
 
 Usage:
-  local_ci.py tick    --repo OWNER/NAME=CHECKOUT [--repo ...]   # every open PR head and the default branch head
+  local_ci.py tick    --repo OWNER/NAME=CHECKOUT [--repo ...]   # every open PR head, then the default branch head
   local_ci.py run     --repo OWNER/NAME=CHECKOUT (--pr N | --branch NAME) [--force]
   local_ci.py install --repo OWNER/NAME=CHECKOUT [--repo ...] [--interval SECONDS] [--priority standard|background]   # launchd agent, macOS
   local_ci.py uninstall | status | print-plist --repo ...
@@ -162,7 +164,8 @@ def git(repo: Path, *args: str) -> str:
 
 
 def discover(repo: Repo) -> List[Job]:
-    """The repo's default branch head, then its open PR heads, the oldest PR first."""
+    """The repo's default branch head, then its open PR heads, the oldest PR first. `turn` decides
+    which of them a tick takes first."""
     meta = gh(f"repos/{repo.github}")
     default = meta["default_branch"]
     jobs = []
@@ -193,10 +196,10 @@ def queue(repos: List[Repo], unreadable: set) -> List[Job]:
 
 
 def turn(jobs: list, started: dict) -> list:
-    """The order a tick takes `jobs` in: default branch heads, then PR heads, a PR this tick has
-    run fewer times before one it has run more. Otherwise the order given is kept. `started`
+    """The order a tick takes `jobs` in: PR heads, a PR this tick has run fewer times before one
+    it has run more, then default branch heads. Otherwise the order given is kept. `started`
     counts this tick's runs per (repo, PR). replay.py replays a day's arrivals through this."""
-    return sorted(jobs, key=lambda job: (job.pr is not None, started.get((job.repo.github, job.pr), 0)))
+    return sorted(jobs, key=lambda job: (job.pr is None, started.get((job.repo.github, job.pr), 0)))
 
 
 def conflicts(job: Job) -> bool:
