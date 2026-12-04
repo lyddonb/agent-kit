@@ -861,6 +861,7 @@ this repo arrive as their own entries.
 **Depends on:** R62 (done).
 **Playbook:** Feature.
 **Done when:** the size test fails on today's `SKILL.md` and passes after; every command the skill names runs as written.
+**Status (2026-12-03):** built in bstack 0.69.1, PR open: `quality.py help TOPIC` holds the reference, `SKILL.md` is under 7 KB, and `tests/test_quality_skill_budget.py` holds the 20 KB budget and the flag check.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
 
 ### R68. cfo and arch skills: the books snippet once, error messages that name the fix

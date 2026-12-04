@@ -3,10 +3,33 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## bstack 0.69.3 (2026-12-03)
+## bstack 0.69.6 (2026-12-03)
 
 - New `role.py ROLE --tool TOOL` in beau-mode prints which model a subagent role uses in your tool, from the project's `.agents/roles.yaml` then `~/.agents/roles.yaml`: one line per entry, or `inherit`. The roles paragraph that beau-mode and every skill with subagents carry shrinks to one command plus the judgment calls (a rejected model, a `cli:` reviewer, saying a review was not independent).
 - Try: `Run `python3 plugins/bstack/skills/beau-mode/scripts/role.py reviewers --tool claude-code`.`
+
+## cfo 0.7.0 (2026-12-03)
+
+- `books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions.
+- Try: `Run `books.py forecast BOOKS_DIR --runs 3=2`.`
+
+## bstack 0.69.5 (2026-12-03)
+
+- beau-help lists cfo 0.7.0.
+
+## cfo 0.6.0 (2026-12-03)
+
+- estimate-run calibrates from your past runs. `books.py history BOOKS_DIR --tier N` lists the sealed runs of that tier with each estimate, actual and ratio, and prints `Past tier N runs cost X times their estimate, from A to B, over N runs`. It also prints `typical $T, high $H`, the high figure being the typical figure times the highest ratio, and `--typical USD` scales your own price. With fewer than five comparable runs it says so and estimate-run prices from first principles. A charter's `estimate.usd` and `budget.usd` are now API-equivalent cost, the unit `ledger spend` records.
+- Try: `Run `books.py history BOOKS_DIR --tier 2`, then ask estimate-run for a tier 2 run.`
+
+## bstack 0.69.4 (2026-12-03)
+
+- beau-help lists cfo 0.6.0.
+
+## bstack 0.69.3 (2026-12-03)
+
+- The qualitydirector skill shrinks from 74.5 KB to under 7 KB. Each command's flags, columns, caps and validation rules now print from `quality.py help TOPIC` (topics: record, record-junit, books, fetch, ingest, local-runs, job-books, visibility, volume, pulls, summary, book-skills, leak-check, audit-ci, check), and `quality.py COMMAND --help` names the topics it needs. The skill keeps when to use each command, the order of a run and the judgment rules.
+- A test fails when the skill passes a 20 KB budget, or when the skill, its references or a help topic name a `--flag` the command does not take or a help topic that does not exist. The three approval rules stay in the skill.
 
 ## bstack 0.69.2 (2026-12-03)
 

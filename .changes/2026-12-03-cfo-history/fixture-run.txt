@@ -1,0 +1,27 @@
+# P4.2a, branch claude/p4.2a-history, 2026-12-03. Made-up fixtures only (tests/fixtures/books plus a made-up runs.csv).
+$ books.py history BOOKS --tier 2
+  2026-02-01-run1 (sealed 2026-02-11): estimate $20.00, actual $10.00, ratio 0.50
+  2026-02-02-run2 (sealed 2026-02-12): estimate $20.00, actual $20.00, ratio 1.00
+  2026-02-03-run3 (sealed 2026-02-13): estimate $20.00, actual $30.00, ratio 1.50
+  2026-02-04-run4 (sealed 2026-02-14): estimate $20.00, actual $40.00, ratio 2.00
+  2026-02-05-run5 (sealed 2026-02-15): estimate $20.00, actual $50.00, ratio 2.50
+Past tier 2 runs cost 1.50 times their estimate, from 0.50 to 2.50, over 5 runs
+median actual $30.00 per run
+typical $30.00, high $75.00 (typical times the highest ratio 2.50)
+exit=0
+
+$ books.py history BOOKS --tier 2 --typical 40
+  2026-02-01-run1 (sealed 2026-02-11): estimate $20.00, actual $10.00, ratio 0.50
+  2026-02-02-run2 (sealed 2026-02-12): estimate $20.00, actual $20.00, ratio 1.00
+  2026-02-03-run3 (sealed 2026-02-13): estimate $20.00, actual $30.00, ratio 1.50
+  2026-02-04-run4 (sealed 2026-02-14): estimate $20.00, actual $40.00, ratio 2.00
+  2026-02-05-run5 (sealed 2026-02-15): estimate $20.00, actual $50.00, ratio 2.50
+Past tier 2 runs cost 1.50 times their estimate, from 0.50 to 2.50, over 5 runs
+median actual $30.00 per run
+typical $40.00, high $100.00 (typical times the highest ratio 2.50)
+exit=0
+
+$ books.py history BOOKS --tier 3
+history: 0 runs, too few to calibrate
+exit=0
+
