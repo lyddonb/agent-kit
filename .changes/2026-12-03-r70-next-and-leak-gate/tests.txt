@@ -44,6 +44,8 @@ test_a_push_of_every_branch_or_tag_says_it_was_not_scanned (test_leak_gate.LeakG
 test_a_pushed_tag_is_scanned (test_leak_gate.LeakGateTest.test_a_pushed_tag_is_scanned) ... ok
 test_a_repos_clean_filter_never_runs (test_leak_gate.LeakGateTest.test_a_repos_clean_filter_never_runs) ... ok
 test_a_repos_own_config_runs_nothing (test_leak_gate.LeakGateTest.test_a_repos_own_config_runs_nothing) ... ok
+test_a_repos_signature_program_never_runs (test_leak_gate.LeakGateTest.test_a_repos_signature_program_never_runs) ... ok
+test_big_binary_files_do_not_switch_the_scan_off (test_leak_gate.LeakGateTest.test_big_binary_files_do_not_switch_the_scan_off) ... ok
 test_enforce_still_only_observes (test_leak_gate.LeakGateTest.test_enforce_still_only_observes) ... ok
 test_ignored_files_are_not_checked (test_leak_gate.LeakGateTest.test_ignored_files_are_not_checked) ... ok
 test_new_untracked_files_are_checked_when_the_command_stages_them (test_leak_gate.LeakGateTest.test_new_untracked_files_are_checked_when_the_command_stages_them) ... ok
@@ -51,7 +53,8 @@ test_off_does_nothing (test_leak_gate.LeakGateTest.test_off_does_nothing) ... ok
 test_public_names_also_read_as_an_inline_list (test_leak_gate.LeakGateTest.test_public_names_also_read_as_an_inline_list) ... ok
 test_public_names_from_the_config_file_are_passed_on (test_leak_gate.LeakGateTest.test_public_names_from_the_config_file_are_passed_on) ... ok
 test_the_books_path_can_come_from_the_config_file (test_leak_gate.LeakGateTest.test_the_books_path_can_come_from_the_config_file) ... ok
-test_the_repos_own_python_and_uv_config_are_never_used (test_leak_gate.LeakGateTest.test_the_repos_own_python_and_uv_config_are_never_used) ... ok
+test_the_repos_own_uv_toml_is_never_read (test_leak_gate.LeakGateTest.test_the_repos_own_uv_toml_is_never_read) ... ok
+test_the_repos_own_venv_python_never_runs (test_leak_gate.LeakGateTest.test_the_repos_own_venv_python_never_runs) ... ok
 test_under_an_old_python_the_interpreter_uv_finds_is_not_the_repos (test_leak_gate.LeakGateTest.test_under_an_old_python_the_interpreter_uv_finds_is_not_the_repos) ... ok
 test_unstaged_edits_count_for_commit_a (test_leak_gate.LeakGateTest.test_unstaged_edits_count_for_commit_a) ... ok
 test_with_no_books_it_does_nothing_and_says_so_once (test_leak_gate.LeakGateTest.test_with_no_books_it_does_nothing_and_says_so_once) ... ok
@@ -60,6 +63,14 @@ test_the_final_line_counts_what_is_still_checked (test_quality_visibility.LeakPu
 test_the_flag_matches_any_case_repeats_and_an_unknown_name_changes_nothing (test_quality_visibility.LeakPublicNameTest.test_the_flag_matches_any_case_repeats_and_an_unknown_name_changes_nothing) ... ok
 test_the_slug_name_part_also_names_the_repo (test_quality_visibility.LeakPublicNameTest.test_the_slug_name_part_also_names_the_repo) ... ok
 test_without_the_flag_the_same_text_matches_the_name_slug_and_link (test_quality_visibility.LeakPublicNameTest.test_without_the_flag_the_same_text_matches_the_name_slug_and_link) ... ok
+test_books_topic_lists_every_books_column_set (test_quality_skill_budget.SkillBudget.test_books_topic_lists_every_books_column_set) ... ok
+test_every_command_names_topics_that_exist (test_quality_skill_budget.SkillBudget.test_every_command_names_topics_that_exist) ... ok
+test_flags_in_a_command_row_belong_to_that_command (test_quality_skill_budget.SkillBudget.test_flags_in_a_command_row_belong_to_that_command) ... ok
+test_flags_named_in_help_topics_exist_in_argparse (test_quality_skill_budget.SkillBudget.test_flags_named_in_help_topics_exist_in_argparse) ... ok
+test_flags_named_in_skill_and_references_exist_in_argparse (test_quality_skill_budget.SkillBudget.test_flags_named_in_skill_and_references_exist_in_argparse) ... ok
+test_help_topics_named_in_docs_and_topics_exist (test_quality_skill_budget.SkillBudget.test_help_topics_named_in_docs_and_topics_exist) ... ok
+test_skill_md_stays_under_its_byte_budget (test_quality_skill_budget.SkillBudget.test_skill_md_stays_under_its_byte_budget) ... ok
+test_the_checks_catch_a_bad_topic_and_a_misplaced_flag (test_quality_skill_budget.SkillBudget.test_the_checks_catch_a_bad_topic_and_a_misplaced_flag) ... ok
 test_a_policy_without_the_check_observes (test_push_gate.PushGateTest.test_a_policy_without_the_check_observes) ... ok
 test_a_tracking_worktree_pushed_to_its_own_name_is_quiet (test_push_gate.PushGateTest.test_a_tracking_worktree_pushed_to_its_own_name_is_quiet) ... ok
 test_bare_push_under_simple_is_left_to_git (test_push_gate.PushGateTest.test_bare_push_under_simple_is_left_to_git) ... ok
@@ -89,13 +100,16 @@ test_the_count_starts_again_after_a_commit_goes_through (test_commit_gate.Commit
 test_the_weekly_flags_run_is_started_once_then_reused (test_commit_gate.CommitGateTest.test_the_weekly_flags_run_is_started_once_then_reused) ... ok
 test_unrelated_skills_and_subagents_do_not_count (test_commit_gate.CommitGateTest.test_unrelated_skills_and_subagents_do_not_count) ... ok
 test_verification_before_the_last_commit_does_not_count_for_the_next (test_commit_gate.CommitGateTest.test_verification_before_the_last_commit_does_not_count_for_the_next) ... ok
-Ran 91 tests in 275.007s
+Ran 102 tests in 65.804s
 
 OK
 exit 0
 
-full suite, make unit on this branch:
+full suite, make unit, before the last rebase onto origin/main and the signature and binary-file fixes:
 Ran 1973 tests in 1076.394s
 
 OK (skipped=28)
 exit 0
+
+hook run by hand under /usr/bin/python3 3.9 in this worktree, real books and gh, public_names set, scratch flags run:
+commit naming the allowed repo: 1.51s cold, nothing logged; commit carrying a private sha: 0.89s, 1 leak-gate entry; push of this branch: 0.55s, nothing logged; push to HEAD:main: 0.54s, push-gate's ask printed
