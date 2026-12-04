@@ -123,14 +123,14 @@ def decide(event: dict) -> dict | None:
 def main() -> int:
     try:
         event = json.load(sys.stdin)
-        if event.get("tool_name") == "Bash" and is_commit(str((event.get("tool_input") or {}).get("command", ""))):
-            leak_gate.guarded(leak_gate.commit, event)
         out = decide(event)
     except Exception as e:  # noqa: BLE001
         checks.warn(CHECK, f"skipped: {e}")
         return 0
     if out:
-        print(json.dumps(out))
+        print(json.dumps(out), flush=True)
+    if event.get("tool_name") == "Bash" and is_commit(str((event.get("tool_input") or {}).get("command", ""))):
+        leak_gate.guarded(leak_gate.commit, event)
     return 0
 
 

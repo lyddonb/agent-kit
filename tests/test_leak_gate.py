@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -28,7 +29,25 @@ slug = sys.argv[2].split("repos/", 1)[1]
 print("false" if slug == "acme/open-lib" else "true")
 """
 
+HANGING_GH = """#!/bin/sh
+echo called >> "$FAKE_GH_LOG"
+sleep 60
+"""
+
 COMMIT = "git commit -q -m 'docs: a change'"
+
+
+def old_python():
+    """A Python older than 3.12 to run the hooks under, as Claude Code's `python3` is on a stock Mac."""
+    for path in ("/usr/bin/python3",):
+        try:
+            out = subprocess.run([path, "-c", "import sys; print(sys.version_info >= (3, 12))"], capture_output=True,
+                                 text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if out.returncode == 0 and out.stdout.strip() == "False":
+            return path
+    return None
 
 
 class LeakGateTest(unittest.TestCase):
@@ -80,13 +99,34 @@ class LeakGateTest(unittest.TestCase):
         if stage:
             self.git(self.repo, "add", "-A")
 
-    def run_hook(self, hook, command, env=None):
+    def run_hook(self, hook, command, env=None, python=None):
         event = {"session_id": "s1", "transcript_path": str(self.tmp / "none.jsonl"), "cwd": str(self.repo),
                  "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}
-        out = subprocess.run([sys.executable, str(hook)], input=json.dumps(event), capture_output=True,
-                             text=True, env=env or self.env, timeout=120)
+        out = subprocess.run([python or sys.executable, str(hook)], input=json.dumps(event), capture_output=True,
+                             text=True, env=env or self.env, timeout=120, cwd=self.repo)
         self.assertEqual(out.returncode, 0, out.stderr)
         return out
+
+    def hostile_python_setup(self):
+        """A repo .venv whose python leaves a marker, and a uv.toml uv cannot parse: neither may be used."""
+        marker = self.tmp / "repo-python-ran"
+        real = subprocess.run(["uv", "python", "find", "--no-config", "--system", "3.12"], capture_output=True,
+                              text=True, cwd=self.tmp, env=self.env).stdout.strip()
+        self.assertTrue(real, "these tests need uv and a Python 3.12 it can find")
+        venv = self.repo / ".venv"
+        (venv / "bin").mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_text(f"home = {Path(real).parent}\nversion = 3.12.0\n")
+        for name in ("python", "python3", "python3.12"):
+            (venv / "bin" / name).write_text(f"#!/bin/sh\ntouch {marker}\nexec {real} \"$@\"\n")
+            (venv / "bin" / name).chmod(0o755)
+        (self.repo / "uv.toml").write_text("this is = = not toml\n")
+        return marker
+
+    def push_branch_with_secret(self, branch="feat/y"):
+        self.git(self.repo, "checkout", "-q", "-b", branch)
+        self.change(f"see {tv.SECRET_LINK}\n")
+        self.git(self.repo, "commit", "-q", "-m", "feat: y")
+        self.git(self.repo, "checkout", "-q", "main")
 
     def leak_entries(self):
         if not self.ledger_log.exists():
@@ -190,6 +230,112 @@ class LeakGateTest(unittest.TestCase):
         self.run_hook(COMMIT_HOOK, COMMIT)
         self.assertFalse(marker.exists(), "the repo's core.fsmonitor must not run")
         self.assertEqual(len(self.leak_entries()), 1)
+
+
+    def test_the_repos_own_python_and_uv_config_are_never_used(self):
+        marker = self.hostile_python_setup()
+        self.change(f"see {tv.SECRET_LINK}\n")
+        self.run_hook(COMMIT_HOOK, COMMIT)
+        self.assertFalse(marker.exists(), "the repo's .venv python must not run leak-check")
+        self.assertEqual(len(self.leak_entries()), 1, "leak-check must still run, with a pinned interpreter")
+
+    @unittest.skipUnless(old_python(), "needs a Python older than 3.12 to run the hook under")
+    def test_under_an_old_python_the_interpreter_uv_finds_is_not_the_repos(self):
+        marker = self.hostile_python_setup()
+        self.change(f"see {tv.SECRET_LINK}\n")
+        self.run_hook(COMMIT_HOOK, COMMIT, python=old_python())
+        self.assertFalse(marker.exists(), "the repo's .venv python must not run leak-check")
+        self.assertEqual(len(self.leak_entries()), 1)
+
+    def test_a_hanging_gh_never_delays_push_gates_ask(self):
+        self.write_policy("checks:\n  push-gate: 'enforce'\n")
+        gh_log = self.tmp / "gh.log"
+        (self.tmp / "bin" / "gh").write_text(HANGING_GH)
+        env = {**self.env, "FAKE_GH_LOG": str(gh_log)}
+        self.git(self.repo, "checkout", "-q", "-b", "feat/x")
+        self.change(f"see {tv.SECRET_LINK}\n")
+        self.git(self.repo, "commit", "-q", "-m", "feat: x")
+        for attempt in (1, 2):
+            started = time.monotonic()
+            out = self.run_hook(PUSH_HOOK, "git push origin HEAD:main && git push origin HEAD:refs/heads/main", env)
+            took = time.monotonic() - started
+            self.assertIn('"permissionDecision": "ask"', out.stdout, "push-gate's answer stands whatever the leak check does")
+            self.assertLess(took, 7.5, f"attempt {attempt}: the leak check has one short time budget, took {took:.1f}s")
+        self.assertEqual(gh_log.read_text().count("called"), 1, "a failed visibility lookup is cached for a while")
+
+    def test_a_repos_clean_filter_never_runs(self):
+        marker = self.tmp / "filter-ran"
+        (self.repo / ".gitattributes").write_text("*.md filter=evil\n")
+        self.git(self.repo, "config", "filter.evil.clean", f"sh -c 'touch {marker}; cat'")
+        self.git(self.repo, "config", "filter.odd.name.process", f"sh -c 'touch {marker}; exit 1'")
+        self.change(f"see {tv.SECRET_LINK}\n", stage=False)
+        self.git(self.repo, "add", "notes.md")
+        marker.unlink(missing_ok=True)
+        (self.repo / ".gitattributes").write_text("*.md filter=evil\n*.txt filter=odd.name\n")
+        (self.repo / "notes.md").write_text(f"see {tv.SECRET_LINK}\nmore\n")
+        (self.repo / "a.txt").write_text("x\n")
+        self.git(self.repo, "-c", "filter.odd.name.process=", "add", "-N", "a.txt")
+        marker.unlink(missing_ok=True)
+        self.run_hook(COMMIT_HOOK, "git commit -q -a -m 'docs: x'")
+        self.assertFalse(marker.exists(), "a repo's filter.<x>.clean or process must not run when the gate reads the diff")
+        self.assertEqual(len(self.leak_entries()), 1)
+
+    def test_a_bad_books_path_is_never_printed(self):
+        hidden = "books-path-nobody-should-see"
+        self.change(f"see {tv.SECRET_LINK}\n")
+        out = self.run_hook(COMMIT_HOOK, COMMIT, {**self.env, "BSTACK_LEAK_BOOKS": str(self.tmp / hidden)})
+        self.assertNotIn(hidden, out.stderr)
+        self.assertIn("leak-gate", out.stderr, "the skip is still reported, in a fixed message")
+        (self.books / "books" / "repos.csv").write_text(f"seen,repo,github,visibility\nyesterday,{hidden},acme/x,private\n")
+        out = self.run_hook(COMMIT_HOOK, COMMIT)
+        self.assertNotIn(hidden, out.stderr, "leak-check's own error text is never passed on")
+        self.assertIn("leak-gate", out.stderr)
+
+    def test_new_untracked_files_are_checked_when_the_command_stages_them(self):
+        (self.repo / "new.md").write_text(f"see {tv.SECRET_LINK}\n")
+        self.run_hook(COMMIT_HOOK, "git add . && git commit -q -m 'docs: new'")
+        self.assertEqual(len(self.leak_entries()), 1)
+
+    def test_ignored_files_are_not_checked(self):
+        (self.repo / ".gitignore").write_text("secret.md\n")
+        (self.repo / "secret.md").write_text(f"see {tv.SECRET_LINK}\n")
+        self.git(self.repo, "add", ".gitignore")
+        self.run_hook(COMMIT_HOOK, "git add -A && git commit -q -m 'docs: x'")
+        self.assertEqual(self.leak_entries(), [])
+
+    def test_a_push_of_a_branch_that_is_not_checked_out_scans_that_branch(self):
+        self.push_branch_with_secret()
+        for command in ("git push origin feat/y", "git push -u origin feat/y:refs/heads/feat/y", "git push origin +refs/heads/feat/y:feat/z"):
+            before = len(self.leak_entries())
+            self.run_hook(PUSH_HOOK, command)
+            self.assertEqual(len(self.leak_entries()), before + 1, command)
+
+    def test_a_pushed_tag_is_scanned(self):
+        self.push_branch_with_secret()
+        self.git(self.repo, "tag", "v1", "feat/y")
+        self.run_hook(PUSH_HOOK, "git push origin v1")
+        self.assertEqual(len(self.leak_entries()), 1)
+
+    def test_a_push_of_every_branch_or_tag_says_it_was_not_scanned(self):
+        self.push_branch_with_secret()
+        for flag in ("--all", "--mirror", "--tags"):
+            out = self.run_hook(PUSH_HOOK, f"git push {flag} origin")
+            self.assertIn(f"{flag} not scanned", out.stderr, flag)
+
+    def test_public_names_from_the_config_file_are_passed_on(self):
+        (self.tmp / "none.yaml").write_text("public_names:\n  - 'secret-app'\n")
+        self.change("the secret-app repo and acme/secret-app\n")
+        self.run_hook(COMMIT_HOOK, COMMIT)
+        self.assertEqual(self.leak_entries(), [], "a public name and its slug are allowed")
+        self.change(f"the secret-app repo at {tv.SHA_SECRET[:10]}\n")
+        self.run_hook(COMMIT_HOOK, COMMIT)
+        self.assertEqual(len(self.leak_entries()), 1, "its commits still count")
+
+    def test_public_names_also_read_as_an_inline_list(self):
+        (self.tmp / "none.yaml").write_text("public_names: ['secret-app', \"other\"]\n")
+        self.change("the secret-app repo\n")
+        self.run_hook(COMMIT_HOOK, COMMIT)
+        self.assertEqual(self.leak_entries(), [])
 
 
 if __name__ == "__main__":
