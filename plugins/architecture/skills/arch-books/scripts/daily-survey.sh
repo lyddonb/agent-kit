@@ -178,6 +178,28 @@ EOF
 
 py() { "${PY[@]}" -c "$@"; }
 
+set_python() {
+  if [ -n "${ARCH_PYTHON:-}" ]; then PY=("$ARCH_PYTHON" -I); else PY=(uv run --no-config --no-project --quiet --python 3.12 python -I); fi
+}
+
+# arch.py's own parse_sensors judges the list, so a name the survey would reject is refused here, before
+# the agent stores it, and the shell holds no copy of the names.
+check_sensors() {
+  [ -z "$SENSORS" ] && return 0
+  local why
+  why=$(py '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("arch_for_sensors", sys.argv[1])
+arch = importlib.util.module_from_spec(spec)
+sys.modules["arch_for_sensors"] = arch
+spec.loader.exec_module(arch)
+try:
+    arch.parse_sensors(sys.argv[2])
+except arch.Unusable as error:
+    print(error)
+    sys.exit(1)' "$ARCH_PY" "$SENSORS" 2>&1) || { echo "${why:-could not check --sensors with arch.py}" >&2; exit 2; }
+}
+
 # Runs a command so that a signal reaches the trap at once (bash holds a trap until a foreground
 # command ends), and so that the trap can stop it.
 bg() {
@@ -418,7 +440,6 @@ ensure_pr() {
 
 run_job() {
   exec 3>&1
-  if [ -n "${ARCH_PYTHON:-}" ]; then PY=("$ARCH_PYTHON" -I); else PY=(uv run --no-config --no-project --quiet --python 3.12 python -I); fi
   trap 'if [ -n "$W" ]; then rm -rf "$W"; fi' EXIT
   trap interrupted INT TERM HUP
   W=$(mktemp -d)
@@ -489,6 +510,8 @@ run_job() {
 
 main() {
   parse_args "$@"
+  set_python
+  case "$ACTION" in install) check_sensors ;; run) [ "$PRINT_PLIST" = 0 ] || check_sensors ;; esac
   manage_agent
   if [ "$PRINT_PLIST" = 1 ]; then print_plist; exit 0; fi
   run_job

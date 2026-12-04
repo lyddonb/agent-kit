@@ -711,6 +711,16 @@ class DailySurvey(unittest.TestCase):
             r = self.run_job(*self.LIVE, *extra)
             self.assertEqual((r.returncode, self.state(r)), (0, "dry-run" if extra else "pushed"), r.stdout + r.stderr)
 
+    def test_print_plist_and_install_refuse_a_sensor_list_arch_py_would_reject(self):
+        for bad in ("bogus,schedule", "liveness,liveness", "context-audit", "schedule,activity,liveness,bogus"):
+            for action in ("--print-plist", "--install"):
+                r = subprocess.run([BASH, str(SCRIPT), action, "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
+                                    "--sensors", bad], env=self.env, capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stdout.strip()[:20] if action == "--print-plist" else ""), (2, ""), f"{action} --sensors {bad}: {r.stdout}{r.stderr}")
+                self.assertIn("--sensors", r.stderr, f"{action} --sensors {bad}: the message names the flag")
+                self.assertFalse((self.agents / "dev.agent-kit.arch-survey.plist").exists(), f"{action} --sensors {bad}: no agent is stored")
+        self.assertEqual(self.launchctl_calls(), [], "a refused list never reaches launchctl")
+
     def test_print_plist_stores_the_sensors_and_a_bad_list_exits_two(self):
         r = subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
                             "--sensors", "schedule,activity,liveness", "--print-plist"], env=self.env, capture_output=True, text=True)
