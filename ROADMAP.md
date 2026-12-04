@@ -860,6 +860,7 @@ this repo arrive as their own entries.
 **Depends on:** R62 (done).
 **Playbook:** Feature.
 **Done when:** the size test fails on today's `SKILL.md` and passes after; every command the skill names runs as written.
+**Status (2026-12-03):** built in bstack 0.69.1, PR open: `quality.py help TOPIC` holds the reference, `SKILL.md` is under 7 KB, and `tests/test_quality_skill_budget.py` holds the 20 KB budget and the flag check.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
 
 ### R68. cfo and arch skills: the books snippet once, error messages that name the fix
@@ -869,7 +870,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** a test per message; `make check` fails when the lifecycle doc drifts from `TRANSITIONS`.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
-**Status (2026-12-03):** built in cfo 0.6.1 and architecture 0.5.1 on `feat/r68-books-messages`, in review.
+**Status (2026-12-03):** built in cfo 0.7.1 and architecture 0.6.1 on `feat/r68-books-messages`, in review.
 
 ### R69. beau-help's catalog is one short line per skill
 **What:** kitgen emits a short line per skill (a `short:` field, or the description's first sentence) for `beau-help/references/catalog.md`, which today restates every full description.

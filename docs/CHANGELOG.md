@@ -3,20 +3,43 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## cfo 0.6.1 (2026-12-03)
+## cfo 0.7.1 (2026-12-03)
 
 - `books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.
 - cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books.
 - `books.py check --base REF` also fails a forbidden file name committed since REF and later renamed or deleted, because the name stays in history.
 
-## architecture 0.5.1 (2026-12-03)
+## architecture 0.6.1 (2026-12-03)
 
 - `arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone.
 - `references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift.
 
+## bstack 0.69.9 (2026-12-03)
+
+- beau-help lists cfo 0.7.1 and architecture 0.6.1, whose check messages name the fix.
+
+## cfo 0.7.0 (2026-12-03)
+
+- `books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions.
+- Try: `Run `books.py forecast BOOKS_DIR --runs 3=2`.`
+
 ## bstack 0.69.5 (2026-12-03)
 
-- beau-help lists cfo 0.6.1 and architecture 0.5.1, whose check messages name the fix.
+- beau-help lists cfo 0.7.0.
+
+## cfo 0.6.0 (2026-12-03)
+
+- estimate-run calibrates from your past runs. `books.py history BOOKS_DIR --tier N` lists the sealed runs of that tier with each estimate, actual and ratio, and prints `Past tier N runs cost X times their estimate, from A to B, over N runs`. It also prints `typical $T, high $H`, the high figure being the typical figure times the highest ratio, and `--typical USD` scales your own price. With fewer than five comparable runs it says so and estimate-run prices from first principles. A charter's `estimate.usd` and `budget.usd` are now API-equivalent cost, the unit `ledger spend` records.
+- Try: `Run `books.py history BOOKS_DIR --tier 2`, then ask estimate-run for a tier 2 run.`
+
+## bstack 0.69.4 (2026-12-03)
+
+- beau-help lists cfo 0.6.0.
+
+## bstack 0.69.3 (2026-12-03)
+
+- The qualitydirector skill shrinks from 74.5 KB to under 7 KB. Each command's flags, columns, caps and validation rules now print from `quality.py help TOPIC` (topics: record, record-junit, books, fetch, ingest, local-runs, job-books, visibility, volume, pulls, summary, book-skills, leak-check, audit-ci, check), and `quality.py COMMAND --help` names the topics it needs. The skill keeps when to use each command, the order of a run and the judgment rules.
+- A test fails when the skill passes a 20 KB budget, or when the skill, its references or a help topic name a `--flag` the command does not take or a help topic that does not exist. The three approval rules stay in the skill.
 
 ## bstack 0.69.2 (2026-12-03)
 

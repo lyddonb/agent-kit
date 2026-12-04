@@ -1,0 +1,22 @@
+# new SKILL.md
+test_books_topic_lists_every_books_column_set (tests.test_quality_skill_budget.SkillBudget.test_books_topic_lists_every_books_column_set) ... ok
+test_every_command_names_topics_that_exist (tests.test_quality_skill_budget.SkillBudget.test_every_command_names_topics_that_exist) ... ok
+test_flags_named_in_help_topics_exist_in_argparse (tests.test_quality_skill_budget.SkillBudget.test_flags_named_in_help_topics_exist_in_argparse) ... ok
+test_flags_named_in_skill_and_references_exist_in_argparse (tests.test_quality_skill_budget.SkillBudget.test_flags_named_in_skill_and_references_exist_in_argparse) ... ok
+test_help_topics_named_in_docs_exist (tests.test_quality_skill_budget.SkillBudget.test_help_topics_named_in_docs_exist) ... ok
+test_skill_md_stays_under_its_byte_budget (tests.test_quality_skill_budget.SkillBudget.test_skill_md_stays_under_its_byte_budget) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.018s
+
+OK
+
+# SKILL.md of origin/main put back
+FAIL: test_skill_md_stays_under_its_byte_budget (tests.test_quality_skill_budget.SkillBudget.test_skill_md_stays_under_its_byte_budget)
+AssertionError: 74555 not less than or equal to 20000 : SKILL.md is 74555 bytes, over the 20000 budget: move command, column and validation reference into a topic of `quality.py help` (HELP_TOPICS) and keep here only whe
+Ran 6 tests in 0.025s
+FAILED (failures=1)
+
+# make validate
+uv run --no-project --quiet --python 3.12 --with pyyaml python tools/validate.py
+validate: 46 skills in 8 plugins, 210 script commands, 0 errors, 0 warnings
