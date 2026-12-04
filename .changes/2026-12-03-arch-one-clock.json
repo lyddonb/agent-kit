@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "goal": "Make every date the architecture plugin's daily survey job records come from one clock, and make the weekly brief's staleness rule true.",
+  "changed": [
+    "daily-survey.sh: the commit subject and the log's run line carry the UTC date the survey printed, the same date as the rows. Local time still decides when the job wakes and the week's branch name. A survey that exits non-zero names the branch in its failed line.",
+    "references/weekly-brief.md step 3: an old newest survey row means either nothing changed or the job did not run or failed, and the brief says the books cannot tell which.",
+    "references/daily-job.md: says which clock does what.",
+    "architecture 0.4.1, bstack 0.68.4, and R54's status line."
+  ],
+  "claims": [
+    {
+      "claim": "A run on a local evening records one date: the commit subject, the run line and every added row agree.",
+      "verdict": "VERIFIED",
+      "check": "the date test fails on the old script with the subject on the local date and the rows on the UTC date, and passes on this commit; the file's 59 tests pass under /bin/bash against a local bare repo with a stub gh",
+      "commit": "ba6319c",
+      "record": ".changes/2026-12-03-arch-one-clock/test.txt",
+      "remaining": "Checked against a fixture remote. The installed job has not yet made a real push with this script."
+    },
+    {
+      "claim": "The job's schedule is unchanged: once per local day, from 05:00.",
+      "verdict": "VERIFIED",
+      "check": "the existing schedule tests are untouched and pass in the same 59-test run",
+      "commit": "ba6319c",
+      "record": ".changes/2026-12-03-arch-one-clock/test.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "The weekly brief's steps no longer say an old newest row means the job has not run.",
+      "verdict": "UNCHECKED",
+      "check": "read by a reviewer against arch.py's rule that a row is written only when a fact changes; no brief has been written from the new text",
+      "commit": "ba6319c",
+      "record": "",
+      "remaining": "A weekly run that follows the new step 3."
+    }
+  ],
+  "next": [
+    {
+      "item": "The liveness sensor and its heartbeat row",
+      "source": "ROADMAP.md R54, the third charter",
+      "why_now": "With the wording honest, a brief still cannot tell a quiet week from a job that stopped.",
+      "impact": "A brief can say the daily job stopped, with the date it last ran."
+    }
+  ],
+  "release": {
+    "note": "The daily survey job now dates its commit and log line with the survey's own UTC date, so they match the rows it adds. The weekly brief's steps no longer read an old newest row as the job not having run."
+  }
+}

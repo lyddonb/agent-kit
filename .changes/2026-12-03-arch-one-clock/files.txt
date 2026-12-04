@@ -1,0 +1,7 @@
+ plugins/architecture/.claude-plugin/plugin.json    |  2 +-
+ plugins/architecture/plugin.json                   |  2 +-
+ .../skills/arch-books/references/daily-job.md      | 16 +++++++------
+ .../skills/arch-books/references/weekly-brief.md   |  4 ++--
+ .../skills/arch-books/scripts/daily-survey.sh      | 27 ++++++++++++++++------
+ tests/test_arch_daily_survey.py                    | 25 +++++++++++++++++++-
+ 6 files changed, 57 insertions(+), 19 deletions(-)

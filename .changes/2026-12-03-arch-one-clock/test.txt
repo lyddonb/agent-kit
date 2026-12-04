@@ -1,0 +1,22 @@
+The date test, tests.test_arch_daily_survey -k every_recorded_date, with ARCH_NOW=2026-11-22T20:00.
+
+On origin/main's daily-survey.sh (the old script, the new test), it fails:
+
+- ({'2026-11-22'}, {'2026-11-22'})
++ ({'2026-11-22'}, {'2026-12-04'})
+ : the run line, the commit subject and every added row's date agree
+Ran 1 test
+FAILED (failures=1)
+
+The run line and the commit subject carried the local date; the rows carried the survey's UTC date.
+
+On commit ba6319c:
+
+Ran 1 test
+OK
+
+The whole file on ba6319c, under /bin/bash:
+
+python -m unittest tests.test_arch_daily_survey
+Ran 59 tests
+OK
