@@ -117,8 +117,8 @@ def skill_description(pdir: Path, skill: str) -> str:
     return str(skill_frontmatter(pdir, skill).get("description", "")).strip()
 
 
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z`\"'(])")
-ABBREVIATION_END = re.compile(r"(?:\b(?:e\.g|i\.e|etc|vs|cf|Mr|Mrs|Ms|Dr|St|No)\.)$", re.I)
+SENTENCE_END = re.compile(r"(?:(?<=[.!?])|(?<=[.!?][\"')]))\s+(?=[A-Z`\"'(])")
+ABBREVIATION_END = re.compile(r"(?:\b(?:e\.g|i\.e|vs|cf|Mr|Mrs|Ms|Dr|St|No)\.)$", re.I)
 
 
 def first_sentence(text: str) -> str:

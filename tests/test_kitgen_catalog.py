@@ -48,6 +48,10 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(kitgen.first_sentence("No stop here"), "No stop here")
         self.assertEqual(kitgen.first_sentence("Use e.g. a thing. Next."), "Use e.g. a thing.")
 
+    def test_first_sentence_ends_at_etc_and_at_a_closing_quote(self):
+        self.assertEqual(kitgen.first_sentence("Supports hooks, skills, etc. Use it now."), "Supports hooks, skills, etc.")
+        self.assertEqual(kitgen.first_sentence('Ask "Ready?" Then proceed.'), 'Ask "Ready?"')
+
     def test_first_sentence_does_not_split_after_abbreviations(self):
         for text in ("Run tools (e.g. a linter) now. Next.", "Prove it, i.e. run it. Next.",
                      "Ask Mr. Smith about it. Next.", "Pros vs. Cons are listed. Next."):
