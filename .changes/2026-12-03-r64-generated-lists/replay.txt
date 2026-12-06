@@ -1,0 +1,16 @@
+Replay of the new kitgen block check on the four commits that added a skill.
+For each commit C: the tree at C's parent, kitgen from this branch, docs/BSTACK-SKILLS.md and
+docs/BSTACK.md filled for that parent (check passes); then the tree at C with those two docs
+left as they were (the skill added, the list not changed); then the check over GENERATED blocks.
+
+66c1558 (local-ci)        parent: stale GENERATED blocks: none | commit: ['docs/BSTACK-SKILLS.md'] exit 1
+cea0674 (waiting-on-me)   parent: stale GENERATED blocks: none | commit: ['docs/BSTACK-SKILLS.md'] exit 1
+027ac72 (parallel-next)   parent: stale GENERATED blocks: none | commit: ['docs/BSTACK-SKILLS.md'] exit 1
+d4832bd (state-machines)  parent: stale GENERATED blocks: none | commit: ['docs/BSTACK-SKILLS.md'] exit 1
+
+Live check on this branch: a new plugins/bstack/skills/zz-demo/SKILL.md with no `make gen`:
+  kitgen: generated files are stale. Run `make gen` and commit:
+    docs/CATALOG.md
+    plugins/bstack/skills/beau-help/references/catalog.md
+    docs/BSTACK-SKILLS.md (GENERATED block)
+  make: *** [check] Error 1

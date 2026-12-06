@@ -5,8 +5,10 @@ Usage:
     uv run --python 3.12 books.py check BOOKS_DIR [--base REF]
     uv run --python 3.12 books.py append BOOKS_DIR ROWS_CSV
     uv run --python 3.12 books.py summary BOOKS_DIR --month YYYY-MM [--as-of YYYY-MM-DD] [--json]
+    uv run --python 3.12 books.py forecast BOOKS_DIR [--month YYYY-MM] [--as-of YYYY-MM-DD] [--runs TIER=PER_WEEK ...] [--json]
     uv run --python 3.12 books.py vercel BOOKS_DIR FOCUS_JSONL [--through YYYY-MM-DD] [--dry-run] [--json]
     uv run --python 3.12 books.py runs BOOKS_DIR REPO_DIR [--run RUN_ID] [--source NAME] [--dry-run] [--json]
+    uv run --python 3.12 books.py history BOOKS_DIR --tier N [--roles ROLES] [--json]
 
 `check` prints one `path:line: message` line per problem (path relative to BOOKS_DIR), then
 `ok, N rows, 0 problems` or `N problems`. Exit 0 when clean, 1 when there are problems,
@@ -33,6 +35,7 @@ import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Iterator
@@ -1336,38 +1339,146 @@ def summarize(books: Books, month: str, as_of: date) -> dict[str, Any]:
     }
 
 
-def _runs_summary(books: Books, month: str) -> dict[str, Any]:
-    """Runs sealed in the month, each actual with its adjustments applied. API-equivalent, never cash."""
+@dataclass(frozen=True)
+class RunRecord:
+    """One `run` row of ledger/runs.csv with its adjustment rows applied. Money is API-equivalent, never cash."""
+    source: str
+    run_id: str
+    sealed_date: str
+    tier: int | None
+    staffing: str
+    estimate_usd: Decimal | None
+    actual_usd: Decimal | None
+    estimate_tokens: int | None
+    actual_tokens: int | None
+    spend_entries: int
+    estimated_entries: int
+    adjustments: int
+    line: int
+
+
+def run_records(books: Books) -> list[RunRecord]:
     adjust: dict[tuple[str, str], list[Row]] = {}
     for r in books.run_rows:
         if r.cells["row_type"] == "adjustment":
             adjust.setdefault((r.cells["source"], r.cells["run_id"]), []).append(r)
-    rows: list[dict[str, Any]] = []
-    actual_total, cmp_est, cmp_act, compared = Decimal(0), Decimal(0), Decimal(0), 0
+    out: list[RunRecord] = []
     for r in books.run_rows:
         c = r.cells
-        if c["row_type"] != "run" or not c["sealed_date"].startswith(month):
+        if c["row_type"] != "run":
             continue
         adj = adjust.get((c["source"], c["run_id"]), [])
         actual = None if c["actual_usd"] == "" and not adj else (
             Decimal(c["actual_usd"] or 0) + sum((Decimal(a.cells["actual_usd"]) for a in adj), Decimal(0)))
         tokens = None if c["actual_tokens"] == "" and not any(a.cells["actual_tokens"] for a in adj) else (
             int(c["actual_tokens"] or 0) + sum(int(a.cells["actual_tokens"] or 0) for a in adj))
-        if actual is not None:
-            actual_total += actual
-            if c["estimate_usd"]:
+        out.append(RunRecord(
+            source=c["source"], run_id=c["run_id"], sealed_date=c["sealed_date"],
+            tier=int(c["tier"]) if c["tier"] else None, staffing=c["staffing"],
+            estimate_usd=Decimal(c["estimate_usd"]) if c["estimate_usd"] else None, actual_usd=actual,
+            estimate_tokens=int(c["estimate_tokens"]) if c["estimate_tokens"] else None, actual_tokens=tokens,
+            spend_entries=int(c["spend_entries"]), estimated_entries=int(c["estimated_entries"]),
+            adjustments=len(adj), line=r.line))
+    return out
+
+
+def _runs_summary(books: Books, month: str) -> dict[str, Any]:
+    """Runs sealed in the month, each actual with its adjustments applied. API-equivalent, never cash."""
+    rows: list[dict[str, Any]] = []
+    actual_total, cmp_est, cmp_act, compared = Decimal(0), Decimal(0), Decimal(0), 0
+    for rec in run_records(books):
+        if not rec.sealed_date.startswith(month):
+            continue
+        if rec.actual_usd is not None:
+            actual_total += rec.actual_usd
+            if rec.estimate_usd is not None:
                 compared += 1
-                cmp_est += Decimal(c["estimate_usd"])
-                cmp_act += actual
-        rows.append({"source": c["source"], "run_id": c["run_id"], "sealed_date": c["sealed_date"],
-                     "tier": int(c["tier"]) if c["tier"] else None,
-                     "estimate_usd": c["estimate_usd"] or None,
-                     "actual_usd": None if actual is None else _m(actual),
-                     "estimate_tokens": int(c["estimate_tokens"]) if c["estimate_tokens"] else None,
-                     "actual_tokens": tokens, "spend_entries": int(c["spend_entries"]),
-                     "estimated_entries": int(c["estimated_entries"]), "adjustments": len(adj), "line": r.line})
+                cmp_est += rec.estimate_usd
+                cmp_act += rec.actual_usd
+        rows.append({"source": rec.source, "run_id": rec.run_id, "sealed_date": rec.sealed_date,
+                     "tier": rec.tier,
+                     "estimate_usd": None if rec.estimate_usd is None else str(rec.estimate_usd),
+                     "actual_usd": None if rec.actual_usd is None else _m(rec.actual_usd),
+                     "estimate_tokens": rec.estimate_tokens,
+                     "actual_tokens": rec.actual_tokens, "spend_entries": rec.spend_entries,
+                     "estimated_entries": rec.estimated_entries, "adjustments": rec.adjustments, "line": rec.line})
     return {"count": len(rows), "actual_total": _m(actual_total),
             "compared": {"runs": compared, "estimate": _m(cmp_est), "actual": _m(cmp_act)}, "rows": rows}
+
+
+HISTORY_MIN_RUNS = 5
+
+
+def _role_set(staffing: str) -> tuple[str, ...]:
+    return tuple(sorted({part.split()[0] for part in staffing.split(";") if part.strip()}))
+
+
+def _history(books: Books, tier: int, roles: tuple[str, ...] | None, typical: Decimal | None = None) -> dict[str, Any]:
+    comparable = sorted((r for r in run_records(books)
+                         if r.tier == tier and r.estimate_usd and r.actual_usd is not None),
+                        key=lambda r: (r.sealed_date, r.run_id))
+    chosen, fallback = comparable, None
+    if roles is not None:
+        narrowed = [r for r in comparable if _role_set(r.staffing) == roles]
+        if len(narrowed) >= HISTORY_MIN_RUNS:
+            chosen = narrowed
+        else:
+            fallback = (f"fell back to tier {tier}: {len(narrowed)} runs have the role set {','.join(roles)},"
+                        f" {HISTORY_MIN_RUNS} are needed")
+    ratios = [(r.actual_usd / r.estimate_usd).quantize(CENT, rounding=ROUND_HALF_UP) for r in chosen]
+    exact = [r.actual_usd / r.estimate_usd for r in chosen]
+    out: dict[str, Any] = {
+        "tier": tier, "roles": None if roles is None else list(roles),
+        "scope": "roles" if chosen is not comparable else "tier", "fallback": fallback,
+        "count": len(chosen), "enough": len(chosen) >= HISTORY_MIN_RUNS,
+        "median_ratio": None, "lowest_ratio": None, "highest_ratio": None, "median_actual_usd": None, "typical_usd": None, "high_usd": None,
+        "runs": [{"run_id": r.run_id, "sealed_date": r.sealed_date, "estimate_usd": _m(r.estimate_usd),
+                  "actual_usd": _m(r.actual_usd), "ratio": str(ratio)}
+                 for r, ratio in zip(chosen, ratios)]}
+    if chosen:
+        median_actual = statistics.median([r.actual_usd for r in chosen])
+        base = median_actual if typical is None else typical
+        out.update(median_ratio=str(_q(statistics.median(exact))), lowest_ratio=str(min(ratios)),
+                   highest_ratio=str(max(ratios)), median_actual_usd=_m(median_actual),
+                   typical_usd=_m(base), high_usd=_m(base * max(ratios)))
+    return out
+
+
+def _usd_arg(text: str) -> str:
+    if not (_decimal(text) and not text.startswith("-")):
+        raise argparse.ArgumentTypeError(f"must be a dollar amount like 36.00, got {text!r}")
+    return text
+
+
+def render_history(h: dict[str, Any]) -> str:
+    if not h["enough"]:
+        return f"history: {h['count']} run{'' if h['count'] == 1 else 's'}, too few to calibrate"
+    out = [h["fallback"]] if h["fallback"] else []
+    out.extend(f"  {r['run_id']} (sealed {r['sealed_date']}): estimate ${r['estimate_usd']},"
+               f" actual ${r['actual_usd']}, ratio {r['ratio']}" for r in h["runs"])
+    out.append(f"Past tier {h['tier']} runs cost {h['median_ratio']} times their estimate,"
+               f" from {h['lowest_ratio']} to {h['highest_ratio']}, over {h['count']} runs")
+    out.append(f"median actual ${h['median_actual_usd']} per run")
+    out.append(f"typical ${h['typical_usd']}, high ${h['high_usd']} (typical times the highest ratio {h['highest_ratio']})")
+    return "\n".join(out)
+
+
+def cmd_history(args: argparse.Namespace) -> int:
+    books_dir = Path(args.books_dir)
+    if not books_dir.is_dir():
+        print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
+        return 2
+    roles = None if args.roles is None else tuple(sorted({r.strip() for r in args.roles.split(",") if r.strip()}))
+    books = load(books_dir)
+    problems = run_checks(books)
+    if problems:
+        for p in problems:
+            print(p)
+        print(f"{len(problems)} problems; no history from unchecked books")
+        return 1
+    result = _history(books, args.tier, roles, None if args.typical is None else Decimal(args.typical))
+    print(json.dumps(result, indent=2) if args.json else render_history(result))
+    return 0
 
 
 def render_summary(s: dict[str, Any]) -> str:
@@ -1429,12 +1540,12 @@ def render_summary(s: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
-def cmd_summary(args: argparse.Namespace) -> int:
+def _open_books(args: argparse.Namespace) -> tuple[Books, str, date] | int:
     books_dir = Path(args.books_dir)
     if not books_dir.is_dir():
         print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
         return 2
-    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", args.month):
+    if args.month is not None and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", args.month):
         print(f"books.py: --month must look like 2026-10, got {args.month!r}", file=sys.stderr)
         return 2
     if args.as_of is None:
@@ -1449,10 +1560,114 @@ def cmd_summary(args: argparse.Namespace) -> int:
     if problems:
         for p in problems:
             print(p)
-        print(f"{len(problems)} problems; no summary from unchecked books")
+        print(f"{len(problems)} problems; no {args.command} from unchecked books")
         return 1
-    result = summarize(books, args.month, as_of)
+    return books, args.month or as_of.strftime("%Y-%m"), as_of
+
+
+def cmd_summary(args: argparse.Namespace) -> int:
+    opened = _open_books(args)
+    if isinstance(opened, int):
+        return opened
+    books, month, as_of = opened
+    result = summarize(books, month, as_of)
     print(json.dumps(result, indent=2) if args.json else render_summary(result))
+    return 0
+
+
+FORECAST_TIERS = (1, 2, 3)
+FORECAST_WINDOW_DAYS = 28
+WEEKS_IN_WINDOW = Decimal(FORECAST_WINDOW_DAYS // 7)
+WEEKS_PER_MONTH = Decimal(52) / Decimal(12)
+
+
+def _rate(d: Decimal) -> str:
+    return format(d.normalize(), "f")
+
+
+def forecast(books: Books, month: str, as_of: date, extra: dict[int, Decimal]) -> dict[str, Any]:
+    first, _ = _month_bounds(month)
+    records = run_records(books)
+    in_month = [r for r in records if r.sealed_date.startswith(month)]
+    renewals, _ = _renewals(books, as_of)
+    window_start = as_of - timedelta(days=FORECAST_WINDOW_DAYS)
+    tiers: list[dict[str, Any]] = []
+    for tier in FORECAST_TIERS:
+        mine = [r for r in records if r.tier == tier]
+        recent = [r for r in mine if window_start < date.fromisoformat(r.sealed_date) <= as_of]
+        priced = [r.actual_usd for r in mine if r.actual_usd is not None]
+        observed = Decimal(len(recent)) / WEEKS_IN_WINDOW
+        asked = observed + extra.get(tier, Decimal(0))
+        median = statistics.median(priced) if priced else None
+        tiers.append({
+            "tier": tier, "runs_in_window": len(recent), "observed_per_week": _rate(observed),
+            "extra_per_week": _rate(extra.get(tier, Decimal(0))), "asked_per_week": _rate(asked),
+            "runs_priced": len(priced),
+            "median_actual": None if median is None else _m(median),
+            "monthly": None if median is None else _m(asked * median * WEEKS_PER_MONTH),
+        })
+    return {
+        "month": month, "as_of": as_of.isoformat(), "currency": "USD",
+        "window_days": FORECAST_WINDOW_DAYS,
+        "cash": {"monthly_equivalent": _monthly_equivalent(books, first, _month_bounds(month)[1])["total"],
+                 "renewals": renewals,
+                 "runs_sealed_in_month": len(in_month),
+                 "billed_entries": sum(r.spend_entries - r.estimated_entries for r in in_month)},
+        "api_equivalent": {"tiers": tiers},
+    }
+
+
+def _runs(n: int) -> str:
+    return f"{n} run" if n == 1 else f"{n} runs"
+
+
+def render_forecast(f: dict[str, Any]) -> str:
+    cash = f["cash"]
+    out = [f"Cash for {f['month']} (stage 1, from the ledger; agent runs add to it only through billed spend entries):",
+           f"  monthly equivalent (run-rate): ${cash['monthly_equivalent']} a month",
+           f"  renewals in the next {RENEWAL_WINDOW_DAYS} days (as of {f['as_of']}):"]
+    if not cash["renewals"]:
+        out.append("    none")
+    for r in cash["renewals"]:
+        amount = "unknown amount" if r["amount_usd"] is None else f"${r['amount_usd']}"
+        out.append(f"    {r['next']} (in {r['days']} days): {r['vendor']} {r['plan']}, {amount}, {r['cadence']}")
+    out.append(f"  billed agent-run spend entries sealed in {f['month']}: {cash['billed_entries']}"
+               f" (from {_runs(cash['runs_sealed_in_month'])})")
+    out.append("")
+    out.append("API-equivalent (stage 2, not cash, never added to the cash line):")
+    for t in f["api_equivalent"]["tiers"]:
+        if t["median_actual"] is None:
+            out.append(f"  no runs to price tier {t['tier']}")
+            continue
+        asked = f"asked {t['asked_per_week']} a week"
+        asked += f" (observed + {t['extra_per_week']})" if t["extra_per_week"] != "0" else " (no --runs)"
+        out.append(f"  tier {t['tier']}: observed {t['observed_per_week']} a week"
+                   f" ({_runs(t['runs_in_window'])} in the {f['window_days']} days to {f['as_of']}), {asked};"
+                   f" median actual ${t['median_actual']} a run over {_runs(t['runs_priced'])};"
+                   f" ${t['monthly']} a month")
+    return "\n".join(out)
+
+
+def _tier_rate(text: str) -> tuple[int, Decimal]:
+    tier, sep, rate = text.partition("=")
+    if not (sep and tier.isdigit() and int(tier) in FORECAST_TIERS and _decimal(rate) and not rate.startswith("-")):
+        raise argparse.ArgumentTypeError(f"must look like 3=2 (tier 1, 2 or 3, runs per week), got {text!r}")
+    return int(tier), Decimal(rate)
+
+
+def cmd_forecast(args: argparse.Namespace) -> int:
+    extra: dict[int, Decimal] = {}
+    for tier, rate in args.runs or []:
+        if tier in extra:
+            print(f"books.py: --runs names tier {tier} twice", file=sys.stderr)
+            return 2
+        extra[tier] = rate
+    opened = _open_books(args)
+    if isinstance(opened, int):
+        return opened
+    books, month, as_of = opened
+    result = forecast(books, month, as_of, extra)
+    print(json.dumps(result, indent=2) if args.json else render_forecast(result))
     return 0
 
 
@@ -2255,6 +2470,14 @@ def main(argv: list[str] | None = None) -> int:
     summary.add_argument("--as-of", metavar="YYYY-MM-DD", help="today by default; fixes the renewals window")
     summary.add_argument("--json", action="store_true")
     summary.set_defaults(func=cmd_summary)
+    fc = sub.add_parser("forecast", help="what a month costs from drivers: a cash line and API-equivalent lines per tier, never summed")
+    fc.add_argument("books_dir", metavar="BOOKS_DIR")
+    fc.add_argument("--month", metavar="YYYY-MM", help="the month of --as-of by default")
+    fc.add_argument("--as-of", metavar="YYYY-MM-DD", help="today by default; ends the 28-day window and sets the renewals window")
+    fc.add_argument("--runs", action="append", type=_tier_rate, metavar="TIER=PER_WEEK",
+                    help="add this many runs a week to the tier's observed rate (repeatable, one per tier)")
+    fc.add_argument("--json", action="store_true")
+    fc.set_defaults(func=cmd_forecast)
     cc = sub.add_parser("claude-code", help="price local Claude Code usage at API rates, one row per project per ISO week")
     cc.add_argument("books_dir", metavar="BOOKS_DIR")
     cc.add_argument("--since", required=True, metavar="YYYY-MM-DD", help="rounded down to its Monday")
@@ -2279,6 +2502,14 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--dry-run", action="store_true", help="print the report and the rows, write nothing")
     rn.add_argument("--json", action="store_true")
     rn.set_defaults(func=cmd_runs)
+    hs = sub.add_parser("history", help="how far past estimates were from actuals, for runs of one tier")
+    hs.add_argument("books_dir", metavar="BOOKS_DIR")
+    hs.add_argument("--tier", required=True, type=int, choices=(1, 2, 3))
+    hs.add_argument("--roles", metavar="ROLES", help="narrow to runs staffed with exactly these roles, like judgment,code,reviewers")
+    hs.add_argument("--typical", metavar="USD", type=_usd_arg,
+                    help="the typical figure to scale, when it is not the median actual; prints typical times the highest ratio")
+    hs.add_argument("--json", action="store_true")
+    hs.set_defaults(func=cmd_history)
     args = parser.parse_args(argv)
     return args.func(args)
 

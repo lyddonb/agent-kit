@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "goal": "The CFO answers \"what does adding two tier 3 runs a week cost?\" from drivers, with cash and API-equivalent kept apart and every figure printed by books.py (the CFO books' roadmap P4.3).",
+  "changed": [
+    "books.py forecast BOOKS_DIR [--month] [--as-of] [--runs TIER=PER_WEEK ...] [--json] prints a cash line (summary's monthly equivalent, renewals in the next 30 days, billed agent-run spend entries) and one API-equivalent line per tier: runs per week over the last 28 days, plus any --runs, times the median actual per run, times 52/12. The two are never added together. It refuses books that fail check.",
+    "spend-snapshot runs forecast for what-would-it-cost questions and quotes its lines.",
+    "summary and forecast share one argument and check helper; summary's output and messages are unchanged. run_records reads each run with its adjustments applied."
+  ],
+  "claims": [
+    {
+      "claim": "forecast prints the cash line and per-tier API-equivalent lines, and --runs 3=2 changes only tier 3.",
+      "verdict": "VERIFIED",
+      "check": "books.py forecast on tests/fixtures/books with two made-up runs, with and without --runs 3=2",
+      "commit": "a28eaef",
+      "record": ".changes/2026-12-03-cfo-forecast/fixture-run.txt",
+      "remaining": "Also run on the owner's private books: the cash line equalled summary's monthly equivalent, summary output was byte-identical to main, and --runs 3=2 moved tier 3 by exactly 2 x median x 52/12. That evidence stays private."
+    },
+    {
+      "claim": "cfo installs from this checkout and /cfo:spend-snapshot expands with the forecast step.",
+      "verdict": "VERIFIED",
+      "check": "verify-kit control-kit: marketplace add, plugin install cfo@agent-kit, claude -p /cfo:spend-snapshot with no login",
+      "commit": "a28eaef",
+      "record": ".changes/2026-12-03-cfo-forecast/verify-kit.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "A model following spend-snapshot answers the two-more-runs question from forecast's lines and keeps cash and API-equivalent apart.",
+      "verdict": "VERIFIED",
+      "check": "a fresh subagent session followed SKILL.md at 3e4f915 against the private books",
+      "commit": "a28eaef",
+      "record": ".changes/2026-12-03-cfo-forecast/skill-run.md",
+      "remaining": "Not a plugin-loaded session. The full transcript stays private."
+    },
+    {
+      "claim": "The whole suite passes, including 11 tests in test_books_forecast.py.",
+      "verdict": "VERIFIED",
+      "check": "make unit",
+      "commit": "beb21c9",
+      "record": ".changes/2026-12-03-cfo-forecast/tests.txt",
+      "remaining": "Ran at 7f71a39, before rebasing onto main at a0d5ff8; on the rebased branch the books tests ran again. This pull request's validate run is the whole-suite check on the final base."
+    }
+  ],
+  "next": [
+    {
+      "item": "P4.4 forecast ranges",
+      "source": "CFO books roadmap P4.4",
+      "why_now": "Starts once a tier has ten runs with an estimate and an actual",
+      "impact": "The weekly brief shows P50 and P90 and the chance a month passes the API-equivalent cap"
+    }
+  ],
+  "release": {
+    "note": "The CFO can now forecast a month from drivers: `books.py forecast --runs 3=2` answers what two more tier 3 runs a week would cost, cash and API-equivalent kept apart."
+  }
+}

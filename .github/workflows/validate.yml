@@ -20,6 +20,8 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    # A hung job ends here instead of at GitHub's six hours. It bounds a hang; never raise it to pass a slow run.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,7 +38,7 @@ jobs:
         run: make check
 
       - name: Portability lint
-        run: python3 tools/validate.py
+        run: python3 tools/validate.py --strict
 
       - name: Changed plugins bump their version
         if: github.event_name == 'pull_request'

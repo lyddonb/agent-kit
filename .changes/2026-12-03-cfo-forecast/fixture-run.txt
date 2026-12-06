@@ -1,0 +1,27 @@
+# P4.3a, branch claude/p4.3a-forecast, 2026-12-03. Run on made-up fixtures only (tests/fixtures/books plus a made-up runs.csv).
+$ books.py forecast BOOKS --month 2026-02 --as-of 2026-02-28 
+Cash for 2026-02 (stage 1, from the ledger; agent runs add to it only through billed spend entries):
+  monthly equivalent (run-rate): $20.00 a month
+  renewals in the next 30 days (as of 2026-02-28):
+    none
+  billed agent-run spend entries sealed in 2026-02: 0 (from 2 runs)
+
+API-equivalent (stage 2, not cash, never added to the cash line):
+  no runs to price tier 1
+  tier 2: observed 0.25 a week (1 run in the 28 days to 2026-02-28), asked 0.25 a week (no --runs); median actual $12.00 a run over 1 run; $13.00 a month
+  tier 3: observed 0.25 a week (1 run in the 28 days to 2026-02-28), asked 0.25 a week (no --runs); median actual $24.00 a run over 1 run; $26.00 a month
+exit=0
+
+$ books.py forecast BOOKS --month 2026-02 --as-of 2026-02-28 --runs 3=2
+Cash for 2026-02 (stage 1, from the ledger; agent runs add to it only through billed spend entries):
+  monthly equivalent (run-rate): $20.00 a month
+  renewals in the next 30 days (as of 2026-02-28):
+    none
+  billed agent-run spend entries sealed in 2026-02: 0 (from 2 runs)
+
+API-equivalent (stage 2, not cash, never added to the cash line):
+  no runs to price tier 1
+  tier 2: observed 0.25 a week (1 run in the 28 days to 2026-02-28), asked 0.25 a week (no --runs); median actual $12.00 a run over 1 run; $13.00 a month
+  tier 3: observed 0.25 a week (1 run in the 28 days to 2026-02-28), asked 2.25 a week (observed + 2); median actual $24.00 a run over 1 run; $234.00 a month
+exit=0
+
