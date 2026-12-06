@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "goal": "beau-help's catalog restates every skill's full description; an agent loading it should read a fraction of the text. Done when make check passes and catalog.md is under a third of its size.",
+  "changed": [
+    "kitgen writes one line per skill in beau-help's catalog.md: the skill's short: frontmatter field, else the first sentence of its description. Playbooks are listed by title and path; plugin descriptions are no longer repeated.",
+    "Nine long bstack skills gained a short: field. validate.py accepts short as a kit field.",
+    "beau-help's Overview step no longer tells the agent to rewrite each line in 15 words, since the catalog line is already short."
+  ],
+  "claims": [
+    {
+      "claim": "catalog.md went from 24789 to 7415 bytes (29.9%), under a third",
+      "verdict": "VERIFIED",
+      "check": "wc -c on the file at origin/main and on this branch",
+      "commit": "d1b539b",
+      "record": ".changes/2026-12-06-r69-short-catalog/evidence.txt",
+      "remaining": "Bytes, not tokens."
+    },
+    {
+      "claim": "make check fails when catalog.md is stale",
+      "verdict": "VERIFIED",
+      "check": "kitgen --check with origin/main's catalog.md restored exits 1 naming the file; tests/test_kitgen_catalog.py also fails main() --check on a stale catalog and asserts the file on disk equals the generated one",
+      "commit": "d1b539b",
+      "record": ".changes/2026-12-06-r69-short-catalog/evidence.txt",
+      "remaining": "Not replayed over older commits: the stale check is kitgen's existing one, unchanged."
+    },
+    {
+      "claim": "The generator cuts to the first sentence and honors short:",
+      "verdict": "VERIFIED",
+      "check": "tests/test_kitgen_catalog.py (5 tests) passes; make check, validate and versions pass",
+      "commit": "d1b539b",
+      "record": ".changes/2026-12-06-r69-short-catalog/evidence.txt",
+      "remaining": "The repo's full unit suite was left to CI."
+    }
+  ],
+  "next": [],
+  "release": {
+    "see": "changes.yaml bstack 0.70.2"
+  }
+}

@@ -1,0 +1,6 @@
+catalog.md bytes, origin/main:    24789
+catalog.md bytes, this branch:     7415
+--- kitgen --check with origin/main's catalog.md restored:
+kitgen: generated files are stale. Run `make gen` and commit:
+  plugins/bstack/skills/beau-help/references/catalog.md
+exit=1
