@@ -3,7 +3,7 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## bstack 0.70.1 (2026-12-06)
+## bstack 0.70.3 (2026-12-06)
 
 - beau-help lists cfo 0.8.0.
 
@@ -13,6 +13,30 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - With an `api_equivalent_cap` in `budgets.yaml`, `--ranges` also prints the chance a month's API-equivalent total passes the cap. `books.py check` accepts the key when it has `usd`, `status`, `proposed_on` and `basis`, like `monthly_envelope`, and names the fix when it does not.
 - `--ranges` prints one run's P90 for each tier, and estimate-run proposes a charter's `budget.usd` at it when the run is priced like the tier's past runs.
 - Try: `Run `books.py forecast <your books> --ranges` and read the `P50` and `P90` lines.`
+
+## architecture 0.7.2 (2026-12-06)
+
+- The `pins` sensor no longer reads a folder inside a clone that holds its own `.git`: another repo, a submodule or a worktree checked out there. Its manifests were counted as the clone's own, so a repo with worktrees inside it could read `unlocked` from files it does not track. The report counts them as `N nested repos or worktrees, not read`.
+- The `pins` sensor opens a risk only for a project whose state is `active`. A dormant or proposed project still gets its rows, and the risk opens on the first survey after it becomes active.
+
+## bstack 0.70.2 (2026-12-06)
+
+- beau-help lists architecture 0.7.2, whose pins sensor skips nested repos and worktrees.
+
+## cfo 0.7.1 (2026-12-06)
+
+- `books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.
+- cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books.
+- `books.py check --base REF` also fails a forbidden file name committed since REF and later renamed or deleted, because the name stays in history.
+
+## architecture 0.7.1 (2026-12-06)
+
+- `arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone.
+- `references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift.
+
+## bstack 0.70.1 (2026-12-06)
+
+- beau-help lists cfo 0.7.1 and architecture 0.7.1, whose check messages name the fix.
 
 ## bstack 0.70.0 (2026-12-06)
 

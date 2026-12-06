@@ -851,18 +851,28 @@ def _ledger_account_text(line: str) -> str | None:
     return ",".join(cells[:-1]) if len(cells) == len(SCHEMA) else None
 
 
+COMMITTED_FIX = "if it is already committed, tell the user, because history needs cleaning"
+
+
+def forbidden_fix(kind: str, rel: str) -> str:
+    fix = f"remove it from the file; {COMMITTED_FIX}"
+    if "account ID" in kind and rel == LEDGER:
+        fix += "; a 12-digit receipt or invoice number belongs in the evidence column, which this rule skips"
+    return fix
+
+
 def check_forbidden(books: Books) -> Iterator[Problem]:
     rows_by_line = {r.line: r for r in books.rows}
     for rel, text in books.texts.items():
         for kind in scan_line(rel):
-            yield Problem(rel, 1, f"forbidden content in file name: {kind}")
+            yield Problem(rel, 1, f"forbidden content in file name: {kind}; rename the file; {COMMITTED_FIX}")
         for n, line in enumerate(text.split("\n"), 1):
             account_text = None
             if rel == LEDGER and n in rows_by_line:
                 cells = rows_by_line[n].cells
                 account_text = ",".join(v for k, v in cells.items() if k != "evidence")
             for kind in scan_line(line, account_text, rel.startswith(HASH_DIR)):
-                yield Problem(rel, n, f"forbidden content: {kind}")
+                yield Problem(rel, n, f"forbidden content: {kind}; {forbidden_fix(kind, rel)}")
 
 
 def _base_problem(books: Books) -> Problem | None:
@@ -903,10 +913,11 @@ def check_append_only(books: Books) -> Iterator[Problem]:
             continue
         old, new = _lines(shown.stdout), _lines(data)
         for i, line in enumerate(old):
+            fix = f"restore the header as it is at {ref}" if i == 0 else f"restore the line as it is at {ref} and add an adjustment row instead"
             if i >= len(new):
-                yield Problem(rel, i + 1, f"removed since {ref}")
+                yield Problem(rel, i + 1, f"removed since {ref}: {fix}")
             elif new[i] != line:
-                yield Problem(rel, i + 1, f"changed since {ref}")
+                yield Problem(rel, i + 1, f"changed since {ref}: {fix}")
 
 
 _HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -933,7 +944,7 @@ def check_history(books: Books) -> Iterator[Problem]:
                 new_left -= 1
                 account_text = _ledger_account_text(raw[1:]) if path == LEDGER else None
                 for kind in scan_line(raw[1:], account_text, path.startswith(HASH_DIR)):
-                    yield Problem(path, new_line, f"forbidden content in commit {sha[:7]}: {kind}")
+                    yield Problem(path, new_line, f"forbidden content in commit {sha[:7]}: {kind}; history needs cleaning; tell the user, and push or merge nothing more until it is cleaned")
                 new_line += 1
                 continue
             if raw.startswith("-"):
@@ -955,6 +966,24 @@ def check_history(books: Books) -> Iterator[Problem]:
                 old_left = int(m.group(1)) if m.group(1) is not None else 1
                 new_line = int(m.group(2))
                 new_left = int(m.group(3)) if m.group(3) is not None else 1
+    yield from _history_names(books, ref)
+
+
+def _history_names(books: Books, ref: str) -> Iterator[Problem]:
+    log = _git(books.dir, "-c", "core.quotepath=off", "log", "--format=commit:%H", "--name-only", f"{ref}..HEAD", "--")
+    if log.returncode != 0:
+        yield Problem(LEDGER, 1, f"cannot scan history since {ref}: git log failed")
+        return
+    sha, seen = "", set(books.texts)
+    for name in log.stdout.decode("utf-8", "replace").split("\n"):
+        if name.startswith("commit:"):
+            sha = name[len("commit:"):]
+            continue
+        if not name or name in seen or _is_audit_session(name):
+            continue
+        seen.add(name)
+        for kind in scan_line(name, None, name.startswith(HASH_DIR)):
+            yield Problem(name, 1, f"forbidden content in a file name in commit {sha[:7]}: {kind}; history needs cleaning; tell the user, and push or merge nothing more until it is cleaned")
 
 
 QUESTIONS = "questions.md"
