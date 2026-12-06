@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## cfo 0.7.2 (2026-12-06)
+
+- cfo-brief has a one-line `short:` that says what the weekly routine does, so beau-help's catalog can match it to a request.
+
+## bstack 0.70.3 (2026-12-06)
+
+- beau-help loads a catalog with one short line per skill (a skill's `short:` field, at most 160 characters, else its description's first sentence), so asking what the kit can do reads under a third of the text it did. Playbooks are listed by title and path; to pick one, beau-help reads beau-mode's playbook index. Each skill's SKILL.md keeps its full description.
+
 ## architecture 0.7.2 (2026-12-06)
 
 - The `pins` sensor no longer reads a folder inside a clone that holds its own `.git`: another repo, a submodule or a worktree checked out there. Its manifests were counted as the clone's own, so a repo with worktrees inside it could read `unlocked` from files it does not track. The report counts them as `N nested repos or worktrees, not read`.
