@@ -2,16 +2,16 @@
   "version": 1,
   "goal": "beau-help's catalog restates every skill's full description; an agent loading it should read a fraction of the text. Done when make check passes and catalog.md is under a third of its size.",
   "changed": [
-    "kitgen writes one line per skill in beau-help's catalog.md: the skill's short: frontmatter field, else the first sentence of its description. Playbooks are listed by title and path; plugin descriptions are no longer repeated.",
-    "Nine long bstack skills gained a short: field. validate.py accepts short as a kit field.",
-    "beau-help's Overview step no longer tells the agent to rewrite each line in 15 words, since the catalog line is already short."
+    "kitgen writes one line per skill in beau-help's catalog.md: the skill's short: frontmatter field (at most 160 characters, enforced by validate.py), else the first sentence of its description, which no longer splits after e.g., i.e., vs. or Mr. Playbooks are listed by title and path; plugin descriptions are not repeated.",
+    "About 30 skills gained a short: field that names what the skill is for and its main triggers (qualitydirector's names slow or flaky tests). cfo-brief's is the only one outside bstack, so cfo is at 0.7.2.",
+    "beau-help's Overview step drops the rewrite-in-15-words rule, and its Find step reads beau-mode's playbook index, which keeps each playbook's when line."
   ],
   "claims": [
     {
-      "claim": "catalog.md went from 24789 to 7415 bytes (29.9%), under a third",
+      "claim": "catalog.md went from 24789 to 7309 bytes (29.5%), under a third",
       "verdict": "VERIFIED",
       "check": "wc -c on the file at origin/main and on this branch",
-      "commit": "d1b539b",
+      "commit": "2f858b8",
       "record": ".changes/2026-12-06-r69-short-catalog/evidence.txt",
       "remaining": "Bytes, not tokens."
     },
@@ -19,15 +19,15 @@
       "claim": "make check fails when catalog.md is stale",
       "verdict": "VERIFIED",
       "check": "kitgen --check with origin/main's catalog.md restored exits 1 naming the file; tests/test_kitgen_catalog.py also fails main() --check on a stale catalog and asserts the file on disk equals the generated one",
-      "commit": "d1b539b",
+      "commit": "2f858b8",
       "record": ".changes/2026-12-06-r69-short-catalog/evidence.txt",
       "remaining": "Not replayed over older commits: the stale check is kitgen's existing one, unchanged."
     },
     {
       "claim": "The generator cuts to the first sentence and honors short:",
       "verdict": "VERIFIED",
-      "check": "tests/test_kitgen_catalog.py (5 tests) passes; make check, validate and versions pass",
-      "commit": "d1b539b",
+      "check": "tests/test_kitgen_catalog.py (14 tests) passes: first sentence, abbreviations, short: honored, short: validation (list, number, empty, over 160 fail), qualitydirector's line contains flaky, every skill line has at least 6 words; make check, validate and versions pass",
+      "commit": "2f858b8",
       "record": ".changes/2026-12-06-r69-short-catalog/evidence.txt",
       "remaining": "The repo's full unit suite was left to CI."
     }
