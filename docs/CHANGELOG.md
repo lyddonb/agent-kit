@@ -3,6 +3,15 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## architecture 0.7.2 (2026-12-06)
+
+- The `pins` sensor no longer reads a folder inside a clone that holds its own `.git`: another repo, a submodule or a worktree checked out there. Its manifests were counted as the clone's own, so a repo with worktrees inside it could read `unlocked` from files it does not track. The report counts them as `N nested repos or worktrees, not read`.
+- The `pins` sensor opens a risk only for a project whose state is `active`. A dormant or proposed project still gets its rows, and the risk opens on the first survey after it becomes active.
+
+## bstack 0.70.2 (2026-12-06)
+
+- beau-help lists architecture 0.7.2, whose pins sensor skips nested repos and worktrees.
+
 ## cfo 0.7.1 (2026-12-06)
 
 - `books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.

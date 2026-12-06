@@ -320,6 +320,7 @@ class LeakGateTest(unittest.TestCase):
         marker = self.tmp / "gpg-ran"
         gpg = self.tmp / "gpg.sh"
         gpg.write_text("#!/bin/sh\ncase \"$*\" in *--verify*) touch " + str(marker) + ";; esac\n"
+                       "cat >/dev/null\n"
                        "echo >&2; echo '[GNUPG:] SIG_CREATED ' >&2\n"
                        "printf -- '-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n'\n")
         gpg.chmod(0o755)

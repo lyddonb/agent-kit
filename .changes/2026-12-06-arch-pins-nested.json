@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "goal": "Keep the architecture survey's pins sensor from counting another repo's manifests as a clone's own, and from opening risks for projects that are not active.",
+  "changed": [
+    "arch.py: the manifest walk skips a folder below the clone root that holds its own .git, and the report counts those folders without naming them.",
+    "arch.py: a pins risk opens only for a project whose state is active; its rows are written either way.",
+    "references/survey.md: the rule, and that the walk cannot see what git does not track.",
+    "architecture 0.7.2 and a bstack patch release."
+  ],
+  "claims": [
+    {
+      "claim": "A nested repo or a worktree inside a clone adds nothing to the clone's deps row, and the report counts it.",
+      "verdict": "VERIFIED",
+      "check": "the new test failed before the fix (manifests counted from the nested folders) and passes after; 264 tests pass across the survey, risk, register and context-audit suites",
+      "commit": "b388b96",
+      "record": ".changes/2026-12-06-arch-pins-nested/tests.txt",
+      "remaining": "An untracked manifest in a plain folder still counts: the walk does not read git's index."
+    },
+    {
+      "claim": "A dormant project with a floating action and an unlocked manifest gets both rows and no risk, and both risks open once it is active.",
+      "verdict": "VERIFIED",
+      "check": "the new test failed before the change (two risks opened) and passes after",
+      "commit": "a973fce",
+      "record": ".changes/2026-12-06-arch-pins-nested/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "On a real clone that holds worktrees of other repos, the deps row no longer reads unlocked from them.",
+      "verdict": "UNCHECKED",
+      "check": "the scan was run by hand on real clones before and after and the false reading went away; the output names private repos, so it is not kept here",
+      "commit": "b388b96",
+      "record": "",
+      "remaining": "The next real dry run, whose counts stay in the private books."
+    }
+  ],
+  "next": [
+    {
+      "item": "Turn liveness and pins on in the books",
+      "source": "ROADMAP.md R54, the third charter",
+      "why_now": "This was the one false reading the first real dry run showed.",
+      "impact": "The register's first pins risks are about each repo's own files."
+    }
+  ],
+  "release": {
+    "note": "The pins sensor skips a nested repo, submodule or worktree inside a clone, so it no longer reports another repo's manifests as the clone's own."
+  }
+}
