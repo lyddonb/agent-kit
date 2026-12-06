@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.4.0"
+short: "Run a repo's CI on this machine and post the local-ci commit status; when Actions can't start or minutes run out."
 ---
 
 # Local CI

@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack technical-writing @ 11713c6 (MIT, Lauren Tan)"
+short: "Technical-writing standard for docs, READMEs, RFCs, plans, PR descriptions and commit messages."
 ---
 
 

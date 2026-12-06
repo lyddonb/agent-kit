@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack architect @ 11713c6 (MIT, Lauren Tan)"
+short: "Design before code: sketch two structurally different shapes, pick one; for /architect and \"design this\"."
 ---
 
 # Architect

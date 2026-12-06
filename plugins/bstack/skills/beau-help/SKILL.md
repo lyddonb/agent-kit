@@ -1,6 +1,7 @@
 ---
 name: beau-help
 description: List what agent-kit and bstack can do (skills, playbooks, subagents) and how to call each one, or show what changed since you last looked. Use for /beau-help, "what can you do", "which skill should I use for X", "what's new", or "what changed in bstack".
+short: "List what the kit can do and how to call it, or what changed; \"what's new\"."
 ---
 
 # beau-help
@@ -25,7 +26,7 @@ Two jobs: show what the kit can do, and show what changed. Both read generated f
 
 ## Find
 
-Read `references/catalog.md` and pick the one to three skills or playbooks that fit the task. For each one, say why it fits and give the exact call. If beau-mode would route the task, say which playbook it would pick. If nothing fits, say so; don't stretch a skill to cover it.
+Read `references/catalog.md` and pick the one to three skills or playbooks that fit the task. For each one, say why it fits and give the exact call. If beau-mode would route the task, read the playbook index in `beau-mode/SKILL.md`, which keeps each playbook's "when" line, and say which playbook it would pick. If nothing fits, say so; don't stretch a skill to cover it.
 
 ## What's new
 

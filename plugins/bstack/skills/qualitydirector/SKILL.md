@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.13.0"
+short: "Test cost and catch rates: record test runs, find slow or flaky tests, weekly quality brief, leak-check, CI audit."
 ---
 
 # Quality Director

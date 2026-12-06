@@ -6,7 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack teach @ 11713c6 (MIT, Lauren Tan)"
-short: "Explain a body of work plainly, layered, by running how and why."
+short: "Explain a change or subsystem plainly and in layers, with diagrams; \"teach me this\"."
 ---
 
 # Teach

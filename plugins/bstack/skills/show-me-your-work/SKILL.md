@@ -6,7 +6,7 @@ metadata:
   author: lyddonb
   version: "0.2.0"
   upstream: "pstack show-me-your-work @ ccb5507 (MIT, Lauren Tan)"
-short: "Keep a tamper-evident decision trail for long, unattended or multi-phase work."
+short: "Keep a tamper-evident decision trail for long, unattended or overnight work."
 ---
 
 # Show me your work

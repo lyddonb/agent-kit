@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack maintain-verification-skill @ 11713c6 (MIT, Lauren Tan)"
+short: "Periodic audit that a project's verify skill and feature map still match the code."
 ---
 
 # Maintain a verification skill

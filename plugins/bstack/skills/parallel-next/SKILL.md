@@ -5,7 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
-short: "Find the next planned work that can run alongside sessions already in flight."
+short: "Find planned work that won't collide with sessions already in flight and start the ones you pick."
 ---
 
 # Parallel next

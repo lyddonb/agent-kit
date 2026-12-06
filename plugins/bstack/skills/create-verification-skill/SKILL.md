@@ -6,7 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack create-verification-skill @ 246bc50 (MIT, Lauren Tan)"
-short: "Generate a project-local verify-APP skill that drives the real app and captures evidence."
+short: "Generate a verify-APP skill that drives the real app like a user, for a repo with no scripted way to prove behavior."
 ---
 
 # Create a verification skill

@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "List what waits on you: human tasks, ledger gates, PRs to review, open questions."
 ---
 
 # Waiting on me

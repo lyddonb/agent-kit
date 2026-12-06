@@ -6,7 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack create-formal-verification-skill @ 246bc50 (MIT, Lauren Tan)"
-short: "Generate a project-local skill that formally verifies the code where a bug costs most."
+short: "Generate a verify-AREA skill that model-checks or proves races, retries and invariants where bugs cost most."
 ---
 
 # Create a formal verification skill

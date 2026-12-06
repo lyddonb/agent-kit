@@ -118,11 +118,15 @@ def skill_description(pdir: Path, skill: str) -> str:
 
 
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z`\"'(])")
+ABBREVIATION_END = re.compile(r"(?:\b(?:e\.g|i\.e|etc|vs|cf|Mr|Mrs|Ms|Dr|St|No)\.)$", re.I)
 
 
 def first_sentence(text: str) -> str:
     text = " ".join(str(text).split())
-    return SENTENCE_END.split(text, 1)[0]
+    for m in SENTENCE_END.finditer(text):
+        if not ABBREVIATION_END.search(text[:m.start()]):
+            return text[:m.start()]
+    return text
 
 
 def skill_short(pdir: Path, skill: str) -> str:

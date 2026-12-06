@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Weekly CFO routine: collect receipts, check spend against budget, find waste and renewals, write a brief."
 ---
 
 # CFO brief

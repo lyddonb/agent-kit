@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Find a bug's root cause from facts with a case file and an adversarial reviewer; for hard or stuck bugs."
 ---
 
 # Root cause
