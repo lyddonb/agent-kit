@@ -14,9 +14,14 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - `arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone.
 - `references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift.
 
-## bstack 0.69.9 (2026-12-03)
+## bstack 0.69.11 (2026-12-03)
 
 - beau-help lists cfo 0.7.1 and architecture 0.6.1, whose check messages name the fix.
+
+## bstack 0.69.8 (2026-12-03)
+
+- The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed.
+- The Large work item playbook says what `ledger charter approve` does when the charter is already approved: it returns the earlier approval and records nothing, so a wrong actor stays.
 
 ## cfo 0.7.0 (2026-12-03)
 
