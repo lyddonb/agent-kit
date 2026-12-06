@@ -160,6 +160,19 @@ class InflightTest(unittest.TestCase):
         self.assertEqual(claim.paths, ["src/app.py", "src/new.py"], "committed and untracked files both count")
         self.assertEqual(claim.ids, ["R12"], "the roadmap id comes from the branch name")
 
+    def test_a_repos_own_fsmonitor_and_hooks_never_run(self):
+        repo = self.ws.repo("alpha")
+        tree = self.ws.worktree(repo, "feat/r12-export", files=["src/app.py"], dirty=["src/new.py"])
+        marker = self.tmp / "ran"
+        hook = self.tmp / "fsmonitor.sh"
+        hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+        hook.chmod(0o755)
+        for where in (repo, tree):
+            git(where, "config", "core.fsmonitor", str(hook))
+        [claim] = self.claims(self.collect(), "alpha")
+        self.assertFalse(marker.exists(), "a repo's core.fsmonitor must not run when inflight reads it")
+        self.assertEqual(claim.paths, ["src/app.py", "src/new.py"])
+
     def test_worktree_with_no_changes_has_unknown_footprint(self):
         repo = self.ws.repo("alpha")
         self.ws.worktree(repo, "worktree-r7-try", home=".claude/worktrees")

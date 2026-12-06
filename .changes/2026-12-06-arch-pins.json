@@ -6,7 +6,7 @@
     "arch.py: floating opens a floating-action risk and unlocked an unlocked-deps risk, one per project, only when the rubric has that failure mode.",
     "arch.py: the walk opens folders and files by descriptor with no symlink followed, and keeps to three folders deep, 200 files and 5,000 folder entries per clone.",
     "references/survey.md and SKILL.md: the rows, the read rules, the branch rule and what the line scan cannot see.",
-    "architecture 0.7.0, bstack 0.69.11, and R54's status line."
+    "architecture 0.7.0, bstack 0.69.12, and R54's status line."
   ],
   "claims": [
     {
