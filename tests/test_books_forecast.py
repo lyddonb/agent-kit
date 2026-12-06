@@ -64,7 +64,7 @@ def keys(node):
             yield from keys(v)
 
 
-class ForecastTest(unittest.TestCase):
+class BooksCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -80,6 +80,8 @@ class ForecastTest(unittest.TestCase):
     def tier(self, data, n):
         return data["api_equivalent"]["tiers"][n - 1]
 
+
+class ForecastTest(BooksCase):
     def test_cash_line_equals_summary_monthly_equivalent(self):
         loaded = books.load(self.dir)
         summary = books.summarize(loaded, "2026-02", books.date.fromisoformat(AS_OF))
@@ -160,6 +162,126 @@ class ForecastTest(unittest.TestCase):
         code, out = forecast(self.dir)
         self.assertEqual(code, 1)
         self.assertIn("no forecast from unchecked books", out)
+
+
+TIER1 = [{"run_id": f"2026-01-{n:02d}-tier1-{n}", "sealed_date": f"2026-01-{n:02d}", "tier": "1",
+          "actual_usd": f"{n * 10}.00"} for n in range(1, 11)]
+CAP = "api_equivalent_cap:\n  usd: {usd}\n  status: proposed\n  proposed_on: 2026-02-01\n  basis: Invented.\n"
+
+
+class RangesTest(BooksCase):
+    def setUp(self):
+        super().setUp()
+        in_window = [{**r, "sealed_date": f"2026-02-{int(r['sealed_date'][-2:]) + 10}"} if i < 4 else r
+                     for i, r in enumerate(TIER1)]
+        self.set_runs(*in_window)
+
+    def set_runs(self, *tier1):
+        (self.dir / books.RUNS).write_text(FIXTURE_RUNS + runs(*tier1).split("\n", 1)[1])
+
+    def set_cap(self, usd):
+        path = self.dir / "budgets.yaml"
+        path.write_text(path.read_text() + CAP.format(usd=usd))
+
+    def test_same_seed_gives_the_same_figures(self):
+        self.assertEqual(self.data("--ranges"), self.data("--ranges", "--seed", "0"))
+        self.assertEqual(self.data("--ranges", "--seed", "7"), self.data("--ranges", "--seed", "7"))
+
+    def test_p50_is_not_above_p90(self):
+        for seed in ("0", "1", "2"):
+            g = self.tier(self.data("--ranges", "--seed", seed), 1)["range"]
+            self.assertLessEqual(books.Decimal(g["p50"]), books.Decimal(g["p90"]), seed)
+
+    def test_a_whole_number_of_runs_of_one_price_has_no_spread(self):
+        self.set_runs(*[{**r, "actual_usd": "10.00"} for r in TIER1])
+        g = self.tier(self.data("--ranges", "--runs", "1=3"), 1)["range"]
+        self.assertEqual((g["p50"], g["p90"]), ("130.00", "130.00"), "3 a week is 13 runs a month at $10 each")
+
+    def test_a_fraction_of_a_run_is_drawn_as_a_chance_of_one_more(self):
+        self.set_runs(*[{**r, "actual_usd": "10.00"} for r in TIER1])
+        g = self.tier(self.data("--ranges", "--runs", "1=1.2"), 1)["range"]
+        self.assertEqual((g["p50"], g["p90"]), ("50.00", "60.00"), "5.2 runs a month draws 6 runs a fifth of the time")
+
+    def test_draws_sum_exact_amounts_and_round_once(self):
+        self.set_runs(*[{**r, "actual_usd": "0.005"} for r in TIER1])
+        g = self.tier(self.data("--ranges", "--runs", "1=3"), 1)["range"]
+        self.assertEqual((g["p50"], g["p90"]), ("0.07", "0.07"), "13 runs of $0.005 are $0.065, rounded once")
+
+    def test_per_run_p90_is_the_nearest_rank(self):
+        g = self.tier(self.data("--ranges"), 1)["range"]
+        self.assertEqual((g["per_run_p90"], g["per_run_p90_rank"]), ("90.00", 9))
+        _, text = forecast(self.dir, "--ranges")
+        self.assertIn("one run's P90 $90.00 (9th of 10 runs)", text)
+
+    def test_runs_flag_moves_the_range(self):
+        base = self.tier(self.data("--ranges"), 1)["range"]
+        more = self.tier(self.data("--ranges", "--runs", "1=2"), 1)["range"]
+        self.assertGreater(books.Decimal(more["p50"]), books.Decimal(base["p90"]))
+
+    def test_tier_under_ten_runs_keeps_its_point_figure(self):
+        data = self.data("--ranges")
+        self.assertIsNone(self.tier(data, 3)["range"])
+        self.assertEqual(self.tier(data, 3)["monthly"], "130.00")
+        _, text = forecast(self.dir, "--ranges")
+        self.assertIn("tier 3: no range, 4 runs priced of the 10 needed; point figure $130.00 a month", text)
+        self.assertIn("tier 2: no range, 1 run priced of the 10 needed", text)
+        self.assertRegex(text, r"tier 1: P50 \$[0-9.]+, P90 \$[0-9.]+ per month \(10,000 draws, seed 0\)")
+
+    def test_chance_over_the_cap(self):
+        point = books.Decimal(self.data("--ranges")["api_equivalent"]["ranges"]["point_added_usd"])
+        self.assertEqual(point, books.Decimal("130.00") + books.Decimal("27.08"), "tiers 3 and 2 add their point figures")
+        for usd, want in (("1", "100.0"), ("100000", "0.0")):
+            with self.subTest(usd=usd):
+                self.setUp()
+                self.set_cap(usd)
+                cap = self.data("--ranges")["api_equivalent"]["ranges"]["cap"]
+                self.assertEqual((cap["usd"], cap["status"], cap["chance_over_pct"]),
+                                 (books._m(books.Decimal(usd)), "proposed", want))
+        self.setUp()
+        g = self.tier(self.data("--ranges"), 1)["range"]
+        self.set_cap(books.Decimal(g["p50"]) + point)
+        pct = books.Decimal(self.data("--ranges")["api_equivalent"]["ranges"]["cap"]["chance_over_pct"])
+        self.assertTrue(40 <= pct <= 50, f"a cap at P50 plus the point figures is passed at most half the time, got {pct}")
+        _, text = forecast(self.dir, "--ranges")
+        self.assertIn(f"chance over the ${books._m(books.Decimal(g['p50']) + point)} API-equivalent cap (proposed): {pct}%", text)
+
+    def test_tiers_are_drawn_independently(self):
+        coin = [{**r, "actual_usd": "0.00" if i % 2 else "100.00"} for i, r in enumerate(TIER1)]
+        tier2 = [{**r, "run_id": r["run_id"].replace("tier1", "tier2"), "tier": "2"} for r in coin]
+        (self.dir / books.RUNS).write_text(runs(*coin, *tier2))
+        self.set_cap(1300)
+        cap = self.data("--ranges", "--runs", "1=3", "--runs", "2=3")["api_equivalent"]["ranges"]["cap"]
+        pct = books.Decimal(cap["chance_over_pct"])
+        self.assertTrue(39 <= pct <= 46, "26 independent $0-or-$100 runs pass $1,300 about 42% of the time;"
+                                         f" draws paired between tiers would pass it 50% of the time, got {pct}")
+
+    def test_no_cap_gives_no_chance_figure(self):
+        self.assertIsNone(self.data("--ranges")["api_equivalent"]["ranges"]["cap"])
+        _, text = forecast(self.dir, "--ranges")
+        self.assertIn("chance over the cap: no api_equivalent_cap in budgets.yaml, so none computed", text)
+        self.assertNotIn("%", text)
+
+    def test_no_tier_with_a_range_gives_no_chance_figure(self):
+        (self.dir / books.RUNS).write_text(FIXTURE_RUNS)
+        self.set_cap(100)
+        self.assertIsNone(self.data("--ranges")["api_equivalent"]["ranges"]["cap"]["chance_over_pct"])
+
+    def test_ranges_add_keys_and_change_nothing_else(self):
+        plain, ranged = self.data(), self.data("--ranges")
+        self.assertEqual(list(ranged["api_equivalent"]), ["tiers", "ranges"])
+        self.assertEqual(list(ranged["api_equivalent"]["ranges"]),
+                         ["draws", "seed", "min_runs", "point_added_usd", "cap"])
+        for p, r in zip(plain["api_equivalent"]["tiers"], ranged["api_equivalent"]["tiers"]):
+            self.assertEqual({k: v for k, v in r.items() if k != "range"}, p)
+        self.assertEqual(plain["cash"], ranged["cash"])
+        self.assertEqual(forecast(self.dir)[1], forecast(self.dir, "--ranges")[1].split("\n\nAPI-equivalent ranges")[0] + "\n")
+
+    def test_a_rate_past_the_draw_limit_is_refused(self):
+        self.assertEqual(forecast(self.dir, "--ranges", "--runs", "1=100000")[0], 2)
+        self.assertEqual(forecast(self.dir, "--runs", "1=100000")[0], 0, "without --ranges the point figure still prints")
+
+    def test_seed_needs_ranges(self):
+        self.assertEqual(forecast(self.dir, "--seed", "1")[0], 2)
 
 
 if __name__ == "__main__":

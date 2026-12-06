@@ -1,0 +1,4 @@
+# cd tests && uv run --no-project --python 3.12 python -m unittest test_books test_books_forecast test_books_history test_books_runs (commit dd30f60)
+Ran 192 tests in 248.788s
+
+OK (skipped=1)

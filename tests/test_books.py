@@ -171,6 +171,42 @@ class YamlFileTest(Case):
         self.assertFlags(books.LEDGER, line, "project 'nope'")
 
 
+class ApiEquivalentCapTest(Case):
+    GOOD = {"usd": "400", "status": "confirmed", "proposed_on": "2026-02-01", "confirmed_on": "2026-02-02",
+            "basis": "Invented."}
+
+    def write_cap(self, cap):
+        body = "".join(f"  {k}: {v}\n" for k, v in cap.items())
+        original = (FIXTURE / "budgets.yaml").read_text()
+        self.write("budgets.yaml", original + ("api_equivalent_cap:\n" + body if cap else "api_equivalent_cap: 400\n"))
+
+    def test_the_key_is_optional(self):
+        self.assertClean()
+
+    def test_a_cap_shaped_like_the_envelope_passes(self):
+        self.write_cap(self.GOOD)
+        self.assertClean()
+        cap = {k: v for k, v in self.GOOD.items() if k != "confirmed_on"}
+        self.write_cap({**cap, "status": "proposed", "usd": "350.50"})
+        self.assertClean()
+
+    def test_a_malformed_cap_names_the_fix(self):
+        cases = [({}, "must be a mapping with usd, status, proposed_on and basis"),
+                 ({**self.GOOD, "usd": "0"}, "'usd' must be a dollar amount above 0"),
+                 ({**self.GOOD, "usd": "lots"}, "'usd' must be a dollar amount above 0"),
+                 ({**self.GOOD, "usd": "1e309"}, "'usd' must be a dollar amount above 0"),
+                 ({**self.GOOD, "usd": "1e27"}, "'usd' must be a dollar amount above 0"),
+                 ({**self.GOOD, "usd": "0.001"}, "'usd' must be a dollar amount above 0 and under 1,000,000,000, in whole cents"),
+                 ({**self.GOOD, "status": "maybe"}, "'status' must be proposed or confirmed"),
+                 ({k: v for k, v in self.GOOD.items() if k != "proposed_on"}, "'proposed_on' must be a YYYY-MM-DD date"),
+                 ({**self.GOOD, "confirmed_on": "soon"}, "'confirmed_on' must be a YYYY-MM-DD date"),
+                 ({k: v for k, v in self.GOOD.items() if k != "basis"}, "'basis' must say where the figure came from")]
+        for cap, message in cases:
+            with self.subTest(message):
+                self.write_cap(cap)
+                self.assertFlags("budgets.yaml", 1, f"api_equivalent_cap: {message}")
+
+
 class YamlReaderTest(unittest.TestCase):
     def test_subset(self):
         doc = books.parse_yaml(

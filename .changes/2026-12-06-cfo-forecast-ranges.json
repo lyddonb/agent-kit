@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "goal": "The CFO gives a P50 and a P90 for a month of agent runs per rigor tier once the tier has ten priced runs, and the chance a month passes an API-equivalent cap, so budgets rest on past run costs instead of a flat 50% margin (the CFO books' roadmap P4.4).",
+  "changed": [
+    "books.py forecast --ranges [--seed N] draws 10,000 months per tier with ten or more priced runs: the asked rate times 52/12 runs a month (the fraction is the chance of one more run), each run a past actual picked with replacement. It prints P50 and P90 per month and one run's nearest-rank P90. Tiers under ten runs keep their point figure. Without --ranges the output is unchanged.",
+    "With an api_equivalent_cap in budgets.yaml, --ranges prints the chance a month's API-equivalent total passes it. check validates the optional key: usd above 0 and under 1,000,000,000 in whole cents, status proposed or confirmed, a proposed_on date, a basis.",
+    "estimate-run step 6 sets a charter's budget.usd at one run's P90 when the run is priced like the tier's past runs, and otherwise keeps the high figure. The plan named the tier's P90, but that figure is per month.",
+    "Interrogate (opus, sonnet, gpt-5.6 through cursor-agent) found sub-cent rounding in the draws, a cap check that let through values forecast could not print, and no bound on the draw count. All three are fixed in dd30f60 with tests."
+  ],
+  "claims": [
+    {
+      "claim": "forecast --ranges prints P50, P90, one run's P90 and the chance over a cap on made-up books, and the same seed gives the same figures.",
+      "verdict": "VERIFIED",
+      "check": "books.py forecast on tests/fixtures/books with the made-up runs in tests/test_books_forecast.py, --ranges and --ranges --seed 1 with a made-up $400 cap",
+      "commit": "dd30f60",
+      "record": ".changes/2026-12-06-cfo-forecast-ranges/fixture-run.txt",
+      "remaining": "The four live lanes and the perf probe ran on a fresh clone of the owner's private books at this commit: output without --ranges was byte-identical to main, two seed 0 runs were identical, seed 1's P50 was within the plan's 5% of seed 0's, P50 was within the plan's 15% of the rate times the median actual, a cap at half P50 gave 100% and at twice P90 gave 0%, and --ranges ran as fast as main's forecast. That evidence stays private."
+    },
+    {
+      "claim": "The books tests pass, including the new range and cap tests.",
+      "verdict": "VERIFIED",
+      "check": "python -m unittest test_books test_books_forecast test_books_history test_books_runs from tests/",
+      "commit": "dd30f60",
+      "record": ".changes/2026-12-06-cfo-forecast-ranges/tests.txt",
+      "remaining": "The rest of the suite runs in this pull request's CI. make gen check validate passed locally."
+    },
+    {
+      "claim": "estimate-run step 6 gives a sensible budget when an agent follows it.",
+      "verdict": "UNCHECKED",
+      "check": "none: no fresh session has followed the changed step",
+      "commit": "dd30f60",
+      "record": "",
+      "remaining": "Run a fresh session through estimate-run against books with a calibrated tier before relying on the budget it proposes."
+    }
+  ],
+  "next": [
+    {
+      "item": "P4.4b: put the ranges in the weekly brief",
+      "source": "CFO books roadmap P4.4, phase 4 plan P4.4b",
+      "why_now": "It depends only on this PR merging, and on the books bumping their checker pin to read api_equivalent_cap",
+      "impact": "The weekly brief shows each calibrated tier's P50 and P90 and the chance a month passes the cap"
+    }
+  ],
+  "release": {
+    "see": "changes.yaml cfo 0.9.0"
+  }
+}

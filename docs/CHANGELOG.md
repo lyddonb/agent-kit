@@ -3,6 +3,17 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.71.1 (2026-12-06)
+
+- beau-help lists cfo 0.9.0.
+
+## cfo 0.9.0 (2026-12-06)
+
+- `books.py forecast --ranges` gives each tier with ten or more priced runs a P50 and a P90 per month, from 10,000 draws that resample the tier's past run costs at its runs-a-week rate. `--seed N` fixes the draws, so the same books give the same figures. A tier with fewer runs keeps its point figure and says how many it has.
+- With an `api_equivalent_cap` in `budgets.yaml`, `--ranges` also prints the chance a month's API-equivalent total passes the cap. `books.py check` accepts the key when it has `usd`, `status`, `proposed_on` and `basis`, like `monthly_envelope`, and names the fix when it does not.
+- `--ranges` prints one run's P90 for each tier, and estimate-run proposes a charter's `budget.usd` at it when the run is priced like the tier's past runs.
+- Try: `Run `books.py forecast <your books> --ranges` and read the `P50` and `P90` lines.`
+
 ## bstack 0.71.0 (2026-12-06)
 
 - `quality.py brief-check BRIEF` fails a weekly brief that has a number its embedded `summary.json` does not hold, or more than three proposals. The weekly-brief reference runs it in place of the hand audit it had.
