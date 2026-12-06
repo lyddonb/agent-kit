@@ -33,6 +33,7 @@ import csv
 import io
 import json
 import os
+import random
 import re
 import shutil
 import statistics
@@ -729,6 +730,29 @@ def check_yaml(books: Books) -> Iterator[Problem]:
             paths = entry.get("paths") if isinstance(entry, dict) else None
             if paths is not None and not (isinstance(paths, list) and all(isinstance(p, str) and p for p in paths)):
                 yield Problem("projects.yaml", 1, f"project '{name}': 'paths' must be a list of directory paths")
+    doc = books.yaml.get("budgets.yaml")
+    if isinstance(doc, dict) and "api_equivalent_cap" in doc:
+        for message in _cap_problems(doc["api_equivalent_cap"]):
+            yield Problem("budgets.yaml", 1, f"api_equivalent_cap: {message}")
+
+
+CAP_STATUSES = ("proposed", "confirmed")
+
+
+def _cap_problems(cap: Any) -> Iterator[str]:
+    if not isinstance(cap, dict):
+        yield "must be a mapping with usd, status, proposed_on and basis, like monthly_envelope"
+        return
+    usd = _yaml_decimal(cap.get("usd"))
+    if usd is None or usd <= 0:
+        yield "'usd' must be a dollar amount above 0, like 400"
+    if cap.get("status") not in CAP_STATUSES:
+        yield f"'status' must be {' or '.join(CAP_STATUSES)}"
+    for key in ("proposed_on", "confirmed_on"):
+        if (key in cap or key == "proposed_on") and not _is_date(str(cap.get(key))):
+            yield f"'{key}' must be a YYYY-MM-DD date"
+    if not (isinstance(cap.get("basis"), str) and cap["basis"].strip()):
+        yield "'basis' must say where the figure came from"
 
 
 def _luhn(digits: str) -> bool:
@@ -1585,19 +1609,21 @@ def _rate(d: Decimal) -> str:
     return format(d.normalize(), "f")
 
 
-def forecast(books: Books, month: str, as_of: date, extra: dict[int, Decimal]) -> dict[str, Any]:
+def forecast(books: Books, month: str, as_of: date, extra: dict[int, Decimal], seed: int | None = None) -> dict[str, Any]:
     first, _ = _month_bounds(month)
     records = run_records(books)
     in_month = [r for r in records if r.sealed_date.startswith(month)]
     renewals, _ = _renewals(books, as_of)
     window_start = as_of - timedelta(days=FORECAST_WINDOW_DAYS)
     tiers: list[dict[str, Any]] = []
+    samples: dict[int, list[Decimal]] = {}
     for tier in FORECAST_TIERS:
         mine = [r for r in records if r.tier == tier]
         recent = [r for r in mine if window_start < date.fromisoformat(r.sealed_date) <= as_of]
         priced = [r.actual_usd for r in mine if r.actual_usd is not None]
         observed = Decimal(len(recent)) / WEEKS_IN_WINDOW
         asked = observed + extra.get(tier, Decimal(0))
+        samples[tier] = sorted(priced)
         median = statistics.median(priced) if priced else None
         tiers.append({
             "tier": tier, "runs_in_window": len(recent), "observed_per_week": _rate(observed),
@@ -1606,6 +1632,9 @@ def forecast(books: Books, month: str, as_of: date, extra: dict[int, Decimal]) -
             "median_actual": None if median is None else _m(median),
             "monthly": None if median is None else _m(asked * median * WEEKS_PER_MONTH),
         })
+    api_equivalent: dict[str, Any] = {"tiers": tiers}
+    if seed is not None:
+        api_equivalent["ranges"] = _ranges(books, tiers, samples, seed)
     return {
         "month": month, "as_of": as_of.isoformat(), "currency": "USD",
         "window_days": FORECAST_WINDOW_DAYS,
@@ -1613,8 +1642,67 @@ def forecast(books: Books, month: str, as_of: date, extra: dict[int, Decimal]) -
                  "renewals": renewals,
                  "runs_sealed_in_month": len(in_month),
                  "billed_entries": sum(r.spend_entries - r.estimated_entries for r in in_month)},
-        "api_equivalent": {"tiers": tiers},
+        "api_equivalent": api_equivalent,
     }
+
+
+RANGE_MIN_RUNS = 10
+RANGE_DRAWS = 10000
+RANGE_SEED = 0
+
+
+def _nearest_rank(ordered: list[Any], pct: int) -> tuple[Any, int]:
+    rank = (pct * len(ordered) + 99) // 100
+    return ordered[rank - 1], rank
+
+
+def _cents(d: Decimal) -> int:
+    return int(_q(d) * 100)
+
+
+def _month_draw(rng: random.Random, cents: list[int], runs_a_month: Decimal) -> int:
+    whole = int(runs_a_month)
+    count = whole + (rng.random() < float(runs_a_month - whole))
+    return sum(rng.choices(cents, k=count))
+
+
+def _api_cap(books: Books) -> dict[str, Any] | None:
+    budgets = books.yaml.get("budgets.yaml")
+    cap = budgets.get("api_equivalent_cap") if isinstance(budgets, dict) else None
+    usd = _yaml_decimal(cap.get("usd")) if isinstance(cap, dict) else None
+    return None if usd is None else {"usd": usd, "status": cap.get("status")}
+
+
+def _ranges(books: Books, tiers: list[dict[str, Any]], samples: dict[int, list[Decimal]], seed: int) -> dict[str, Any]:
+    rng = random.Random(seed)
+    totals = [0] * RANGE_DRAWS
+    calibrated, point = 0, Decimal(0)
+    for t in tiers:
+        sample = samples[t["tier"]]
+        if len(sample) < RANGE_MIN_RUNS:
+            t["range"] = None
+            if t["monthly"] is not None:
+                point += Decimal(t["monthly"])
+            continue
+        calibrated += 1
+        runs_a_month = Decimal(t["asked_per_week"]) * WEEKS_PER_MONTH
+        cents = [_cents(d) for d in sample]
+        draws = [_month_draw(rng, cents, runs_a_month) for _ in range(RANGE_DRAWS)]
+        totals = [a + b for a, b in zip(totals, draws)]
+        draws.sort()
+        per_run_p90, rank = _nearest_rank(sample, 90)
+        t["range"] = {"p50": _m(Decimal(_nearest_rank(draws, 50)[0]) / 100), "p90": _m(Decimal(_nearest_rank(draws, 90)[0]) / 100),
+                      "per_run_p90": _m(per_run_p90), "per_run_p90_rank": rank}
+    cap = _api_cap(books)
+    out: dict[str, Any] = {"draws": RANGE_DRAWS, "seed": seed, "min_runs": RANGE_MIN_RUNS,
+                           "point_added_usd": _m(point), "cap": None}
+    if cap is not None:
+        over = None
+        if calibrated:
+            hits = sum(1 for total in totals if Decimal(total) / 100 + point > cap["usd"])
+            over = str((Decimal(hits) * 100 / RANGE_DRAWS).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+        out["cap"] = {"usd": _m(cap["usd"]), "status": cap["status"], "chance_over_pct": over}
+    return out
 
 
 def _runs(n: int) -> str:
@@ -1645,7 +1733,39 @@ def render_forecast(f: dict[str, Any]) -> str:
                    f" ({_runs(t['runs_in_window'])} in the {f['window_days']} days to {f['as_of']}), {asked};"
                    f" median actual ${t['median_actual']} a run over {_runs(t['runs_priced'])};"
                    f" ${t['monthly']} a month")
+    if "ranges" in f["api_equivalent"]:
+        out.extend(render_ranges(f["api_equivalent"]))
     return "\n".join(out)
+
+
+def render_ranges(api: dict[str, Any]) -> list[str]:
+    r = api["ranges"]
+    how = f"{r['draws']:,} draws, seed {r['seed']}"
+    out = ["", f"API-equivalent ranges (resampled from each tier's priced runs; a tier needs {r['min_runs']}):"]
+    for t in api["tiers"]:
+        g = t["range"]
+        if g is not None:
+            out.append(f"  tier {t['tier']}: P50 ${g['p50']}, P90 ${g['p90']} per month ({how});"
+                       f" one run's P90 ${g['per_run_p90']} ({_ordinal(g['per_run_p90_rank'])} of {_runs(t['runs_priced'])})")
+        elif t["monthly"] is None:
+            out.append(f"  tier {t['tier']}: no range, no runs to price")
+        else:
+            out.append(f"  tier {t['tier']}: no range, {_runs(t['runs_priced'])} priced of the {r['min_runs']} needed;"
+                       f" point figure ${t['monthly']} a month")
+    cap = r["cap"]
+    if cap is None:
+        out.append("  chance over the cap: no api_equivalent_cap in budgets.yaml, so none computed")
+    elif cap["chance_over_pct"] is None:
+        out.append(f"  chance over the ${cap['usd']} API-equivalent cap ({cap['status']}): none, no tier has a range")
+    else:
+        added = "" if r["point_added_usd"] == "0.00" else f" (tiers without a range add their point figures, ${r['point_added_usd']}, to every draw)"
+        out.append(f"  chance over the ${cap['usd']} API-equivalent cap ({cap['status']}): {cap['chance_over_pct']}%{added}")
+    return out
+
+
+def _ordinal(n: int) -> str:
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
 
 
 def _tier_rate(text: str) -> tuple[int, Decimal]:
@@ -1662,11 +1782,15 @@ def cmd_forecast(args: argparse.Namespace) -> int:
             print(f"books.py: --runs names tier {tier} twice", file=sys.stderr)
             return 2
         extra[tier] = rate
+    if args.seed is not None and not args.ranges:
+        print("books.py: --seed needs --ranges", file=sys.stderr)
+        return 2
     opened = _open_books(args)
     if isinstance(opened, int):
         return opened
     books, month, as_of = opened
-    result = forecast(books, month, as_of, extra)
+    seed = None if not args.ranges else RANGE_SEED if args.seed is None else args.seed
+    result = forecast(books, month, as_of, extra, seed)
     print(json.dumps(result, indent=2) if args.json else render_forecast(result))
     return 0
 
@@ -2476,6 +2600,9 @@ def main(argv: list[str] | None = None) -> int:
     fc.add_argument("--as-of", metavar="YYYY-MM-DD", help="today by default; ends the 28-day window and sets the renewals window")
     fc.add_argument("--runs", action="append", type=_tier_rate, metavar="TIER=PER_WEEK",
                     help="add this many runs a week to the tier's observed rate (repeatable, one per tier)")
+    fc.add_argument("--ranges", action="store_true",
+                    help=f"add P50 and P90 per month for each tier with {RANGE_MIN_RUNS} or more priced runs, and the chance over api_equivalent_cap")
+    fc.add_argument("--seed", type=int, metavar="N", help=f"seed for --ranges' draws ({RANGE_SEED} by default)")
     fc.add_argument("--json", action="store_true")
     fc.set_defaults(func=cmd_forecast)
     cc = sub.add_parser("claude-code", help="price local Claude Code usage at API rates, one row per project per ISO week")

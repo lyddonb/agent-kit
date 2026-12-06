@@ -104,13 +104,15 @@ runs: count, actual_total, compared{runs, estimate, actual},
 ## Forecast from drivers
 
 ```sh
-uv run --python 3.12 <skill dir>/scripts/books.py forecast BOOKS_DIR [--month YYYY-MM] [--as-of YYYY-MM-DD] [--runs TIER=PER_WEEK ...] [--json]
+uv run --python 3.12 <skill dir>/scripts/books.py forecast BOOKS_DIR [--month YYYY-MM] [--as-of YYYY-MM-DD] [--runs TIER=PER_WEEK ...] [--ranges [--seed N]] [--json]
 ```
 
 Answers "what does adding two tier 3 runs a week cost?" from drivers. It runs the same checks as `summary` first. `--as-of` defaults to today and `--month` to the month of `--as-of`. Output has two parts that are never summed, and no key or line adds them:
 - **Cash** is stage 1: the month's `monthly_equivalent` and the renewals due, computed as `summary` does. Agent runs add cash only through billed spend entries (`spend_entries` minus `estimated_entries` over the runs sealed in the month); `billed_entries` says how many it found.
 - **API-equivalent**, one line per tier 1 to 3: observed runs a week (runs of the tier whose `sealed_date` is in the 28 days ending at `--as-of`, divided by 4), the asked rate, the median adjusted actual per run over every run of the tier, and `monthly` = asked rate x median x 52 / 12. A tier with no priced runs prints `no runs to price tier N` and has `null` figures.
 - `--runs TIER=PER_WEEK` adds that many runs a week to the tier's observed rate (`--runs 3=2` is two more tier 3 runs a week). The output shows the observed and asked rates side by side. One flag per tier.
+- `--ranges` adds stage 3, still API-equivalent. A tier with 10 or more priced runs gets a P50 and a P90 per month from 10,000 draws. Each draw takes the asked rate times 52 / 12 as runs a month (the fraction is the chance of one more run), and picks that many actuals at random, with replacement, from the tier's priced runs. P50 and P90 are the 5,000th and 9,000th of the sorted draws. A sum of runs centres on the mean actual, so P50 sits above the point `monthly` figure when a few runs cost far more than the median. The tier also gets one run's P90: the nearest-rank 90th percentile of its priced actuals (the 9th of 10 runs), printed with its rank. A tier under 10 priced runs gets no range and keeps its point figure. `--seed N` fixes the draws (0 by default), so the same books and seed give the same figures.
+- With `--ranges` and an `api_equivalent_cap` in `budgets.yaml`, the output adds the chance a month's API-equivalent total passes the cap: the share of draws whose sum over the tiers with a range, plus the point figures of the tiers without one, is above `api_equivalent_cap.usd`. Tiers are drawn independently. Without the key, or when no tier has a range, it prints no chance figure and says why.
 
 `--json` money values are strings with two decimals; rates are plain decimals. Keys:
 
@@ -119,7 +121,14 @@ month, as_of, currency, window_days
 cash: monthly_equivalent, renewals[{vendor, plan, amount_usd, cadence, next, days}], runs_sealed_in_month, billed_entries
 api_equivalent: tiers[{tier, runs_in_window, observed_per_week, extra_per_week, asked_per_week,
                        runs_priced, median_actual, monthly}]   (median_actual and monthly are null with no priced runs)
+With --ranges, each tier also has
+  range: {p50, p90, per_run_p90, per_run_p90_rank}   (null under 10 priced runs)
+and api_equivalent has
+  ranges: {draws, seed, min_runs, point_added_usd, cap: null | {usd, status, chance_over_pct}}
+  (chance_over_pct is a percentage with one decimal, null when no tier has a range)
 ```
+
+`api_equivalent_cap` in `budgets.yaml` is optional. When present, `check` wants `usd` above 0, `status` `proposed` or `confirmed`, a `proposed_on` date, a non-empty `basis`, and `confirmed_on` as a date if it is there.
 
 ## Price Claude Code usage
 

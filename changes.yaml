@@ -9,6 +9,21 @@
 
 - date: 2026-12-06
   plugin: bstack
+  version: 0.70.1
+  changes:
+    - "beau-help lists cfo 0.8.0."
+
+- date: 2026-12-06
+  plugin: cfo
+  version: 0.8.0
+  changes:
+    - "`books.py forecast --ranges` gives each tier with ten or more priced runs a P50 and a P90 per month, from 10,000 draws that resample the tier's past run costs at its runs-a-week rate. `--seed N` fixes the draws, so the same books give the same figures. A tier with fewer runs keeps its point figure and says how many it has."
+    - "With an `api_equivalent_cap` in `budgets.yaml`, `--ranges` also prints the chance a month's API-equivalent total passes the cap. `books.py check` accepts the key when it has `usd`, `status`, `proposed_on` and `basis`, like `monthly_envelope`, and names the fix when it does not."
+    - "`--ranges` prints one run's P90 for each tier, and estimate-run proposes a charter's `budget.usd` at it when the run is priced like the tier's past runs."
+  try: "Run `books.py forecast <your books> --ranges` and read the `P50` and `P90` lines."
+
+- date: 2026-12-06
+  plugin: bstack
   version: 0.70.0
   changes:
     - "local-ci's tick now runs open pull request heads before default branch heads, so a pull request someone waits on no longer sits behind a run on the default branch. Pull requests keep their order (oldest first, repo by repo), and no run is stopped to let another in. The price: a default branch head waits for every pull request in line, and one that the next merge replaces before its turn gets no verdict of its own. `run --branch NAME` checks one now."
