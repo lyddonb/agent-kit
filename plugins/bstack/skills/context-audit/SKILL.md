@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Audit agent-facing text in repos and keep only what earns its context."
 ---
 
 # Context audit

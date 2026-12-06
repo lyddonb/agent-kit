@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Find the implicit state machines in a codebase and show which states conflict."
 ---
 
 # State machines

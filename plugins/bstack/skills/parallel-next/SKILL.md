@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Find the next planned work that can run alongside sessions already in flight."
 ---
 
 # Parallel next

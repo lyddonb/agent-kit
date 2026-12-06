@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.2.0"
   upstream: "pstack figure-it-out @ ccb5507 (MIT, Lauren Tan)"
+short: "Design an auditable playbook for work no standard playbook fits."
 ---
 
 # Figure it out

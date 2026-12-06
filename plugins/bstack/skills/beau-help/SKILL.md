@@ -19,7 +19,7 @@ Two jobs: show what the kit can do, and show what changed. Both read generated f
 ## Overview
 
 1. Read `references/catalog.md`.
-2. Show one short section per plugin: one line per skill with how to call it and when to use it, in your own words, at most 15 words. List playbooks under beau-mode in one line.
+2. Show one short section per plugin: one line per skill, the catalog's line plus how to call it. List playbooks under beau-mode in one line.
 3. Write each call the way the current tool takes it. In Claude Code a plugin skill is `/<plugin>:<skill>` (`/bstack:how`); in Codex it is `$<skill>`; elsewhere name the skill in plain words ("use the how skill"). If you can't tell the tool, give the skill name only.
 4. End with the two or three newest entries from `python3 scripts/whats_new.py --days 14`, or say nothing changed in the last two weeks.
 
