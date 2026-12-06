@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## architecture 0.7.1 (2026-12-06)
+
+- The `pins` sensor no longer reads a folder inside a clone that holds its own `.git`: another repo, a submodule or a worktree checked out there. Its manifests were counted as the clone's own, so a repo with worktrees inside it could read `unlocked` from files it does not track. The report counts them as `N nested repos or worktrees, not read`.
+
+## bstack 0.69.13 (2026-12-06)
+
+- beau-help lists architecture 0.7.1, whose pins sensor skips nested repos and worktrees.
+
 ## bstack 0.69.11 (2026-12-06)
 
 - `next.py PATH...` prints what waits on you, what is in flight and the open roadmap items in one report: it runs `waiting.py`, `inflight.py` and `roadmap.py` in that order and shows each one's output unchanged. A workspace's agent file can name this one command.

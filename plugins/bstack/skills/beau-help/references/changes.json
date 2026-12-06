@@ -1,6 +1,24 @@
 {
   "entries": [
     {
+      "id": "architecture@0.7.1",
+      "date": "2026-12-06",
+      "plugin": "architecture",
+      "version": "0.7.1",
+      "changes": [
+        "The `pins` sensor no longer reads a folder inside a clone that holds its own `.git`: another repo, a submodule or a worktree checked out there. Its manifests were counted as the clone's own, so a repo with worktrees inside it could read `unlocked` from files it does not track. The report counts them as `N nested repos or worktrees, not read`."
+      ]
+    },
+    {
+      "id": "bstack@0.69.13",
+      "date": "2026-12-06",
+      "plugin": "bstack",
+      "version": "0.69.13",
+      "changes": [
+        "beau-help lists architecture 0.7.1, whose pins sensor skips nested repos and worktrees."
+      ]
+    },
+    {
       "id": "bstack@0.69.11",
       "date": "2026-12-06",
       "plugin": "bstack",
