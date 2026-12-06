@@ -1214,7 +1214,10 @@ not run or failed, since the survey writes a row only on a change. Third of the 
 in 0.6.0: `liveness`, the quiet-job sensor, with a daily heartbeat row so a brief can tell a
 quiet week from a job that stopped. It is off by default; the books turn it on after their
 pinned kit commit moves. The fourth, `pins`, the dependency-pin sensor, is in 0.7.0, also off by
-default. Left: the books turn both on.
+default. 0.7.2 keeps a nested repo or worktree out of a project's pins and opens a pins risk
+only for an active project. The books turned both on 2026-12-06: the daily job was installed
+again with `--sensors`, and a run by hand with the same arguments pushed the first rows.
+All four sensors are built. Not yet seen: a run the schedule started under the new arguments.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
 **What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone
