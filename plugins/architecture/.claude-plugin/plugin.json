@@ -1,6 +1,6 @@
 {
   "name": "architecture",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "A Head of Architecture for your systems. Keeps a private, append-only register of risks to their stability, folds it into states and ranks it by a written rule, surveys what runs and what each project's git history says against what you wrote down, and proposes fixes for you to approve. Never changes code, CI, config or infrastructure itself.",
   "author": {
     "name": "Beau Lyddon",

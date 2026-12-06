@@ -4,7 +4,7 @@
   "changed": [
     "arch.py: the manifest walk skips a folder below the clone root that holds its own .git, and the report counts those folders without naming them.",
     "references/survey.md: the rule, and that the walk cannot see what git does not track.",
-    "architecture 0.7.1 and a bstack patch release."
+    "architecture 0.7.2 and a bstack patch release."
   ],
   "claims": [
     {

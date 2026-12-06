@@ -3,13 +3,28 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## architecture 0.7.1 (2026-12-06)
+## architecture 0.7.2 (2026-12-06)
 
 - The `pins` sensor no longer reads a folder inside a clone that holds its own `.git`: another repo, a submodule or a worktree checked out there. Its manifests were counted as the clone's own, so a repo with worktrees inside it could read `unlocked` from files it does not track. The report counts them as `N nested repos or worktrees, not read`.
 
+## bstack 0.70.2 (2026-12-06)
+
+- beau-help lists architecture 0.7.2, whose pins sensor skips nested repos and worktrees.
+
+## cfo 0.7.1 (2026-12-06)
+
+- `books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.
+- cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books.
+- `books.py check --base REF` also fails a forbidden file name committed since REF and later renamed or deleted, because the name stays in history.
+
+## architecture 0.7.1 (2026-12-06)
+
+- `arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone.
+- `references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift.
+
 ## bstack 0.70.1 (2026-12-06)
 
-- beau-help lists architecture 0.7.1, whose pins sensor skips nested repos and worktrees.
+- beau-help lists cfo 0.7.1 and architecture 0.7.1, whose check messages name the fix.
 
 ## bstack 0.70.0 (2026-12-06)
 

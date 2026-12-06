@@ -80,7 +80,6 @@ An `unlisted` launchd or runner job opens one `unlisted-job` risk, scored by the
 
 | Problem | Fix |
 |---|---|
-| `illegal move: EVENT from STATE` | The table has no such move. Pick the event the state allows, or `reopen` a declined or closed risk. |
 | `needs evidence`, `needs question`, `needs component` | The event must carry that cell. |
 | `question must equal the propose question` | `accept` and `decline` answer the question their `propose` row set. |
 | `must be lowercase letters, digits and hyphens` | component and failure_mode are plain names of at most 64 characters. |
@@ -89,7 +88,6 @@ An `unlisted` launchd or runner job opens one `unlisted-job` risk, scored by the
 | `close evidence must start with receipt:` | Run the probe that failed before the fix, then write `receipt:` and what it showed. |
 | `is fixed by the observe row` | Leave component and failure_mode empty on later rows, or repeat them exactly. |
 | `starts with = + - or @`, `invisible character`, `leading or trailing whitespace`, `longer than 1000 characters` | Rewrite the cell. A spreadsheet or terminal would act on it, or it hides what the text says. |
-| `a past row was edited or deleted` | Restore the row. Add a new row instead. |
 | `observations.csv` `sensor must be` or `fact must be` | A sensor is `schedule`, `activity`, `liveness`, `pins` or `context-audit`, each with its own facts; see [references/survey.md](references/survey.md). |
 | `systems.yaml` `is claimed by` | A job key belongs to one component. |
 | `systems.yaml` `project ... is not in the projects file` | Fix the project id or add the project to the projects file. |

@@ -34,6 +34,8 @@ text have one source and cannot drift:
     principles-compact   grouped one-line principle list (for router skills)
     playbooks-index      the skill's own playbooks/*.md, from their frontmatter
     snippet:<name>       plugins/<this plugin>/snippets/<name>.md, verbatim
+    risk-machine         the arch-books risk machine's declarations and transition table, from
+                         TRANSITIONS in plugins/architecture/skills/arch-books/scripts/arch.py
     upstream-files       table of files adapted from other projects (from their source/upstream
                          field or "Adapted from" header), for docs/UPSTREAM.md
 
@@ -42,6 +44,7 @@ Only depends on PyYAML.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -503,6 +506,26 @@ def gen_bstack_skills_index() -> str:
     return "\n".join([head, "", "| Skill | Plugin | What it is for |", "|---|---|---|", *rows]) + "\n"
 
 
+ARCH_SCRIPT = ROOT / "plugins/architecture/skills/arch-books/scripts/arch.py"
+
+
+def gen_risk_machine() -> str:
+    spec = importlib.util.spec_from_file_location("kitgen_arch", ARCH_SCRIPT)
+    arch = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = arch
+    try:
+        spec.loader.exec_module(arch)
+    finally:
+        sys.modules.pop(spec.name, None)
+    lines = [f"states: {', '.join(arch.STATES)}", f"events: {', '.join(arch.EVENTS)}", f"initial: {arch.UNSEEN}", "",
+             "| state | event | next | note |", "|---|---|---|---|"]
+    for state in arch.STATES:
+        lines += [f"| {state} | {event} | {arch.TRANSITIONS[(state, event)]} | |"
+                  for event in arch.EVENTS if (state, event) in arch.TRANSITIONS]
+        lines.append(f"| {state} | * | (impossible) | `arch.py check` rejects any other event as an illegal move and names the legal ones |")
+    return "\n".join(lines) + "\n"
+
+
 def gen_upstream_files() -> str:
     rows = []
     for f in sorted(ROOT.glob("plugins/**/*")):
@@ -537,6 +560,8 @@ def fill_blocks(principles: list[dict]) -> dict[str, str]:
                 body = gen_principles_compact(principles)
             elif name == "playbooks-index":
                 body = gen_playbooks_index(f.parent)
+            elif name == "risk-machine":
+                body = gen_risk_machine()
             elif name == "playbooks-table":
                 body = gen_playbooks_table(ROOT / "plugins/bstack/skills/beau-mode")
             elif name == "bstack-skills-index":
