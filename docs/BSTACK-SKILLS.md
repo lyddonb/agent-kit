@@ -6,6 +6,49 @@ Every skill is plain text an agent reads, so all of them work in Claude Code, Co
 
 **Subagents** in the tables below means the skill starts helper agents by role (`code`, `judgment`, `explorer`, `reviewers`), with models from `.agents/roles.yaml` in the project or `~/.agents/roles.yaml`. In a tool that can't start subagents, the skill does that work itself, step by step, and says the review was not independent.
 
+## Every skill
+
+<!-- BEGIN GENERATED: bstack-skills-index (tools/kitgen.py; edit each skill's SKILL.md description instead) -->
+32 skills in `bstack` and `principles`. `beau-mode` picks among 15 playbooks.
+
+| Skill | Plugin | What it is for |
+|---|---|---|
+| `architect` | bstack | Design before code. |
+| `arena` | bstack | Run N parallel candidates at the same task (ideally on different models), have a judge on another model score them against a rubric, pick a base, and graft the best parts of the others into it. |
+| `beau-help` | bstack | List what agent-kit and bstack can do (skills, playbooks, subagents) and how to call each one, or show what changed since you last looked. |
+| `beau-mode` | bstack | Beau's way of doing engineering work with an agent. |
+| `context-audit` | bstack | Audit the agent-facing text in a set of repos (AGENTS.md, skills, playbooks, rules, spec docs), turn every mechanical rule into a check, delete prose that restates code, and keep the rest only if a blinded ablation shows it earns its context. |
+| `correct` | bstack | Find the mistakes agents keep repeating in this repo and make each one impossible. |
+| `create-formal-verification-skill` | bstack | Generate a project-local verify-AREA skill that formally verifies the code where a bug costs the most and tests reach the least, in any language, with whichever verification tool fits (model checker, prover, SMT-backed verifier). |
+| `create-verification-skill` | bstack | Generate a project-local verify-APP skill (for example verify-curator) that launches the real app, drives it like a user through a control CLI, captures evidence, and keeps a feature map. |
+| `debrief` | bstack | Close out a piece of work for the human. |
+| `figure-it-out` | bstack | Design a rigorous, auditable playbook for work no standard playbook fits (a large migration, an ambitious multi-part change, or anything the human will review after stepping away), then run it as a hypothesis loop with a decision trail. |
+| `how` | bstack | Explain how a subsystem, feature or code path works, at the level a senior engineer needs before changing it, covering runtime flow, key concepts, where things live and gotchas. |
+| `interrogate` | bstack | Adversarial multi-model review of a diff, branch, PR or design. |
+| `local-ci` | bstack | Run a repo's CI on this machine instead of GitHub-hosted runners and report the result on the PR as the `local-ci` commit status, and run a local fallback for a job GitHub didn't start. |
+| `maintain-formal-verification-skill` | bstack | Bring a project's formal verification back in line with the code after the code changes. |
+| `maintain-verification-skill` | bstack | Periodic pass that keeps a project's verification skill and feature map honest. |
+| `no-comments` | bstack | Delete the comments a change adds and fix the code that leaned on them. |
+| `parallel-next` | bstack | Find the next planned work that can run alongside what other sessions are already doing, without touching their files or branches, and start the ones you pick, each in its own session under beau-mode. |
+| `qualitydirector` | bstack | The Quality Director measures what a repo's tests cost and what they catch, from per-test time and outcome, and proposes changes for you to approve. |
+| `recall` | bstack | Rebuild the user's recent context on a topic from their own agent transcripts, the PRs, tickets and reports around it, and live git state, then return a short brief and the next move. |
+| `reflect` | bstack | Mine the current session for durable lessons and turn each one into a concrete, approved edit to a skill, playbook or principle, or a backlog item. |
+| `root-cause` | bstack | Find a bug's root cause from facts instead of from reading the code. |
+| `scaffold-product` | bstack | Set up a repo for product work with agents, either a new product or an existing repo that predates this workflow. |
+| `show-me-your-work` | bstack | Keep a reviewable, tamper-evident decision trail for long, unattended or multi-phase work (one ledger entry per decision with what, why, evidence and result, recorded with the ledger CLI), then audit it against the transcript and have a different model flag what deserves attention. |
+| `state-machines` | bstack | Find the implicit state machines in a codebase (lifecycles spread across booleans, status strings, nullable fields, effects and handlers), show which states conflict with exact lines, then make them explicit as a checked spec and a pure transition function with IO at the edge. |
+| `swarm` | bstack | Fan out N parallel workers (local subagents, or cloud agents where your tool has them), wait for all of them, and return one consolidated report. |
+| `teach` | bstack | Explain a body of work plainly so a person actually understands it, by running the how and why skills and weaving what they find into one clear, layered explanation with diagrams that build up step by step. |
+| `technical-writing` | bstack | Layered technical-writing standard (Diátaxis structure, Google developer style sentences, Simplified Technical English instruction rules, Global English syntax). |
+| `unslop` | bstack | Cut AI writing tells from prose, such as filler, inflated vocabulary, em dashes, rule-of-three padding, chatbot phrases, vague metaphors, over-compression. |
+| `verify-work` | bstack | Prove a change works by checking the real artifact (run the feature, read the actual value, drive the real surface) and return VERIFIED, NOT VERIFIED or INCONCLUSIVE with evidence. |
+| `waiting-on-me` | bstack | List everything across your repos that waits on you, in one read-only pass. |
+| `why` | bstack | Find out why code is the way it is (design rationale, past decisions, regressions, where a threshold came from) by searching git, PRs and every connected ticket, doc, chat and observability tool in parallel, and return a cited, confidence-tiered answer. |
+| `principles` | principles | Named engineering principles (prove it works, fix root causes, subtract before you add, build the lever, and 20 more) that steer how an agent designs, builds and verifies. |
+<!-- END GENERATED: bstack-skills-index -->
+
+The sections below say more about most skills, grouped by what you want to do; the list above names every one.
+
 ## The router
 
 ### beau-mode
@@ -14,7 +57,7 @@ Every skill is plain text an agent reads, so all of them work in Claude Code, Co
 |---|---|
 | Use for | Any non-trivial engineering task: a bug, a feature, a refactor, a perf problem, an investigation, a prototype, a skill edit, a plan, an unattended run. agentfiles' `builder` profile makes it always on. |
 | Needs | The **principles** plugin. |
-| Does | Restates the task, picks one of 13 playbooks and copies its steps into the todo list, reads the principles that apply, then calls the skills below as the steps need them. |
+| Does | Restates the task, picks a playbook and copies its steps into the todo list, reads the principles that apply, then calls the skills below as the steps need them. |
 | Returns | What the playbook's **Reply** line names. Every reply leads with who the work is for, labels each claim as measured, inferred or a guess, and names each principle with the decision it changed. |
 | Example | `/beau-mode the export writes duplicate rows when a retry lands mid-run. repro first, then fix and verify.` |
 

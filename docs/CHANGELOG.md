@@ -3,7 +3,7 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## architecture 0.6.0 (2026-12-03)
+## architecture 0.6.0 (2026-12-06)
 
 - `arch.py survey --sensors LIST` picks which sensors run. The default is still `schedule,activity`, and a default survey writes the same bytes as before.
 - New `liveness` sensor, off until you name it: one row per launchd or runner job a component claims, as `ok`, `failing` (stopped with a positive exit status), `not-loaded` (its plist is there and launchd does not list it), `quiet` (its log is older than the component's new `quiet_after_days`) or `unread`. `--launchd-list FILE` gives it the saved text of `launchctl list`; `arch.py` never runs `launchctl`.
@@ -13,9 +13,32 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - Move the books' pinned kit commit to this release before you turn `liveness` on: an older `arch.py check` rejects its rows and `quiet_after_days`.
 - Try: `Run `launchctl list > /tmp/launchd.txt`, then `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,liveness --launchd-list /tmp/launchd.txt --dry-run` and read the `liveness by fact:` lines.`
 
-## bstack 0.69.4 (2026-12-03)
+## bstack 0.69.9 (2026-12-06)
 
 - beau-help lists architecture 0.6.0, whose survey can say when a claimed scheduled job is failing, not loaded or quiet.
+
+## bstack 0.69.8 (2026-12-03)
+
+- The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed.
+- The Large work item playbook says what `ledger charter approve` does when the charter is already approved: it returns the earlier approval and records nothing, so a wrong actor stays.
+
+## cfo 0.7.0 (2026-12-03)
+
+- `books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions.
+- Try: `Run `books.py forecast BOOKS_DIR --runs 3=2`.`
+
+## bstack 0.69.5 (2026-12-03)
+
+- beau-help lists cfo 0.7.0.
+
+## cfo 0.6.0 (2026-12-03)
+
+- estimate-run calibrates from your past runs. `books.py history BOOKS_DIR --tier N` lists the sealed runs of that tier with each estimate, actual and ratio, and prints `Past tier N runs cost X times their estimate, from A to B, over N runs`. It also prints `typical $T, high $H`, the high figure being the typical figure times the highest ratio, and `--typical USD` scales your own price. With fewer than five comparable runs it says so and estimate-run prices from first principles. A charter's `estimate.usd` and `budget.usd` are now API-equivalent cost, the unit `ledger spend` records.
+- Try: `Run `books.py history BOOKS_DIR --tier 2`, then ask estimate-run for a tier 2 run.`
+
+## bstack 0.69.4 (2026-12-03)
+
+- beau-help lists cfo 0.6.0.
 
 ## bstack 0.69.3 (2026-12-03)
 

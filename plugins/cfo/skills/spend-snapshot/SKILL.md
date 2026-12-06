@@ -44,6 +44,7 @@ Rules that always apply:
    Put new rows, each with its evidence, in a scratch CSV and add them with `books.py append BOOKS_DIR scratch.csv`. If you can't write to the books in this session, list the rows you would add and say the numbers below exclude them.
 3. **Get the numbers** from `books.py summary BOOKS_DIR --month <current month> --json`: this month's cash to date, the run-rate (`monthly_equivalent`), spend per project (`cash.by_project`), the share of the envelope used, and renewals in the next 30 days. Do no arithmetic of your own. If summary prints problems instead of numbers, fix them or report them.
 4. **Flag**: unknown amounts, unassigned charges, metered lines seen for the first time, and vendor notices about price or terms changes.
+5. **Price a change** when the user asks "what would X cost" (for example "two more tier 3 runs a week"): run `books.py forecast BOOKS_DIR --runs TIER=PER_WEEK --json` with the matching `--runs` flags (one per tier, runs per week added to the observed rate) and quote its lines. Give the cash line and each tier's API-equivalent line separately and never add them. Quote `no runs to price tier N` as it prints instead of guessing a figure.
 
 ## Reply
 

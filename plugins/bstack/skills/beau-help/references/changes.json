@@ -2,7 +2,7 @@
   "entries": [
     {
       "id": "architecture@0.6.0",
-      "date": "2026-12-03",
+      "date": "2026-12-06",
       "plugin": "architecture",
       "version": "0.6.0",
       "changes": [
@@ -16,12 +16,60 @@
       "try": "Run `launchctl list > /tmp/launchd.txt`, then `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,liveness --launchd-list /tmp/launchd.txt --dry-run` and read the `liveness by fact:` lines."
     },
     {
+      "id": "bstack@0.69.9",
+      "date": "2026-12-06",
+      "plugin": "bstack",
+      "version": "0.69.9",
+      "changes": [
+        "beau-help lists architecture 0.6.0, whose survey can say when a claimed scheduled job is failing, not loaded or quiet."
+      ]
+    },
+    {
+      "id": "bstack@0.69.8",
+      "date": "2026-12-03",
+      "plugin": "bstack",
+      "version": "0.69.8",
+      "changes": [
+        "The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed.",
+        "The Large work item playbook says what `ledger charter approve` does when the charter is already approved: it returns the earlier approval and records nothing, so a wrong actor stays."
+      ]
+    },
+    {
+      "id": "cfo@0.7.0",
+      "date": "2026-12-03",
+      "plugin": "cfo",
+      "version": "0.7.0",
+      "changes": [
+        "`books.py forecast BOOKS_DIR [--runs TIER=PER_WEEK]` answers what a month costs from drivers. A cash line (run-rate, renewals, billed agent-run entries) and one API-equivalent line per tier (runs per week times the median actual per run), never added together. `--runs 3=2` adds two tier 3 runs a week to the observed rate. spend-snapshot uses it for what-would-it-cost questions."
+      ],
+      "try": "Run `books.py forecast BOOKS_DIR --runs 3=2`."
+    },
+    {
+      "id": "bstack@0.69.5",
+      "date": "2026-12-03",
+      "plugin": "bstack",
+      "version": "0.69.5",
+      "changes": [
+        "beau-help lists cfo 0.7.0."
+      ]
+    },
+    {
+      "id": "cfo@0.6.0",
+      "date": "2026-12-03",
+      "plugin": "cfo",
+      "version": "0.6.0",
+      "changes": [
+        "estimate-run calibrates from your past runs. `books.py history BOOKS_DIR --tier N` lists the sealed runs of that tier with each estimate, actual and ratio, and prints `Past tier N runs cost X times their estimate, from A to B, over N runs`. It also prints `typical $T, high $H`, the high figure being the typical figure times the highest ratio, and `--typical USD` scales your own price. With fewer than five comparable runs it says so and estimate-run prices from first principles. A charter's `estimate.usd` and `budget.usd` are now API-equivalent cost, the unit `ledger spend` records."
+      ],
+      "try": "Run `books.py history BOOKS_DIR --tier 2`, then ask estimate-run for a tier 2 run."
+    },
+    {
       "id": "bstack@0.69.4",
       "date": "2026-12-03",
       "plugin": "bstack",
       "version": "0.69.4",
       "changes": [
-        "beau-help lists architecture 0.6.0, whose survey can say when a claimed scheduled job is failing, not loaded or quiet."
+        "beau-help lists cfo 0.6.0."
       ]
     },
     {

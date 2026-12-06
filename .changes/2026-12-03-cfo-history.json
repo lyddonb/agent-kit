@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "goal": "estimate-run calibrates a new run from past runs of the same tier and says how far off past estimates were, with every figure printed by books.py (the CFO books' roadmap P4.2).",
+  "changed": [
+    "books.py history BOOKS_DIR --tier N [--roles ROLES] [--typical USD] [--json] lists the sealed runs of a tier that have an estimate and an actual, adjustments applied, with each ratio of actual to estimate. It prints `Past tier N runs cost X times their estimate, from A to B, over N runs`, the median actual, and `typical $T, high $H`. --roles narrows to one role set when five or more runs match, and says when it falls back. Under five comparable runs it prints `history: N runs, too few to calibrate`. It refuses books that fail check.",
+    "estimate-run takes its history, typical figure and high figure from that command, copies its line into the reply, and never multiplies by hand. A charter's estimate.usd and budget.usd are API-equivalent cost, the unit `ledger spend` records; cash stays its own line.",
+    "run_records reads each run with its adjustment rows applied; summary uses it with unchanged output."
+  ],
+  "claims": [
+    {
+      "claim": "history prints the per-run ratios, the summary line, and typical and high figures; --typical scales a given price; tier 3 with no runs says too few.",
+      "verdict": "VERIFIED",
+      "check": "books.py history on tests/fixtures/books with five made-up tier 2 runs",
+      "commit": "1a38a9c",
+      "record": ".changes/2026-12-03-cfo-history/fixture-run.txt",
+      "remaining": "Also run on the owner's private books: the counts, median and range matched a hand calculation, and summary and check output were byte-identical to main. That evidence stays private."
+    },
+    {
+      "claim": "cfo installs from this checkout and /cfo:estimate-run expands with the new history steps.",
+      "verdict": "VERIFIED",
+      "check": "verify-kit control-kit: marketplace add, plugin install cfo@agent-kit, claude -p /cfo:estimate-run with no login",
+      "commit": "b30c8cd",
+      "record": ".changes/2026-12-03-cfo-history/verify-kit.txt",
+      "remaining": "Run at fda643d; 75ff939 changed step 5's text only."
+    },
+    {
+      "claim": "A model following estimate-run quotes the history line word for word and takes typical and high from the command, doing no arithmetic.",
+      "verdict": "VERIFIED",
+      "check": "a fresh subagent session followed SKILL.md at 75ff939 against the private books",
+      "commit": "1a38a9c",
+      "record": ".changes/2026-12-03-cfo-history/skill-run.md",
+      "remaining": "Not a plugin-loaded session; the first run, at fda643d, multiplied by hand, which 75ff939 fixed. The transcript stays private."
+    },
+    {
+      "claim": "The whole suite passes, including 15 tests in test_books_history.py.",
+      "verdict": "VERIFIED",
+      "check": "make unit",
+      "commit": "1cc1e1c",
+      "record": ".changes/2026-12-03-cfo-history/tests.txt",
+      "remaining": "Ran at b0544fc, before rebasing onto main at a0d5ff8; on the rebased branch the books tests ran again. This pull request's validate run is the whole-suite check on the final base."
+    }
+  ],
+  "next": [
+    {
+      "item": "P4.3a books.py forecast",
+      "source": "CFO books roadmap P4.3",
+      "why_now": "Built alongside; it reuses run_records",
+      "impact": "The CFO answers what more runs a week would cost"
+    }
+  ],
+  "release": {
+    "note": "estimate-run now learns from your past runs: `books.py history` shows how far each tier's estimates were from actuals and prints the typical and high figures an estimate uses."
+  }
+}
