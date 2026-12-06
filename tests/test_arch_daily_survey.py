@@ -39,6 +39,7 @@ QUESTIONS = "# Questions\n\n## Open\n\n## Answered\n"
 SYSTEMS = "version: 1\ncomponents: {}\n"
 PROJECTS = f"version: 1\nprojects:\n  SECRETPROJ:\n    state: active\n    paths: [~/code/secretproj]\n"
 NO_PROJECTS = "version: 1\nprojects: {}\n"
+OWN_LIST = "PID\tStatus\tLabel\n-\t0\tdev.agent-kit.arch-survey\n"
 SECRET_WORDS = ("secretlabel", "secretproj")
 
 STUB_GH = r"""#!/usr/bin/env python3
@@ -74,6 +75,16 @@ else:
 STUB_RECORDER = """#!/bin/sh
 printf '%s %s\\n' "$(basename "$0")" "$*" >> "$STUB_NOTES"
 [ "$(basename "$0")" = launchctl ] && [ "$1" = print ] && [ -e "$STUB_NOT_INSTALLED" ] && exit 1
+exit 0
+"""
+
+STUB_LAUNCHCTL = """#!/bin/sh
+printf '%s %s\\n' "$(basename "$0")" "$*" >> "$STUB_NOTES"
+[ "$1" = print ] && [ -e "$STUB_NOT_INSTALLED" ] && exit 1
+if [ "$1" = list ]; then
+  if [ -e "$STUB_LIST_FAIL" ]; then echo "launchctl list failed: SECRETLABEL" >&2; echo "SECRETLABEL on stdout"; exit 1; fi
+  cat "$STUB_LAUNCHD_LIST"
+fi
 exit 0
 """
 
@@ -135,7 +146,7 @@ class DailySurvey(unittest.TestCase):
         self.projects.write_text(PROJECTS)
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
-        for name, text in (("gh", STUB_GH.replace("/usr/bin/env python3", sys.executable)), ("launchctl", STUB_RECORDER),
+        for name, text in (("gh", STUB_GH.replace("/usr/bin/env python3", sys.executable)), ("launchctl", STUB_LAUNCHCTL),
                            ("plutil", STUB_RECORDER), ("uv", STUB_RECORDER), ("osascript", STUB_RECORDER),
                            ("pmset", STUB_PMSET), ("arch-python", STUB_PYTHON)):
             (self.bin / name).write_text(text)
@@ -153,6 +164,9 @@ class DailySurvey(unittest.TestCase):
         self.started = self.tmp / "started"
         self.status_fail = self.tmp / "status-fail"
         self.extra_file = self.tmp / "extra-file"
+        self.list_fail = self.tmp / "list-fail"
+        self.launchd_list = self.tmp / "launchd-list.txt"
+        self.launchd_list.write_text(OWN_LIST)
         self.tmpdir = self.tmp / "tmpdir"
         self.tmpdir.mkdir()
         self.state_dir = self.tmp / "state"
@@ -169,6 +183,7 @@ class DailySurvey(unittest.TestCase):
                     "STUB_FAIL_CHECK": str(self.fail_check), "STUB_STRAY": str(self.stray),
                     "STUB_NOT_INSTALLED": str(self.not_installed), "TMPDIR": str(self.tmpdir),
                     "STUB_SLOW": str(self.slow), "STUB_STARTED": str(self.started),
+                    "STUB_LIST_FAIL": str(self.list_fail), "STUB_LAUNCHD_LIST": str(self.launchd_list),
                     "STUB_STATUS_FAIL": str(self.status_fail), "STUB_EXTRA_FILE": str(self.extra_file),
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
                     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
@@ -602,6 +617,129 @@ class DailySurvey(unittest.TestCase):
         self.assertTrue(plist["StandardOutPath"].endswith("/Library/Logs/arch-survey.log"))
         self.assertEqual(plist["StandardErrorPath"], plist["StandardOutPath"])
 
+    LIVE = ("--sensors", "schedule,activity,liveness")
+    CLAIM = ("version: 1\ncomponents:\n  nightly:\n    project: SECRETPROJ\n    what: w\n    runs_on: mac\n    state: confirmed\n"
+             "    jobs: [launchd:com.example.SECRETLABEL]\n")
+
+    def claim_job(self, status="3"):
+        self.add_job()
+        self.commit_to_books({"systems.yaml": self.CLAIM})
+        self.main_sha = self.rev("main")
+        self.launchd_list.write_text(f"{OWN_LIST}-\t{status}\tcom.example.SECRETLABEL\n999\t0\tcom.CANARYVENDOR.other\n")
+
+    def launchctl_calls(self):
+        lines = self.notes.read_text().splitlines() if self.notes.exists() else []
+        return [line for line in lines if line.startswith("launchctl")]
+
+    def test_the_sensors_flag_gives_the_survey_one_launchctl_list_and_a_heartbeat(self):
+        self.claim_job()
+        r = self.run_job(*self.LIVE)
+        self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), r.stdout + r.stderr)
+        rows = self.show(BRANCH, "observations.csv")
+        self.assertIn("liveness,launchd:com.example.SECRETLABEL,failing,exit=3; running=no; loaded=yes; last_output=none", rows,
+                      "the saved launchctl list reached the survey and a liveness row landed on the pushed branch")
+        self.assertRegex(rows, r"(?m),liveness,survey,ran,jobs=1; list=yes$", "and so did a heartbeat row")
+        self.assertNotIn("CANARYVENDOR", rows, "a label no component claims leaves no trace in the books")
+        self.assertEqual(self.launchctl_calls(), ["launchctl list"], "launchctl is asked once, and only to list")
+        [survey] = [call for call in self.arch_calls() if " survey " in call]
+        for needle in ("--sensors schedule,activity,liveness", "--launchd-list", "--heartbeat"):
+            self.assertIn(needle, survey, f"the survey is given {needle}")
+        self.assertNotIn("CANARYVENDOR", r.stdout + r.stderr, "and nothing of the list is printed")
+
+    def test_without_the_sensors_flag_launchctl_is_never_called(self):
+        self.add_job()
+        r = self.run_job()
+        self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), r.stdout + r.stderr)
+        self.assertEqual(self.launchctl_calls(), [], "the job runs no launchctl list")
+        [survey] = [call for call in self.arch_calls() if " survey " in call]
+        for needle in ("--sensors", "--launchd-list", "--heartbeat"):
+            self.assertNotIn(needle, survey, f"and passes no {needle}")
+        self.assertNotIn("liveness", self.show(BRANCH, "observations.csv"), "and the books get no liveness row")
+
+    def test_sensors_without_liveness_do_not_call_launchctl(self):
+        self.add_job()
+        r = self.run_job("--sensors", "schedule,activity")
+        self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), r.stdout + r.stderr)
+        self.assertEqual(self.launchctl_calls(), [], "no liveness, no launchctl list")
+        [survey] = [call for call in self.arch_calls() if " survey " in call]
+        self.assertIn("--sensors schedule,activity", survey)
+        self.assertNotIn("--launchd-list", survey)
+
+    def test_a_dry_run_with_liveness_lists_once_and_pushes_nothing(self):
+        self.claim_job()
+        r = self.run_job(*self.LIVE, "--dry-run")
+        self.assertEqual((r.returncode, self.state(r)), (0, "dry-run"), r.stdout + r.stderr)
+        self.assertEqual(self.launchctl_calls(), ["launchctl list"])
+        [survey] = [call for call in self.arch_calls() if " survey " in call]
+        self.assertIn("--launchd-list", survey)
+        self.assertIn("--heartbeat", survey, "a dry run is given the heartbeat flag too")
+        self.assertEqual(self.branches(), ["main"], "and pushes nothing")
+
+    def test_a_launchctl_list_that_fails_ends_failed_and_commits_and_pushes_nothing(self):
+        self.claim_job()
+        self.list_fail.write_text("")
+        r = self.run_job(*self.LIVE, scheduled=True)
+        self.assertEqual((r.returncode, self.state(r)), (1, "failed"), r.stdout + r.stderr)
+        self.assertIn("arch-survey: failed (launchctl list)", r.stdout)
+        self.assertEqual(self.branches(), ["main"], "nothing was pushed")
+        self.assertEqual(self.arch_calls(), [], "arch.py never ran")
+        self.assertFalse(self.stamp.exists(), "no stamp, so the next hour tries again")
+        self.assertEqual(self.pr_creates(), [])
+
+    def test_a_list_that_does_not_show_this_jobs_own_agent_ends_failed_and_pushes_nothing(self):
+        self.claim_job()
+        wrong = {
+            "header only": "PID\tStatus\tLabel\n",
+            "cut off before the agents": "PID\tStatus\tLabel\n-\t0\tcom.apple.example\n",
+            "the label in the wrong column": "PID\tStatus\tLabel\ndev.agent-kit.arch-survey\t0\tcom.example.other\n",
+            "a longer label": "PID\tStatus\tLabel\n-\t0\tdev.agent-kit.arch-survey.extra\n",
+            "a shorter label": "PID\tStatus\tLabel\n-\t0\tdev.agent-kit.arch\n",
+        }
+        for name, text in wrong.items():
+            for extra in ((), ("--dry-run",)):
+                self.launchd_list.write_text(text + "-\t3\tcom.example.SECRETLABEL\n")
+                self.arch_calls_file.unlink(missing_ok=True)
+                r = self.run_job(*self.LIVE, *extra, scheduled=not extra)
+                self.assertEqual((r.returncode, self.state(r)), (1, "failed"), f"{name} {extra}: {r.stdout}{r.stderr}")
+                self.assertIn("arch-survey: failed (launchctl list does not show this job's agent)", r.stdout, f"{name} {extra}")
+                self.assertEqual((self.branches(), self.arch_calls(), self.pr_creates(), self.stamp.exists()), (["main"], [], [], False),
+                                 f"{name} {extra}: nothing was surveyed, pushed or stamped")
+
+    def test_a_list_with_this_jobs_own_agent_goes_on_to_survey_in_a_run_and_a_dry_run(self):
+        self.claim_job()
+        for extra in (("--dry-run",), ()):
+            r = self.run_job(*self.LIVE, *extra)
+            self.assertEqual((r.returncode, self.state(r)), (0, "dry-run" if extra else "pushed"), r.stdout + r.stderr)
+
+    def test_print_plist_and_install_refuse_a_sensor_list_arch_py_would_reject(self):
+        for bad in ("bogus,schedule", "liveness,liveness", "context-audit", "schedule,activity,liveness,bogus"):
+            for action in ("--print-plist", "--install"):
+                r = subprocess.run([BASH, str(SCRIPT), action, "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
+                                    "--sensors", bad], env=self.env, capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stdout.strip()[:20] if action == "--print-plist" else ""), (2, ""), f"{action} --sensors {bad}: {r.stdout}{r.stderr}")
+                self.assertIn("--sensors", r.stderr, f"{action} --sensors {bad}: the message names the flag")
+                self.assertFalse((self.agents / "dev.agent-kit.arch-survey.plist").exists(), f"{action} --sensors {bad}: no agent is stored")
+        self.assertEqual(self.launchctl_calls(), [], "a refused list never reaches launchctl")
+
+    def test_print_plist_stores_the_sensors_and_a_bad_list_exits_two(self):
+        r = subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
+                            "--sensors", "schedule,activity,liveness", "--print-plist"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(plistlib.loads(r.stdout.encode())["ProgramArguments"],
+                         ["/bin/bash", str(SCRIPT), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
+                          "--sensors", "schedule,activity,liveness", "--scheduled"])
+        for bad in ("", "Liveness", "schedule,", ",schedule", "schedule,,activity", "a b", "schedule;ls", "live-ness", "1", "<x>", "a&b"):
+            r = subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
+                                "--sensors", bad, "--print-plist"], env=self.env, capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout), (2, ""), f"--sensors {bad!r} is refused before any plist text: {r.stderr}")
+
+    def test_install_stores_the_sensors_in_the_agent(self):
+        install = subprocess.run([BASH, str(SCRIPT), "--install", "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
+                                  "--sensors", "schedule,liveness"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
+        args = plistlib.loads((self.agents / "dev.agent-kit.arch-survey.plist").read_bytes())["ProgramArguments"]
+        self.assertEqual(args[-3:], ["--sensors", "schedule,liveness", "--scheduled"], "the installed agent runs with the sensors")
+
     def test_print_plist_makes_the_projects_path_absolute_and_keeps_test_folders_only_when_given(self):
         r = subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--projects", "rel/projects.yaml", "--owner", OWNER,
                             "--home", str(self.home), "--print-plist"], cwd=self.tmp, env=self.env, capture_output=True, text=True)
@@ -926,6 +1064,59 @@ class ScriptText(unittest.TestCase):
             if re.search(r"\bpush\b", line):
                 self.assertIsNone(re.search(r"\s-f\b|\s-[a-zA-Z]*f[a-zA-Z]*\s|\+HEAD|:\+|\s\+[A-Za-z]", line), f"a force flag or + refspec on a push line: {line}")
         self.assertEqual(len(re.findall(r"\bpush -q\b", self.code)), 1, "one place pushes")
+
+    INTERRUPT_KILL = '  [ -z "$CHILD" ] || kill "$CHILD" 2>/dev/null || true'
+    NOT_LISTED_LINE = 'NOT_LISTED="launchctl list does not show this job\'s agent"'
+    LIST_CALL = 'bg launchctl list >"$W/launchd.list" 2>"$W/launchd.err" || finish failed "launchctl list"'
+    OWN_TARGETS = re.compile(r'launchctl (bootout|bootstrap|print|kickstart) ("\$DOMAIN/\$LABEL"|"\$DOMAIN" "\$PLIST")(?= |$|\))')
+    VERBS = ("bootout", "bootstrap", "kickstart", "enable", "disable", "kill", "pkill", "killall", "load", "unload", "submit",
+             "remove", "stop", "start")
+
+    @classmethod
+    def agent_function(cls, code):
+        return re.search(r"^manage_agent\(\) \{\n.*?^\}\n", code + "\n", re.S | re.M)
+
+    @classmethod
+    def launchctl_problems(cls, code):
+        managing = cls.agent_function(code)
+        if managing is None:
+            return ["the install, uninstall, run-now and status code is not one function named manage_agent"]
+        problems = []
+        outside = code.replace(managing.group(0), "").replace(cls.INTERRUPT_KILL, "")
+        for word in cls.VERBS:
+            if re.search(rf"(?<![\w.-]){word}(?![\w-])", outside):
+                problems.append(f"{word} appears outside manage_agent and the interrupt handler")
+        uses = [line.strip() for line in outside.splitlines() if "launchctl" in line]
+        if uses != [cls.NOT_LISTED_LINE, cls.LIST_CALL]:
+            problems.append(f"outside manage_agent the only lines naming launchctl must be the message and the list call, found {uses}")
+        for line in managing.group(0).splitlines():
+            if re.search(r"\blaunchctl\b", line) and not cls.OWN_TARGETS.search(line):
+                problems.append(f"manage_agent names a target other than its own label, domain or plist: {line.strip()}")
+        return problems
+
+    def test_it_never_loads_unloads_starts_stops_or_signals_a_job_outside_its_own_agent_code(self):
+        self.assertEqual(self.launchctl_problems(self.code), [], "a plain edit that touches another job would show here")
+        self.assertEqual(self.code.count(self.INTERRUPT_KILL), 1, "the one other kill is the interrupt handler stopping its own child command")
+        managing = self.agent_function(self.code).group(0)
+        for word in ("bootout", "bootstrap", "kickstart"):
+            self.assertIn(word, managing, "the check does find these words where they belong")
+
+    def test_the_text_check_catches_a_plain_edit_that_would_touch_another_job(self):
+        edits = {
+            "a load": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl load /x.plist",  1),
+            "a submit": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl submit -l other -- true", 1),
+            "a pkill": self.code.replace("write_stamp() {", "write_stamp() {\n  pkill -f other", 1),
+            "a killall": self.code.replace("write_stamp() {", "write_stamp() {\n  killall other", 1),
+            "a stop outside": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl stop other", 1),
+            "a quoted command word": self.code.replace("write_stamp() {", "write_stamp() {\n  \"launchctl\" print system/x", 1),
+            "a command in a string": self.code.replace("write_stamp() {", "write_stamp() {\n  sh -c \"launchctl print x\"", 1),
+            "a second list call": self.code.replace("write_stamp() {", "write_stamp() {\n  launchctl list other", 1),
+            "another label in manage_agent": self.code.replace('launchctl print "$DOMAIN/$LABEL" >/dev/null', 'launchctl print "$DOMAIN/com.other.job" >/dev/null', 1),
+            "another target in manage_agent": self.code.replace('launchctl kickstart "$DOMAIN/$LABEL"', 'launchctl kickstart "$DOMAIN/$OTHER"', 1),
+        }
+        for name, edited in edits.items():
+            self.assertNotEqual(edited, self.code, f"{name}: the edit applied")
+            self.assertNotEqual(self.launchctl_problems(edited), [], f"{name}: the text check must report it")
 
     def test_it_never_merges_approves_closes_or_deletes(self):
         for pattern in (r"gh pr\b", r"\bgit merge(?![-\w])", r"/merge", r"pulls/[^ ]*/(reviews|merge)", r"--method\s+(DELETE|PUT|PATCH)",

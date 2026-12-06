@@ -1,0 +1,9 @@
+tests.test_arch_daily_survey under macOS /bin/bash 3.2, Python 3.12, on 50f8f17:
+----------------------------------------------------------------------
+Ran 72 tests in 275.446s
+
+OK
+
+tests.test_arch_survey tests.test_arch_risk tests.test_arch_register tests.test_context_audit, Python 3.12, on 50f8f17's code:
+Ran 228 tests
+OK
