@@ -8,6 +8,25 @@
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
 - date: 2026-12-06
+  plugin: bstack
+  version: 0.71.0
+  changes:
+    - "`quality.py brief-check BRIEF` fails a weekly brief that has a number its embedded `summary.json` does not hold, or more than three proposals. The weekly-brief reference runs it in place of the hand audit it had."
+
+- date: 2026-12-06
+  plugin: cfo
+  version: 0.8.0
+  changes:
+    - "`books.py brief-check BRIEF` fails a CFO brief that has a number its pasted summary does not hold (with `--books`, also the ledger's cost columns and the latest earlier brief's summary), or more than five decisions. cfo-brief tells the agent to paste the summary and run it."
+    - "`books.py vercel --week MONDAY` prints that Pacific week's UTC start and end and the offset at each end, so the cfo-books skill no longer explains daylight saving time in prose."
+
+- date: 2026-12-06
+  plugin: architecture
+  version: 0.8.0
+  changes:
+    - "`arch.py brief-check BRIEF` fails an architecture brief that has a number its pasted `summary.json` does not hold. The weekly-brief reference runs it beside `check`."
+
+- date: 2026-12-06
   plugin: cfo
   version: 0.7.2
   changes:

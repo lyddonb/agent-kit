@@ -3,6 +3,19 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.71.0 (2026-12-06)
+
+- `quality.py brief-check BRIEF` fails a weekly brief that has a number its embedded `summary.json` does not hold, or more than three proposals. The weekly-brief reference runs it in place of the hand audit it had.
+
+## cfo 0.8.0 (2026-12-06)
+
+- `books.py brief-check BRIEF` fails a CFO brief that has a number its pasted summary does not hold (with `--books`, also the ledger's cost columns and the latest earlier brief's summary), or more than five decisions. cfo-brief tells the agent to paste the summary and run it.
+- `books.py vercel --week MONDAY` prints that Pacific week's UTC start and end and the offset at each end, so the cfo-books skill no longer explains daylight saving time in prose.
+
+## architecture 0.8.0 (2026-12-06)
+
+- `arch.py brief-check BRIEF` fails an architecture brief that has a number its pasted `summary.json` does not hold. The weekly-brief reference runs it beside `check`.
+
 ## cfo 0.7.2 (2026-12-06)
 
 - cfo-brief has a one-line `short:` that says what the weekly routine does, so beau-help's catalog can match it to a request.
