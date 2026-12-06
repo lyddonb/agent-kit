@@ -208,7 +208,8 @@ class Harness(unittest.TestCase):
     def started(self):
         """The shas whose runs started, in order."""
         return [url.rsplit("/", 1)[-1] for method, url, body in self.read_state().get("calls", [])
-                if method == "POST" and "/statuses/" in url and body["state"] == "pending"]
+                if method == "POST" and "/statuses/" in url and body["state"] == "pending"
+                and body["description"].startswith("running on")]
 
     def conflicts_with_main(self, sha):
         p = subprocess.run(["git", "-C", str(self.origin), "merge-tree", "--write-tree", "refs/heads/main", sha],
@@ -283,13 +284,6 @@ class LocalCITest(Harness):
         self.run_ci("tick")
         self.assertEqual(self.final(sha)[-1]["state"], "error")
         self.assertIn("scripts/ci", self.final(sha)[-1]["description"])
-
-    def test_timeout_is_failure(self):
-        sha = self.add_pr(6, "sleep 30")
-        p = self.run_ci("run", "--pr", "6", "--timeout", "1")
-        self.assertEqual(p.returncode, 1)
-        self.assertEqual(self.final(sha)[-1]["state"], "failure")
-        self.assertIn("timed out", self.final(sha)[-1]["description"])
 
     def test_moved_head_posts_nothing_for_the_old_sha(self):
         old = self.add_pr(7, "echo ok")
@@ -444,23 +438,49 @@ class QueueTest(Harness):
         self.write_state(st)
         return sha, checkout
 
-    def test_tick_runs_the_default_branch_then_prs_oldest_first(self):
+    def lib_pr(self, number):
+        dev = str(self.tmp / "lib-dev")
+        (self.tmp / "lib-dev" / "change").write_text(f"pr{number}")
+        sh("git", "-C", dev, "add", "-A")
+        sh("git", "-C", dev, "commit", "-q", "-m", f"pr{number}")
+        sha = sh("git", "-C", dev, "rev-parse", "HEAD")
+        sh("git", "-C", dev, "push", "-q", "origin", f"HEAD:refs/pull/{number}/head")
+        sh("git", "-C", dev, "reset", "-q", "--hard", "HEAD~1")
+        st = self.read_state()
+        st["repos"]["lib"]["pulls"].append({"number": number, "head": {"sha": sha, "repo": {"full_name": "owner/lib"}},
+                                            "base": {"ref": "main"}})
+        self.write_state(st)
+        return sha
+
+    def test_tick_runs_prs_oldest_first_then_the_default_branch(self):
         first, second, third = self.add_pr(41, "echo ok"), self.add_pr(42, "echo ok"), self.add_pr(43, "echo ok")
         st = self.read_state()
         st["pulls"].reverse()
         self.write_state(st)
         p = self.run_ci("tick")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.started(), [self.main_sha, first, second, third],
-                         "GitHub listed the newest PR first; the tick runs the oldest first")
+        self.assertEqual(self.started(), [first, second, third, self.main_sha],
+                         "GitHub listed the newest PR first; the tick runs the oldest first, "
+                         "and the default branch head after every PR that waits")
 
-    def test_every_default_branch_runs_before_any_pr(self):
+    def test_every_pr_runs_before_any_default_branch(self):
+        lib_main, lib_checkout = self.second_repo()
+        app_pr = self.add_pr(44, "echo ok")
+        lib_pr = self.lib_pr(7)
+        p = subprocess.run([sys.executable, str(SCRIPT), "tick", "--repo", f"{REPO}={self.checkout}",
+                            "--repo", f"owner/lib={lib_checkout}"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started(), [app_pr, lib_pr, self.main_sha, lib_main],
+                         "PR heads in --repo order, then default branch heads in --repo order")
+
+    def test_default_branches_run_in_repo_order_when_no_pr_waits(self):
         lib_main, lib_checkout = self.second_repo()
         pr = self.add_pr(44, "echo ok")
         p = subprocess.run([sys.executable, str(SCRIPT), "tick", "--repo", f"{REPO}={self.checkout}",
                             "--repo", f"owner/lib={lib_checkout}"], env=self.env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.started(), [self.main_sha, lib_main, pr])
+        self.assertEqual(self.final(pr)[-1]["state"], "success")
+        self.assertEqual(self.started(), [pr, self.main_sha, lib_main])
 
     def wait_until_waiting(self, seconds=5):
         """Return once an explicit command holds its place in line (best effort: a script without
@@ -489,7 +509,7 @@ class QueueTest(Harness):
         run_out, run_err = run.communicate(timeout=60)
         tick_out, tick_err = tick.communicate(timeout=60)
         self.assertEqual(run.returncode, 0, run_out + run_err)
-        self.assertEqual(self.started(), [self.main_sha, slow, wanted],
+        self.assertEqual(self.started(), [slow, wanted],
                          "the run went right after the job in progress, ahead of the tick's next job")
         self.assertEqual([s["state"] for s in self.read_state()["statuses"][wanted]], ["pending", "success"],
                          "one run of the sha, by the explicit run")
@@ -509,7 +529,7 @@ class QueueTest(Harness):
         self.assertIn("skipping", p.stdout)
         self.assertEqual(self.started(), [], "the slot was free, and the tick left it to the command holding a place in line as `run` does")
         self.run_ci("tick")
-        self.assertEqual(self.started(), [self.main_sha, pr])
+        self.assertEqual(self.started(), [pr, self.main_sha])
 
     def test_run_reports_a_finished_verdict_without_waiting_for_the_slot(self):
         done = self.add_pr(60, "echo ok")
@@ -532,6 +552,32 @@ class QueueTest(Harness):
             go.touch()
             tick.communicate(timeout=60)
         self.assertEqual(self.final(slow)[-1]["state"], "success", "a run that only read a verdict does not stop the tick")
+
+    def test_a_pr_pushed_while_the_tick_works_runs_before_the_default_branch_head(self):
+        go = self.tmp / "go"
+        slow = self.add_pr(73, self.gated(go))
+        tick = self.background("tick")
+        self.wait_for("the tick to start #73", lambda: self.has_status(slow), tick)
+        late = self.add_pr(74, "echo ok")
+        go.touch()
+        out, err = tick.communicate(timeout=60)
+        self.assertEqual(tick.returncode, 0, err)
+        self.assertEqual(self.started(), [slow, late, self.main_sha],
+                         "a PR someone waits on goes ahead of the default branch head, which was there first")
+
+    def test_a_default_branch_run_that_started_finishes_before_a_pr_that_arrives(self):
+        go = self.tmp / "go"
+        main = self.move_main(self.gated(go))
+        tick = self.background("tick")
+        self.wait_for("the tick to start main", lambda: self.has_status(main), tick)
+        late = self.add_pr(75, "echo ok")
+        self.assertEqual(self.final(main), [], "the branch run is still going")
+        go.touch()
+        out, err = tick.communicate(timeout=60)
+        self.assertEqual(tick.returncode, 0, err)
+        self.assertEqual([s["state"] for s in self.read_state()["statuses"][main]], ["pending", "success"],
+                         "a run that started is never stopped to let a PR in")
+        self.assertEqual(self.started(), [main, late], "the PR ran once the branch run was over")
 
     def test_a_head_pushed_during_a_tick_runs_in_that_tick(self):
         go = self.tmp / "go"
@@ -583,7 +629,7 @@ class SupersededTest(Harness):
         again = self.repush(91, "echo new")
         out, err = tick.communicate(timeout=60)
         self.assertEqual(tick.returncode, 0, err)
-        self.assertEqual(self.started(), [self.main_sha, busy, other, again],
+        self.assertEqual(self.started(), [busy, other, again, self.main_sha],
                          "the new head of a PR this tick already started waits for the PRs it has not")
 
     def test_a_branch_run_goes_on_when_the_branch_moves(self):
@@ -597,6 +643,77 @@ class SupersededTest(Harness):
         out, err = run.communicate(timeout=60)
         self.assertEqual(run.returncode, 0, out + err)
         self.assertEqual(self.final(old)[-1]["state"], "success", "each default branch verdict is kept")
+
+
+class TimeLimitTest(Harness):
+    """A run stopped at the time limit has no verdict: the head runs again, and only a second stop in a row is red."""
+
+    def setUp(self):
+        super().setUp()
+        st = self.read_state()
+        st["statuses"][self.main_sha] = [{"state": "success", "context": "local-ci", "updated_at": "2000-01-01T00:00:00Z"}]
+        self.write_state(st)
+        self.fast = self.tmp / "fast"
+        self.slow_unless_fast = f'[ -e "{self.fast}" ] || sleep 30; echo ok'
+
+    def states(self, sha):
+        return [s["state"] for s in self.read_state()["statuses"][sha]]
+
+    def test_a_run_stopped_for_time_is_not_a_failure_and_a_later_tick_runs_the_head_again(self):
+        sha = self.add_pr(1, self.slow_unless_fast)
+        p = self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.states(sha), ["pending", "pending"], "no red status: the run gave no verdict")
+        said = self.read_state()["statuses"][sha][-1]["description"]
+        self.assertIn("stopped for time after 1s on testhost", said)
+        self.assertRegex(said, r"load \d+ on \d+ cores", "the status says how busy the machine was")
+        self.assertIn("runs again", said)
+        self.assertIn("run 1 of 2", said)
+        self.assertLessEqual(len(said), 140, "GitHub cuts a description at 140 characters")
+        self.assertEqual(self.read_state()["comments"], [], "a stop for time opens no comment")
+        self.assertEqual(self.started(), [sha], "the tick that stopped it does not run it again")
+        self.fast.touch()
+        p = self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started(), [sha, sha], "the next tick runs the head again, with no wait for the pending to go stale")
+        self.assertEqual(self.states(sha)[-1], "success")
+
+    def test_a_second_stop_in_a_row_is_a_failure_with_the_log(self):
+        sha = self.add_pr(2, "echo slow step; " + self.slow_unless_fast)
+        self.run_ci("tick", "--timeout", "1")
+        self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(self.states(sha), ["pending", "pending", "pending", "failure"])
+        said = self.final(sha)[-1]["description"]
+        self.assertIn("timed out after 1s", said)
+        self.assertIn("2 runs in a row", said)
+        comments = self.read_state()["comments"]
+        self.assertEqual(len(comments), 1, "a head that is red gets the log")
+        self.assertIn("slow step", comments[0]["body"])
+        self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(len(self.states(sha)), 4, "a head that stays red is not run a third time")
+
+    def test_the_count_starts_again_after_a_verdict(self):
+        sha = self.add_pr(3, self.slow_unless_fast)
+        self.run_ci("tick", "--timeout", "1")
+        self.fast.touch()
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.states(sha)[-1], "success")
+        self.fast.unlink()
+        p = self.run_ci("run", "--pr", "3", "--force", "--timeout", "1")
+        self.assertEqual(p.returncode, 1, "a run with no verdict is not a pass")
+        self.assertIn("stopped for time", p.stdout)
+        last = self.read_state()["statuses"][sha][-1]
+        self.assertEqual(last["state"], "pending", "one stop after a verdict is the first of a new series")
+        self.assertIn("run 1 of 2", last["description"])
+
+    def test_a_default_branch_head_stopped_for_time_runs_again_too(self):
+        sha = self.move_main(self.slow_unless_fast)
+        self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(self.states(sha), ["pending", "pending"])
+        self.assertIn("stopped for time", self.read_state()["statuses"][sha][-1]["description"])
+        self.fast.touch()
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.states(sha)[-1], "success")
 
 
 REFUSED = {"status": "completed", "conclusion": "failure", "steps": [], "runner_name": None}
@@ -661,6 +778,73 @@ class SameFilesTest(Harness):
         self.run_ci("tick")
         self.assertIn(moved, self.started(), "git says the two commits differ, so the head runs")
 
+    def test_a_partial_pass_is_marked_and_never_stands_in_for_the_same_files(self):
+        pr = self.add_pr(5, 'echo "docs tests only" > "$LOCAL_CI_PARTIAL"; echo ok')
+        self.run_ci("tick")
+        verdict = self.final(pr)[-1]
+        self.assertEqual(verdict["state"], "success")
+        self.assertRegex(verdict["description"], r"^passed in \d+s on testhost, partial run \(docs tests only\)$")
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertIn(merged, self.started(), "the full suite never ran on these files, so the branch head runs")
+
+    def test_a_partial_pass_that_scripts_ci_calls_safe_for_the_same_files_is_reused(self):
+        pr = self.add_pr(6, 'printf "docs tests only\\nsame-files: safe\\n" > "$LOCAL_CI_PARTIAL"; echo ok')
+        self.run_ci("tick")
+        self.assertIn("partial run (docs tests only)", self.final(pr)[-1]["description"])
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertNotIn(merged, self.started())
+        said = self.final(merged)[-1]["description"]
+        self.assertIn(f"same files as {pr[:7]}", said)
+        self.assertIn("partial run", said, "the reused verdict still says the run was partial")
+
+    def test_a_marker_that_is_not_a_small_plain_file_makes_the_pass_partial_and_is_not_believed(self):
+        hostile = {
+            "a link": 'echo "same-files: safe" > "$LOCAL_CI_PARTIAL.real"; ln -s "$LOCAL_CI_PARTIAL.real" "$LOCAL_CI_PARTIAL"',
+            "a folder": 'mkdir "$LOCAL_CI_PARTIAL"',
+            "too big": '{ echo "same-files: safe"; head -c 100000 /dev/zero | tr "\\0" x; } > "$LOCAL_CI_PARTIAL"',
+        }
+        for number, (what, body) in enumerate(hostile.items(), start=10):
+            with self.subTest(what):
+                pr = self.add_pr(number, body + "; echo ok")
+                p = self.run_ci("tick")
+                self.assertEqual(self.final(pr)[-1]["state"], "success", "the marker never changes the verdict")
+                self.assertIn("partial run", self.final(pr)[-1]["description"])
+                self.assertIn("partial marker", p.stderr)
+                merged = self.land(pr)
+                self.run_ci("tick")
+                self.assertIn(merged, self.started(), "a marker that cannot be read safely is never a reason to skip a run")
+
+    def test_what_a_partial_run_says_it_ran_reaches_the_status_as_one_short_plain_line(self):
+        pr = self.add_pr(7, 'printf "\\033[31mdocs\\033[0m   tests only %0300d\\nsecond line\\n" 0 > "$LOCAL_CI_PARTIAL"; echo ok')
+        self.run_ci("tick")
+        said = self.final(pr)[-1]["description"]
+        self.assertIn("partial run (docs tests only 000", said)
+        self.assertNotIn("\x1b", said)
+        self.assertNotIn("second line", said)
+        self.assertLess(len(said), 140)
+
+    def test_a_note_written_before_passes_said_what_they_covered_is_not_reused(self):
+        pr = self.add_pr(8, "echo ok")
+        self.run_ci("tick")
+        self.assertEqual(self.final(pr)[-1]["state"], "success")
+        self.note(pr, names=pr)
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertIn(merged, self.started(), "a note that does not say the run was full proves nothing")
+
+    def test_a_pass_with_no_scratch_folder_to_put_a_marker_in_is_not_reused(self):
+        scratch = self.tmp / "ci-state" / "scratch"
+        scratch.parent.mkdir(parents=True)
+        scratch.write_text("in the way")
+        pr = self.add_pr(9, "echo ok")
+        self.run_ci("tick")
+        self.assertEqual(self.final(pr)[-1]["state"], "success")
+        merged = self.land(pr)
+        self.run_ci("tick")
+        self.assertIn(merged, self.started(), "scripts/ci could not have said the run was partial, so nothing is assumed")
+
     def test_force_runs_the_head_whatever_passed_before(self):
         pr = self.add_pr(3, "echo ok")
         self.run_ci("tick")
@@ -689,8 +873,8 @@ class SameFilesTest(Harness):
         app, lib = N(github="owner/app"), N(github="owner/lib")
         jobs = [N(repo=app, pr=None), N(repo=app, pr=1), N(repo=app, pr=2), N(repo=lib, pr=None), N(repo=lib, pr=7)]
         order = [(j.repo.github, j.pr) for j in local_ci.turn(jobs, {("owner/app", 1): 1})]
-        self.assertEqual(order, [("owner/app", None), ("owner/lib", None), ("owner/app", 2), ("owner/lib", 7),
-                                 ("owner/app", 1)])
+        self.assertEqual(order, [("owner/app", 2), ("owner/lib", 7), ("owner/app", 1), ("owner/app", None),
+                                 ("owner/lib", None)])
 
 
 class AgentPlistTest(Harness):

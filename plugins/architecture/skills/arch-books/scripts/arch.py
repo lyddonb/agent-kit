@@ -4,7 +4,7 @@
     uv run --python 3.12 arch.py check BOOKS [--base REF] [--projects FILE]
     uv run --python 3.12 arch.py summary BOOKS [--json] [--base REF]
     uv run --python 3.12 arch.py survey BOOKS --projects FILE --owner LOGIN [--launch-agents DIR]
-        [--tasks-dir DIR] [--home DIR] [--window-days N] [--dry-run]
+        [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--dry-run]
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
         [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
         [--base REF] [--dry-run]
@@ -21,6 +21,7 @@ import csv
 import errno
 import hashlib
 import io
+import itertools
 import json
 import os
 import plistlib
@@ -30,10 +31,12 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
+from functools import cached_property
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterator, NamedTuple
+from typing import Any, Callable, Iterator, NamedTuple
 
 RISKS = "risks.csv"
 RUBRIC = "rubric.csv"
@@ -44,11 +47,31 @@ LOCK = ".arch.lock"
 OBS_COLUMNS = ("date", "sensor", "subject", "fact", "detail")
 SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing", "gone")
 ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread", "gone")
+LIVENESS_FACTS = ("ok", "failing", "not-loaded", "quiet", "unread", "gone")
+PINS_ACTIONS_FACTS = ("sha", "floating", "none", "unread", "gone")
+PINS_DEPS_FACTS = ("locked", "unlocked", "none", "unread", "gone")
+PINS_FACTS = ("sha", "floating", "locked", "unlocked", "none", "unread", "gone")
+PINS_HALVES = {"actions": PINS_ACTIONS_FACTS, "deps": PINS_DEPS_FACTS}
+PINS_MODES = {"floating": "floating-action", "unlocked": "unlocked-deps"}
+FIRST_PARTY_OWNERS = ("actions", "github")
+SKIPPED_FOLDERS = ("node_modules", ".venv", ".git")
+NODE_LOCKS = ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb")
+PYTHON_LOCKS = ("uv.lock", "poetry.lock", "pdm.lock", "pylock.toml")
+LOCK_NAMES = frozenset(NODE_LOCKS + PYTHON_LOCKS)
+NODE_DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies")
+MAX_PIN_DEPTH = 3
+MAX_PIN_FILES = 200
+MAX_PIN_ENTRIES = 5000
+MAX_PIN_FILE_BYTES = 1_000_000
+MAX_PIN_FLOW_CHARS = 4096
+MAX_BRANCH_NAME = 200
+HEARTBEAT = ("liveness", "survey")
+HEARTBEAT_FACT = "ran"
 GONE = "gone"
 RISK_KINDS = ("launchd", "runner")
+DEFAULT_SENSORS = ("schedule", "activity")
 CONTEXT_AUDIT = "context-audit"
 CONTEXT_AUDIT_FACTS = ("ok", "due", "unread", "gone")
-FACTS = {"schedule": SCHEDULE_FACTS, "activity": ACTIVITY_FACTS, CONTEXT_AUDIT: CONTEXT_AUDIT_FACTS}
 AUDIT_TIMEOUT = 300
 AUDIT_REASONS = {
     "no-record": "no audit record",
@@ -63,10 +86,11 @@ KINDS = ("launchd", "runner", "task")
 RUNNER_PREFIX = "actions.runner."
 SCHEDULE_KEYS = ("KeepAlive", "RunAtLoad", "StartCalendarInterval", "StartInterval", "WatchPaths")
 COMPONENT_STATES = ("proposed", "confirmed")
-COMPONENT_KEYS = ("project", "what", "runs_on", "state", "jobs")
+COMPONENT_KEYS = ("project", "what", "runs_on", "state", "jobs", "quiet_after_days")
 SYSTEMS_KEYS = ("version", "components", "ignore")
 PROJECT_STATES = ("active", "dormant", "proposed")
 UNLISTED = "unlisted-job"
+LIVENESS_MODES = {"failing": "job-failing", "not-loaded": "job-stopped", "quiet": "job-stopped"}
 MAX_LABEL = 200
 MAX_PLIST_BYTES = 1_000_000
 MAX_CONFIG_BYTES = 1_000_000
@@ -74,6 +98,9 @@ MAX_LOG_TAIL = 65_536
 MAX_LOG_ENTRIES = 2000
 MAX_LOG_DEPTH = 16
 MAX_WINDOW_DAYS = 60
+MAX_QUIET_DAYS = 60
+MAX_LIST_BYTES = 1_000_000
+LIST_HEADER = "PID\tStatus\tLabel"
 UNCOUNTED_MOVES = ("clone:", "branch:", "reset:")
 RISK_COLUMNS = ("risk_id", "date", "event", "component", "failure_mode", "consequence",
                 "likelihood", "detection", "evidence", "question", "note")
@@ -124,6 +151,12 @@ _SECTION = re.compile(r'\[\s*([A-Za-z][A-Za-z0-9.-]*)(?:\s+"([^"\\]*)")?\s*\]')
 _KEYLINE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*=(.*)")
 _PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+_INDICATOR = re.compile(r"[|>](?:[1-9][+-]?|[+-][1-9]?)?")
+_USE_SHA = re.compile(r"[0-9a-fA-F]{40}")
+_USE_DIGEST = re.compile(r"@(?:sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0-9a-f]{128})\Z")
+_USE_TAG = re.compile(r"v?[0-9][0-9A-Za-z._+-]*")
+_HEAD_REF = re.compile(r"ref:\s*(refs/\S+)")
+_REQUIREMENT_HEAD = re.compile(r"[A-Za-z0-9]")
 _FORMULA_FIRST = "=+-@＝＋－＠"
 
 
@@ -742,6 +775,9 @@ class Systems:
     claims: dict
     ignore: tuple
 
+    def quiet_after(self, key: str) -> int | None:
+        return self.components[self.claims[key]].get("quiet_after_days")
+
 
 def _line_of(text: str, name: str) -> int:
     for number, line in enumerate(text.splitlines(), 1):
@@ -797,6 +833,10 @@ def read_systems(data: bytes, project_ids: set | None = None) -> tuple["Systems 
             plain_text(str(cid), f"component {cid} {field_name}", body.get(field_name))
         if body.get("state") not in COMPONENT_STATES:
             report(str(cid), f"component {cid} state must be one of {', '.join(COMPONENT_STATES)}")
+        if "quiet_after_days" in body:
+            days = body["quiet_after_days"]
+            if type(days) is not int or not 1 <= days <= MAX_QUIET_DAYS:
+                report(str(cid), f"component {cid} quiet_after_days must be a whole number from 1 to {MAX_QUIET_DAYS}")
         project = body.get("project")
         if project_ids is not None and isinstance(project, str) and project and project not in project_ids:
             report(str(cid), f"component {cid} project {sanitize(project)} is not in the projects file")
@@ -836,7 +876,7 @@ def read_systems(data: bytes, project_ids: set | None = None) -> tuple["Systems 
         entries.append(entry)
     if problems:
         return None, problems
-    return Systems(components, claims, tuple(entries)), []
+    return Systems({str(cid): body for cid, body in components.items()}, claims, tuple(entries)), []
 
 
 def fold_observations(rows: list[Row]) -> tuple[dict, list[Problem]]:
@@ -850,17 +890,15 @@ def fold_observations(rows: list[Row]) -> tuple[dict, list[Problem]]:
             problems.append(Problem(OBSERVATIONS, row.line, message))
 
         sensor, fact, subject, when = cells["sensor"], cells["fact"], cells["subject"], cells["date"]
-        if sensor not in FACTS:
-            report(f"sensor must be one of {', '.join(FACTS)}")
+        if sensor not in SENSORS:
+            report(f"sensor must be one of {', '.join(SENSORS)}")
             continue
-        if fact not in FACTS[sensor]:
-            report(f"{sensor} fact must be one of {', '.join(FACTS[sensor])}")
-        if sensor == "schedule":
-            why = job_key_problem(subject)
-            if why:
-                report(f"subject {why}")
-        elif not _PROJECT.fullmatch(subject):
-            report("subject must be a project id of letters, digits, dots, underscores and hyphens, at most 64 characters")
+        allowed = SENSORS[sensor].facts_for(subject)
+        if fact not in allowed:
+            report(f"{sensor} fact must be one of {', '.join(allowed)}")
+        why = SENSORS[sensor].subject_problem(subject)
+        if why:
+            report(f"subject {why}")
         dated = valid_date(when)
         if not dated:
             report("date must be a real date like 2026-11-27")
@@ -891,8 +929,8 @@ class Inspection:
     systems: "Systems | None"
 
 
-def open_regular(path: Path, flags: int = 0) -> int:
-    return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | flags)
+def open_regular(path: Path | str, flags: int = 0, dir_fd: int | None = None) -> int:
+    return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | flags, dir_fd=dir_fd)
 
 
 def read_file(root: Path, name: str, required: bool) -> bytes | None:
@@ -1108,6 +1146,7 @@ class Job(NamedTuple):
     key: str
     program: str
     schedule: str
+    logs: tuple = ()
 
 
 class Obs(NamedTuple):
@@ -1205,7 +1244,8 @@ def scan_launch_agents(root: Path) -> tuple[dict, list]:
             skips.append(f"launchd {shown}: repeats the label of an earlier file")
             continue
         schedule = ",".join(item for item in SCHEDULE_KEYS if item in data) or "none"
-        jobs[key] = Job(key, base, schedule)
+        logs = tuple(path for path in (data.get("StandardOutPath"), data.get("StandardErrorPath")) if isinstance(path, str) and path)
+        jobs[key] = Job(key, base, schedule, logs)
     return jobs, skips
 
 
@@ -1290,12 +1330,17 @@ def link_kind(path: Path) -> str | None:
     return "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "other"
 
 
-def read_small(path: Path, limit: int) -> bytes | None:
+def read_small(path: Path | str, limit: int, dir_fd: int | None = None) -> bytes | None:
     try:
-        descriptor = open_regular(path)
+        descriptor = open_regular(path, dir_fd=dir_fd)
     except OSError:
         return None
-    with os.fdopen(descriptor, "rb") as handle:
+    try:
+        handle = os.fdopen(descriptor, "rb")
+    except OSError:
+        os.close(descriptor)
+        return None
+    with handle:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
             return None
@@ -1347,6 +1392,10 @@ def read_tail(path: Path) -> bytes | None:
     if data[:1] == b"\n":
         return data[1:]
     return data.partition(b"\n")[2]
+
+
+def stamp_limit(today: date) -> int:
+    return int(datetime.combine(today + timedelta(days=2), time.min, tzinfo=timezone.utc).timestamp())
 
 
 def counted_move(line: str, limit: int) -> int | None:
@@ -1433,7 +1482,7 @@ def scan_project(project: Project, home: Path, owner: str, today: date, window_d
     last = ""
     read = 0
     skips: list = []
-    limit = int(datetime.combine(today + timedelta(days=2), time.min, tzinfo=timezone.utc).timestamp())
+    limit = stamp_limit(today)
     for position, raw in enumerate(project.paths, 1):
         clone = owned_clone(raw, position, home, owner)
         if isinstance(clone, str):
@@ -1471,6 +1520,496 @@ def scan_project(project: Project, home: Path, owner: str, today: date, window_d
         else:
             fact = "dormant-busy" if recent else "consistent"
     return Activity(fact, last or "none", read, skips)
+
+
+def classify_use(value: str) -> str | None:
+    if value.startswith("./"):
+        return None
+    if value.startswith("docker://"):
+        return "sha" if _USE_DIGEST.search(value) else "tag"
+    repo, at, ref = value.rpartition("@")
+    if at and _USE_SHA.fullmatch(ref):
+        return "sha"
+    if at and _USE_TAG.fullmatch(ref):
+        return "first_party_tag" if repo.partition("/")[0].lower() in FIRST_PARTY_OWNERS else "tag"
+    return "branch"
+
+
+def use_text(value: str) -> str | None:
+    value = value.strip()
+    if value[:1] in ("'", '"'):
+        end = value.find(value[0], 1)
+        value = value[1:end] if end > 0 else value[1:]
+    else:
+        value = re.split(r"\s#", value, maxsplit=1)[0]
+    return value.strip() or None
+
+
+def split_key(text: str) -> tuple | None:
+    if text[:1] in ("'", '"'):
+        end = text.find(text[0], 1)
+        after = text[end + 1:].lstrip() if end > 0 else ""
+        if not after.startswith(":"):
+            return None
+        key, value = text[1:end], after[1:]
+    else:
+        key, colon, value = text.partition(":")
+        if not colon:
+            return None
+        key = key.strip()
+    if value[:1] not in ("", " ", "\t"):
+        return None
+    return key, value.strip()
+
+
+def is_indicator(value: str) -> bool:
+    words = value.split(None, 1)
+    return bool(words) and _INDICATOR.fullmatch(words[0]) is not None and (len(words) == 1 or words[1].startswith("#"))
+
+
+def flow_pairs(text: str) -> list | None:
+    depth, start, quote, escaped = 0, 1, "", False
+    pieces = []
+    for position, char in enumerate(text):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+            if depth == 0:
+                pieces.append(text[start:position])
+                return [pair for pair in (split_key(piece.strip()) for piece in pieces) if pair is not None]
+        elif char == "," and depth == 1:
+            pieces.append(text[start:position])
+            start = position + 1
+    return None
+
+
+def workflow_uses(text: str) -> tuple:
+    values: list = []
+    unreadable = 0
+    below = None
+    for raw in text.splitlines():
+        body = raw.lstrip(" ")
+        if not body.strip():
+            continue
+        indent = len(raw) - len(body)
+        if below is not None:
+            if indent > below:
+                continue
+            below = None
+        dash = indent
+        position = 0
+        while body[position:position + 1] == "-" and body[position + 1:position + 2] in ("", " ", "\t"):
+            dash = indent + position
+            position += 1
+            while body[position:position + 1] in (" ", "\t"):
+                position += 1
+        column = indent + position
+        body = body[position:]
+        if not body:
+            continue
+        if body[0] == "{":
+            pairs = flow_pairs(body) if len(body) <= MAX_PIN_FLOW_CHARS else None
+            if pairs is None:
+                unreadable += 1
+                continue
+        elif is_indicator(body):
+            below = dash
+            continue
+        else:
+            pair = split_key(body)
+            pairs = [pair] if pair is not None else []
+            if pair is not None and is_indicator(pair[1]):
+                below = column
+                unreadable += pair[0] == "uses"
+                continue
+        for key, value in pairs:
+            used = use_text(value) if key == "uses" else None
+            if used is not None:
+                values.append(used)
+    return values, unreadable
+
+
+def list_declares(lines: list, position: int, value: str) -> bool:
+    if value == "[":
+        following = position + 1
+        while following < len(lines) and not lines[following]:
+            following += 1
+        return following < len(lines) and not lines[following].startswith("]")
+    return value.startswith("[") and value.strip("[] ") != ""
+
+
+def pyproject_declares(text: str) -> bool:
+    section = ""
+    lines = [line.split("#", 1)[0].strip() for line in text.splitlines()]
+    for position, line in enumerate(lines):
+        if line.startswith("["):
+            section = line.strip("[] ")
+            continue
+        key, equals, value = line.partition("=")
+        key, value = key.strip().strip('"'), value.strip()
+        if not equals:
+            continue
+        if (section, key) in (("project", "dependencies"), ("tool.uv", "dev-dependencies")):
+            if list_declares(lines, position, value):
+                return True
+        elif section in ("project.optional-dependencies", "dependency-groups"):
+            if list_declares(lines, position, value):
+                return True
+        elif key != "python" and (section == "tool.poetry.dependencies"
+                                  or section.startswith("tool.poetry.group.") and section.endswith(".dependencies")):
+            return True
+    return False
+
+
+def requirement_lines(text: str) -> list:
+    lines = (re.split(r"\s#", raw.strip().rstrip("\\"), maxsplit=1)[0].strip() for raw in text.splitlines())
+    return [line for line in lines if _REQUIREMENT_HEAD.match(line)]
+
+
+def is_manifest_name(name: str) -> bool:
+    return name in ("package.json", "pyproject.toml") or name.startswith("requirements") and name.endswith(".txt")
+
+
+def judge_manifest(name: str, text: str, locks: set, listed_fully: bool = True) -> tuple | None:
+    if name == "package.json":
+        try:
+            tree = json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(tree, dict):
+            return None
+        declares = any(isinstance(tree.get(key), dict) and tree[key] for key in NODE_DEPENDENCY_KEYS)
+        return declares, declares and listed_fully and not locks.intersection(NODE_LOCKS)
+    if name == "pyproject.toml":
+        declares = pyproject_declares(text)
+        return declares, declares and listed_fully and not locks.intersection(PYTHON_LOCKS)
+    lines = requirement_lines(text)
+    return bool(lines), any("==" not in line.partition(";")[0] for line in lines)
+
+
+@dataclass
+class CloneFindings:
+    uses: dict = field(default_factory=lambda: {"sha": 0, "tag": 0, "branch": 0, "first_party_tag": 0})
+    files: int = 0
+    reads: int = 0
+    listed: int = 0
+    manifests: int = 0
+    unlocked: int = 0
+    actions_incomplete: bool = False
+    deps_incomplete: bool = False
+    notes: list = field(default_factory=list)
+
+    def add(self, other: "CloneFindings") -> None:
+        for kind, count in other.uses.items():
+            self.uses[kind] += count
+        self.files += other.files
+        self.manifests += other.manifests
+        self.unlocked += other.unlocked
+        self.actions_incomplete |= other.actions_incomplete
+        self.deps_incomplete |= other.deps_incomplete
+
+
+def branch_of(data: bytes | None, prefix: str) -> str | None:
+    found = _HEAD_REF.fullmatch(data.decode("utf-8", "replace").strip()) if data is not None else None
+    if found is None or not found[1].startswith(prefix):
+        return None
+    name = found[1][len(prefix):]
+    return name if name and len(name) <= MAX_BRANCH_NAME and name.isprintable() else None
+
+
+FOLDER_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+
+
+@contextlib.contextmanager
+def opened_folder(name: Path | str, parent: int | None = None) -> Iterator[int]:
+    descriptor = os.open(name, FOLDER_FLAGS | (getattr(os, "O_NOFOLLOW", 0) if parent is not None else 0), dir_fd=parent)
+    try:
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+def open_chain(stack: contextlib.ExitStack, descriptor: int, parts: tuple) -> int:
+    for part in parts:
+        descriptor = stack.enter_context(opened_folder(part, descriptor))
+    return descriptor
+
+
+def on_default_branch(clone: Path) -> bool:
+    with contextlib.ExitStack() as stack:
+        try:
+            git_dir = open_chain(stack, stack.enter_context(opened_folder(clone)), (".git",))
+            origin = open_chain(stack, git_dir, ("refs", "remotes", "origin"))
+        except OSError:
+            return False
+        default = branch_of(read_small("HEAD", MAX_CONFIG_BYTES, dir_fd=origin), "refs/remotes/origin/")
+        current = branch_of(read_small("HEAD", MAX_CONFIG_BYTES, dir_fd=git_dir), "refs/heads/")
+    return default is not None and default == current
+
+
+def read_pin_text(folder: int, name: str, found: CloneFindings) -> str | None:
+    found.reads += 1
+    data = read_small(name, MAX_PIN_FILE_BYTES, dir_fd=folder)
+    return None if data is None else data.decode("utf-8", "replace")
+
+
+def sorted_entries(folder: int, limit: int) -> tuple:
+    with os.scandir(folder) as listing:
+        taken = list(itertools.islice(listing, limit + 1))
+    return sorted(taken[:limit], key=lambda entry: entry.name), len(taken) > limit
+
+
+def read_workflows(root: int, found: CloneFindings) -> None:
+    with contextlib.ExitStack() as stack:
+        try:
+            folder = open_chain(stack, root, (".github", "workflows"))
+            entries, cut = sorted_entries(folder, MAX_PIN_ENTRIES - found.listed)
+        except FileNotFoundError:
+            return
+        except OSError:
+            found.actions_incomplete = True
+            found.notes.append("the workflows folder is not a plain readable folder, not read")
+            return
+        found.listed += len(entries)
+        links = unreadable = capped = unread_uses = 0
+        for entry in entries:
+            if not entry.name.endswith((".yml", ".yaml")):
+                continue
+            if entry.is_symlink():
+                links += 1
+            elif not entry.is_file(follow_symlinks=False):
+                unreadable += 1
+            elif found.reads >= MAX_PIN_FILES:
+                capped += 1
+            else:
+                text = read_pin_text(folder, entry.name, found)
+                if text is None:
+                    unreadable += 1
+                    continue
+                found.files += 1
+                values, hidden = workflow_uses(text)
+                unread_uses += hidden
+                for value in values:
+                    kind = classify_use(value)
+                    if kind is not None:
+                        found.uses[kind] += 1
+    for count, why in ((links, "workflow symlinks, not followed"), (unreadable, "workflow files that could not be read"),
+                       (capped, f"workflow files past the {MAX_PIN_FILES} file cap, not read"),
+                       (unread_uses, "uses entries that could not be read"),
+                       (int(cut), f"workflows listing stopped at {MAX_PIN_ENTRIES} entries")):
+        if count:
+            found.actions_incomplete = True
+            found.notes.append(f"{count} {why}")
+
+
+def read_manifests(root: int, found: CloneFindings) -> None:
+    pending = deque([((), frozenset())])
+    links = folder_links = unreadable = capped = 0
+    stopped = False
+    while pending and not stopped:
+        parts, above = pending.popleft()
+        with contextlib.ExitStack() as stack:
+            try:
+                folder = open_chain(stack, root, parts)
+                entries, cut = sorted_entries(folder, MAX_PIN_ENTRIES - found.listed)
+            except OSError:
+                unreadable += 1
+                continue
+            found.listed += len(entries)
+            stopped = cut
+            siblings: set = set()
+            candidates = []
+            subfolders = []
+            for entry in entries:
+                walked = entry.name not in SKIPPED_FOLDERS and len(parts) < MAX_PIN_DEPTH
+                if entry.is_symlink():
+                    links += is_manifest_name(entry.name)
+                    folder_links += walked and not is_manifest_name(entry.name) and entry.is_dir()
+                elif entry.is_dir(follow_symlinks=False):
+                    if walked:
+                        subfolders.append(parts + (entry.name,))
+                elif entry.is_file(follow_symlinks=False):
+                    siblings.add(entry.name)
+                    if is_manifest_name(entry.name):
+                        candidates.append(entry)
+            locks = above | siblings.intersection(LOCK_NAMES)
+            pending.extend((subfolder, locks) for subfolder in subfolders)
+            for entry in candidates:
+                if found.reads >= MAX_PIN_FILES:
+                    capped += 1
+                    continue
+                text = read_pin_text(folder, entry.name, found)
+                judged = judge_manifest(entry.name, text, locks, not cut) if text is not None else None
+                if judged is None:
+                    unreadable += 1
+                    continue
+                found.manifests += judged[0]
+                found.unlocked += judged[1]
+    for count, why in ((links, "manifest symlinks, not followed"), (unreadable, "manifests or folders that could not be read"),
+                       (capped, f"manifests past the {MAX_PIN_FILES} file cap, not read"),
+                       (int(stopped), f"clone listing stopped at {MAX_PIN_ENTRIES} entries")):
+        if count:
+            found.deps_incomplete = True
+            found.notes.append(f"{count} {why}")
+    if folder_links:
+        found.notes.append(f"{folder_links} folder symlinks, not followed")
+
+
+def scan_clone_pins(root: Path) -> CloneFindings:
+    found = CloneFindings()
+    with contextlib.ExitStack() as stack:
+        try:
+            descriptor = stack.enter_context(opened_folder(root))
+        except OSError:
+            found.actions_incomplete = found.deps_incomplete = True
+            found.notes.append("the clone folder could not be opened, not read")
+            return found
+        read_workflows(descriptor, found)
+        read_manifests(descriptor, found)
+    return found
+
+
+def actions_fact(found: CloneFindings) -> str:
+    uses = found.uses
+    if uses["tag"] + uses["branch"]:
+        return "floating"
+    if found.actions_incomplete:
+        return "unread"
+    return "sha" if sum(uses.values()) else "none"
+
+
+def deps_fact(found: CloneFindings) -> str:
+    if found.unlocked:
+        return "unlocked"
+    if found.deps_incomplete:
+        return "unread"
+    return "locked" if found.manifests else "none"
+
+
+class PinsReading(NamedTuple):
+    actions: Obs | None
+    deps: Obs | None
+    skips: list
+    path_skips: list
+
+
+def scan_pins(pid: str, project: Project, home: Path, owner: str) -> PinsReading:
+    total = CloneFindings()
+    skips: list = []
+    path_skips: list = []
+    read = False
+    for position, raw in enumerate(project.paths, 1):
+        clone = owned_clone(raw, position, home, owner)
+        if isinstance(clone, str):
+            path_skips.append(clone)
+        elif not on_default_branch(clone.path):
+            skips.append(f"{clone.shown}: not on its default branch, not read")
+        else:
+            found = scan_clone_pins(clone.path)
+            if not on_default_branch(clone.path):
+                skips.append(f"{clone.shown}: not on its default branch, not read")
+                continue
+            total.add(found)
+            skips += [f"{clone.shown}: {note}" for note in found.notes]
+            read = True
+    if not read:
+        return PinsReading(None, None, skips, path_skips)
+    uses = total.uses
+    actions = Obs("pins", f"{pid}:actions", actions_fact(total),
+                  f"sha={uses['sha']}; tag={uses['tag']}; branch={uses['branch']}; first_party_tag={uses['first_party_tag']}; files={total.files}")
+    deps = Obs("pins", f"{pid}:deps", deps_fact(total), f"manifests={total.manifests}; unlocked={total.unlocked}")
+    return PinsReading(actions, deps, skips, path_skips)
+
+
+class Entry(NamedTuple):
+    running: bool
+    status: int
+
+
+class Standing(NamedTuple):
+    loaded: bool | None
+    running: bool | None
+    status: int | None
+    last_output: date | None
+
+
+_LIST_PID = re.compile(r"-|[0-9]{1,10}")
+_LIST_STATUS = re.compile(r"-?[0-9]{1,10}")
+
+
+def read_launchd_list(path: str, wanted: set) -> dict:
+    data = read_small(Path(path), MAX_LIST_BYTES)
+    if data is None:
+        raise Unusable(f"--launchd-list is not a readable regular file of at most {MAX_LIST_BYTES} bytes (a symlink is not followed)")
+    lines = data.decode("utf-8", "replace").split("\n")
+    if lines[0] != LIST_HEADER:
+        raise Unusable("--launchd-list does not start with the header line launchctl list prints, so it is not read as a list")
+    entries: dict = {}
+    for line in lines[1:]:
+        parts = line.split("\t")
+        if len(parts) != 3 or parts[2] not in wanted or parts[2] in entries:
+            continue
+        pid, status, label = parts
+        if _LIST_PID.fullmatch(pid) and _LIST_STATUS.fullmatch(status):
+            entries[label] = Entry(pid != "-", int(status))
+    return entries
+
+
+def newest_output(paths: tuple, today: date) -> date | None:
+    limit = stamp_limit(today)
+    newest = None
+    for raw in paths:
+        if not os.path.isabs(raw):
+            continue
+        try:
+            info = os.lstat(raw)
+        except (OSError, ValueError):
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        stamp = info.st_mtime
+        if 0 <= stamp < limit and (newest is None or stamp > newest):
+            newest = stamp
+    return None if newest is None else datetime.fromtimestamp(int(newest), timezone.utc).date()
+
+
+def liveness_fact(standing: Standing, quiet_after: int | None, today: date) -> str:
+    if standing.loaded is False:
+        return "not-loaded"
+    if standing.loaded and not standing.running and standing.status > 0:
+        return "failing"
+    if quiet_after is not None and standing.last_output is not None and (today - standing.last_output).days > quiet_after:
+        return "quiet"
+    if standing.loaded or standing.last_output is not None:
+        return "ok"
+    return "unread"
+
+
+def standing_of(entry: Entry | None, listed: bool, has_plist: bool, last_output: date | None) -> Standing:
+    if not listed or (entry is None and not has_plist):
+        return Standing(None, None, None, last_output)
+    if entry is None:
+        return Standing(False, False, None, last_output)
+    return Standing(True, entry.running, entry.status, last_output)
+
+
+def standing_detail(standing: Standing) -> str:
+    def word(value: bool | None) -> str:
+        return "unread" if value is None else "yes" if value else "no"
+
+    status = "none" if standing.status is None else str(standing.status)
+    last = "none" if standing.last_output is None else standing.last_output.isoformat()
+    return f"exit={status}; running={word(standing.running)}; loaded={word(standing.loaded)}; last_output={last}"
 
 
 def repo_of(origin: str) -> str | None:
@@ -1610,44 +2149,257 @@ def csv_bytes(columns: tuple, rows: list) -> bytes:
     return buffer.getvalue().encode("utf-8")
 
 
-def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activities: dict, projects: dict,
-                questions: str, today: str, audits: list | None = None) -> dict:
+class Reading:
+    def __init__(self, names: tuple, systems: Systems, projects: dict, launch_agents: Path, tasks_dir: Path,
+                 home: Path, owner: str, today: date, window_days: int, launchd_list: str | None = None,
+                 heartbeat: bool = False, audit_script: Path | None = None):
+        self.names = names
+        self.audit_script = audit_script
+        self.heartbeat = heartbeat
+        self.launchd_list = launchd_list
+        self.systems = systems
+        self.projects = projects
+        self.launch_agents = launch_agents
+        self.tasks_dir = tasks_dir
+        self.home = home
+        self.owner = owner
+        self.today = today
+        self.window_days = window_days
+
+    @cached_property
+    def agents(self) -> tuple[dict, list]:
+        return scan_launch_agents(self.launch_agents)
+
+    @cached_property
+    def tasks(self) -> tuple[dict, list]:
+        return scan_tasks(self.tasks_dir)
+
+    @cached_property
+    def found(self) -> dict:
+        return {**self.agents[0], **self.tasks[0]}
+
+    @cached_property
+    def activities(self) -> dict:
+        return {pid: scan_project(self.projects[pid], self.home, self.owner, self.today, self.window_days)
+                for pid in sorted(self.projects)}
+
+    @cached_property
+    def launchd(self) -> dict | None:
+        if self.launchd_list is None:
+            return None
+        wanted = {key.partition(":")[2] for key in self.systems.claims if key.partition(":")[0] in RISK_KINDS}
+        return read_launchd_list(self.launchd_list, wanted)
+
+
+class Sensor(NamedTuple):
+    name: str
+    heading: str
+    facts: tuple
+    facts_for: Callable
+    observe: Callable
+    subject_problem: Callable
+    risk_for: Callable
+    ask_for: Callable
+    listed: Callable
+
+
+def observe_schedule(reading: Reading) -> tuple[list, list]:
+    return classify_jobs(reading.found, reading.systems), reading.agents[1] + reading.tasks[1]
+
+
+def observe_activity(reading: Reading) -> tuple[list, list]:
+    found = sorted(reading.activities.items())
+    return ([Obs("activity", pid, activity.fact,
+                 f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}")
+             for pid, activity in found],
+            [f"project {pid}: {skip}" for pid, activity in found for skip in activity.skipped])
+
+
+def observe_pins(reading: Reading) -> tuple[list, list]:
+    out: list = []
+    skips: list = []
+    for pid in sorted(reading.projects):
+        found = scan_pins(pid, reading.projects[pid], reading.home, reading.owner)
+        out += [obs for obs in (found.actions, found.deps) if obs is not None]
+        skips += [f"pins, project {pid}: {skip}"
+                  for skip in found.skips + ([] if "activity" in reading.names else found.path_skips)]
+    return out, skips
+
+
+def observe_context_audit(reading: Reading) -> tuple[list, list]:
+    found, skips = scan_audits(reading.audit_script, reading.projects, reading.home, reading.owner, reading.today.isoformat())
+    return found, [f"context audit, {skip}" for skip in skips]
+
+
+def observe_liveness(reading: Reading) -> tuple[list, list]:
+    systems = reading.systems
+    jobs = reading.agents[0]
+    listing = reading.launchd
+    out = []
+    for key in sorted(systems.claims):
+        kind, _, label = key.partition(":")
+        if kind not in RISK_KINDS:
+            continue
+        plist = jobs.get(key)
+        last = newest_output(plist.logs if plist else (), reading.today)
+        standing = standing_of(None if listing is None else listing.get(label), listing is not None, plist is not None, last)
+        fact = liveness_fact(standing, systems.quiet_after(key), reading.today)
+        out.append(Obs("liveness", key, fact, standing_detail(standing)))
+    return out, [] if "schedule" in reading.names else reading.agents[1]
+
+
+def liveness_subject_problem(subject: str) -> str | None:
+    if subject == HEARTBEAT[1] or (job_key_problem(subject) is None and subject.partition(":")[0] in RISK_KINDS):
+        return None
+    return "must be survey, or launchd:LABEL or runner:LABEL"
+
+
+def liveness_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+    mode = LIVENESS_MODES.get(obs.fact)
+    if mode is None or obs.subject not in systems.claims:
+        return None
+    return (systems.claims[obs.subject], mode, f"survey {today}: {obs.subject} is {obs.fact}")
+
+
+def liveness_facts_for(subject: str) -> tuple:
+    return (HEARTBEAT_FACT,) if subject == HEARTBEAT[1] else LIVENESS_FACTS
+
+
+def pins_subject_problem(subject: str) -> str | None:
+    pid, colon, half = subject.rpartition(":")
+    if colon and half in PINS_HALVES and _PROJECT.fullmatch(pid):
+        return None
+    return "must be PROJECT:actions or PROJECT:deps, with a project id of letters, digits, dots, underscores and hyphens, at most 64 characters"
+
+
+def pins_facts_for(subject: str) -> tuple:
+    return PINS_HALVES.get(subject.rpartition(":")[2], PINS_FACTS)
+
+
+def pins_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+    mode = PINS_MODES.get(obs.fact)
+    if mode is None:
+        return None
+    return component_for(f"project:{obs.subject.rpartition(':')[0]}"), mode, f"survey {today}: {obs.subject} is {obs.fact}"
+
+
+def pins_listed(reading: Reading) -> set:
+    return {("pins", f"{pid}:{half}") for pid in reading.projects for half in PINS_HALVES}
+
+
+def no_keys(reading: Reading) -> set:
+    return set()
+
+
+def schedule_subject_problem(subject: str) -> str | None:
+    return job_key_problem(subject)
+
+
+def activity_subject_problem(subject: str) -> str | None:
+    if _PROJECT.fullmatch(subject):
+        return None
+    return "must be a project id of letters, digits, dots, underscores and hyphens, at most 64 characters"
+
+
+def schedule_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+    if obs.fact != "unlisted" or obs.subject.partition(":")[0] not in RISK_KINDS:
+        return None
+    return (component_for(obs.subject), UNLISTED, f"survey {today}: {obs.subject} has no component in systems.yaml")
+
+
+def every_fact(facts: tuple) -> Callable:
+    return lambda subject: facts
+
+
+def no_risk(obs: Obs, systems: Systems, today: str) -> None:
+    return None
+
+
+def activity_question(obs: Obs, reading: Reading) -> tuple | None:
+    if obs.fact not in ("active-quiet", "dormant-busy"):
+        return None
+    return activity_ask(obs.subject, reading.projects[obs.subject].state, obs.fact, obs.detail)
+
+
+def audit_question(obs: Obs, reading: Reading) -> tuple | None:
+    return audit_ask(obs.subject, obs.detail) if obs.fact == "due" else None
+
+
+def no_question(obs: Obs, reading: Reading) -> None:
+    return None
+
+
+SENSORS = {sensor.name: sensor for sensor in (
+    Sensor("schedule", "jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):",
+           SCHEDULE_FACTS, every_fact(SCHEDULE_FACTS), observe_schedule, schedule_subject_problem, schedule_risk,
+           no_question, no_keys),
+    Sensor("activity", "projects by fact:", ACTIVITY_FACTS, every_fact(ACTIVITY_FACTS), observe_activity,
+           activity_subject_problem, no_risk, activity_question, no_keys),
+    Sensor("liveness", "liveness by fact:", LIVENESS_FACTS + (HEARTBEAT_FACT,), liveness_facts_for, observe_liveness,
+           liveness_subject_problem, liveness_risk, no_question, no_keys),
+    Sensor("pins", "pins by fact:", PINS_FACTS, pins_facts_for, observe_pins, pins_subject_problem, pins_risk,
+           no_question, pins_listed),
+    Sensor(CONTEXT_AUDIT, "repos by context audit:", CONTEXT_AUDIT_FACTS, every_fact(CONTEXT_AUDIT_FACTS),
+           observe_context_audit, activity_subject_problem, no_risk, audit_question, no_keys),
+)}
+FLAGGED_SENSORS = (CONTEXT_AUDIT,)
+NAMED_SENSORS = tuple(name for name in SENSORS if name not in FLAGGED_SENSORS)
+
+
+def parse_sensors(text: str | None) -> tuple:
+    if text is None:
+        return DEFAULT_SENSORS
+    names = text.split(",")
+    for name in names:
+        if name not in NAMED_SENSORS:
+            raise Unusable(f"--sensors names {sanitize(name) or 'nothing'}, which is not a sensor; use a comma-separated list of {', '.join(NAMED_SENSORS)}")
+    if len(set(names)) != len(names):
+        raise Unusable("--sensors names a sensor twice")
+    return tuple(name for name in NAMED_SENSORS if name in names)
+
+
+def sensors_on(named: tuple, audit: bool) -> tuple:
+    return tuple(name for name in SENSORS if name in named or (audit and name == CONTEXT_AUDIT))
+
+
+def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, questions: str, today: str) -> dict:
     systems = inspection.systems
-    current = classify_jobs(found, systems)
-    for pid in sorted(activities):
-        activity = activities[pid]
-        current.append(Obs("activity", pid, activity.fact,
-                           f"last_ref_move={activity.last_ref_move}; read={activity.read}; skipped={len(activity.skipped)}"))
-    ran = {"schedule", "activity"} | ({CONTEXT_AUDIT} if audits is not None else set())
-    current += audits or []
+    seen = [SENSORS[name].observe(reading) for name in reading.names]
+    current = [obs for found, _ in seen for obs in found]
+    skips = [skip for _, found in seen for skip in found]
     produced = {(obs.sensor, obs.subject) for obs in current}
+    for name in reading.names:
+        produced |= SENSORS[name].listed(reading)
     for key in sorted(inspection.observations):
-        if key not in produced and key[0] in ran and inspection.observations[key]["fact"] != GONE:
+        if key[0] in reading.names and key != HEARTBEAT and key not in produced and inspection.observations[key]["fact"] != GONE:
             current.append(Obs(key[0], key[1], GONE, "not found"))
     added = [obs for obs in current
              if (inspection.observations.get((obs.sensor, obs.subject)) or {}).get("fact") != obs.fact]
+    if reading.heartbeat:
+        beat = inspection.observations.get(HEARTBEAT)
+        if beat is None or beat["date"] < today:
+            judged = sum(1 for obs in current if obs.sensor == "liveness" and obs.fact != GONE)
+            added.append(Obs(*HEARTBEAT, HEARTBEAT_FACT, f"jobs={judged}; list={'yes' if reading.launchd is not None else 'no'}"))
     taken = {(risk.component, risk.failure_mode) for risk in inspection.risks.values()}
     next_id = max((int(risk_id[1:]) for risk_id in inspection.risks), default=0) + 1
-    scores = inspection.rubric[UNLISTED]
     risk_rows = []
     for obs in current:
-        if obs.sensor != "schedule" or obs.fact != "unlisted" or obs.subject.partition(":")[0] not in RISK_KINDS:
+        concern = SENSORS[obs.sensor].risk_for(obs, systems, today) if obs.sensor in SENSORS else None
+        if concern is None:
             continue
-        component = component_for(obs.subject)
-        if (component, UNLISTED) in taken:
+        component, mode, evidence = concern
+        scores = inspection.rubric.get(mode)
+        if scores is None or (component, mode) in taken:
             continue
-        taken.add((component, UNLISTED))
+        taken.add((component, mode))
         risk_id = f"A{next_id}"
         next_id += 1
         blank = {column: "" for column in RISK_COLUMNS}
         risk_rows.append({**blank, "risk_id": risk_id, "date": today, "event": "observe", "component": component,
-                          "failure_mode": UNLISTED,
-                          "evidence": f"survey {today}: {obs.subject} has no component in systems.yaml"})
+                          "failure_mode": mode, "evidence": evidence})
         risk_rows.append({**blank, "risk_id": risk_id, "date": today, "event": "open",
                           "consequence": str(scores[0]), "likelihood": str(scores[1]), "detection": str(scores[2])})
-    asks = [activity_ask(obs.subject, projects[obs.subject].state, obs.fact, obs.detail) for obs in added
-            if obs.sensor == "activity" and obs.fact in ("active-quiet", "dormant-busy")]
-    asks += [audit_ask(obs.subject, obs.detail) for obs in added if obs.sensor == CONTEXT_AUDIT and obs.fact == "due"]
+    asks = [ask for obs in added if obs.sensor in SENSORS and (ask := SENSORS[obs.sensor].ask_for(obs, reading))]
     bullets = question_bullets(questions, today, asks)
     obs_rows = [{"date": today, "sensor": o.sensor, "subject": o.subject, "fact": o.fact, "detail": o.detail}
                 for o in added]
@@ -1656,23 +2408,17 @@ def plan_survey(files: BookFiles, inspection: Inspection, found: dict, activitie
         header = b"" if observations is not None else (",".join(OBS_COLUMNS) + "\n").encode()
         observations = (observations or b"") + header + csv_bytes(OBS_COLUMNS, obs_rows)
     new = BookFiles(files.risks + csv_bytes(RISK_COLUMNS, risk_rows), files.rubric, observations, files.systems)
-    return {"current": current, "added": added, "risk_rows": risk_rows, "bullets": bullets, "files": new, "ran": ran,
-            "questions": add_bullets(questions, bullets) if bullets else questions}
+    return {"current": current, "added": added, "risk_rows": risk_rows, "bullets": bullets, "files": new,
+            "names": reading.names, "skips": skips, "questions": add_bullets(questions, bullets) if bullets else questions}
 
 
 def render_report(plan: dict, skips: list, today: str, window_days: int, dry_run: bool) -> str:
     lines = [f"survey {today}, window {window_days} days" + (", dry run" if dry_run else "")]
-    lines.append("jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):")
-    for sensor in FACTS:
-        if sensor not in plan["ran"]:
-            continue
-        if sensor == "activity":
-            lines.append("projects by fact:")
-        if sensor == CONTEXT_AUDIT:
-            lines.append("repos by context audit:")
-        for fact in FACTS[sensor]:
+    for name in plan["names"]:
+        lines.append(SENSORS[name].heading)
+        for fact in SENSORS[name].facts:
             for obs in plan["current"]:
-                if obs.sensor == sensor and obs.fact == fact:
+                if obs.sensor == name and obs.fact == fact:
                     lines.append(f"  {fact}: {obs.subject}  {obs.detail}")
     lines.append("skipped:" if skips else "skipped: nothing")
     lines += [f"  {skip}" for skip in skips]
@@ -1685,18 +2431,20 @@ def render_report(plan: dict, skips: list, today: str, window_days: int, dry_run
 
 
 def observation_summary(latest: dict) -> dict:
-    counts = {sensor: {fact: 0 for fact in facts} for sensor, facts in FACTS.items()}
+    counts = {name: {fact: 0 for fact in sensor.facts} for name, sensor in SENSORS.items()}
     items = []
     for key in sorted(latest):
         cells = latest[key]
         counts[cells["sensor"]][cells["fact"]] += 1
         items.append({column: cells[column] for column in ("sensor", "subject", "date", "fact", "detail")})
-    return {"latest": items, "counts": counts}
+    beat = latest.get(HEARTBEAT)
+    return {"latest": items, "counts": counts, "heartbeat": beat["date"] if beat else None}
 
 
 def render_observations(observations: dict) -> str:
     parts = [f"{sensor} " + ", ".join(f"{fact} {n}" for fact, n in counts.items())
              for sensor, counts in observations["counts"].items()]
+    parts.append(f"heartbeat {observations['heartbeat'] or 'none'}")
     return "observations: " + "; ".join(parts) + "\n"
 
 
@@ -1784,6 +2532,12 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
         raise Unusable(f"--owner {sanitize(args.owner)} is not a GitHub login")
     if not 1 <= args.window_days <= MAX_WINDOW_DAYS:
         raise Unusable(f"--window-days must be from 1 to {MAX_WINDOW_DAYS}")
+    named = parse_sensors(args.sensors)
+    names = sensors_on(named, bool(args.context_audit))
+    if args.launchd_list is not None and "liveness" not in names:
+        raise Unusable("--launchd-list needs the liveness sensor; add it to --sensors")
+    if args.heartbeat and "liveness" not in names:
+        raise Unusable("--heartbeat needs the liveness sensor; add it to --sensors")
     launch_agents = Path(args.launch_agents) if args.launch_agents else home / "Library" / "LaunchAgents"
     tasks_dir = Path(args.tasks_dir) if args.tasks_dir else home / ".claude" / "scheduled-tasks"
     if args.context_audit and not Path(args.context_audit).is_file():
@@ -1804,19 +2558,15 @@ def run_survey(args: argparse.Namespace, home: Path) -> tuple[int, str]:
         return 1, out + f"{len(inspection.problems)} problems; the books fail check, so the survey wrote nothing\n"
     if UNLISTED not in inspection.rubric:
         raise Unusable(f"{RUBRIC} has no {UNLISTED} row; add one before surveying")
-    agents, agent_skips = scan_launch_agents(launch_agents)
-    tasks, task_skips = scan_tasks(tasks_dir)
-    activities = {pid: scan_project(projects[pid], home, args.owner, today, args.window_days) for pid in sorted(projects)}
-    audits, audit_skips = (scan_audits(Path(args.context_audit).resolve(), projects, home, args.owner, today.isoformat())
-                           if args.context_audit else (None, []))
-    plan = plan_survey(files, inspection, {**agents, **tasks}, activities, projects, questions, today.isoformat(), audits)
+    audit_script = Path(args.context_audit).resolve() if args.context_audit else None
+    reading = Reading(names, inspection.systems, projects, launch_agents, tasks_dir, home, args.owner, today, args.window_days,
+                      args.launchd_list, args.heartbeat, audit_script)
+    plan = plan_survey(files, inspection, reading, questions, today.isoformat())
     after = inspect_books(plan["files"], project_ids=set(projects))
     if after.problems:
         out = "".join(f"{problem}\n" for problem in after.problems)
         return 1, out + f"{len(after.problems)} problems in the books the survey would write, so it wrote nothing\n"
-    skips = agent_skips + task_skips + [f"project {pid}: {skip}" for pid in sorted(activities) for skip in activities[pid].skipped]
-    skips += [f"context audit, {skip}" for skip in audit_skips]
-    report = render_report(plan, skips, today.isoformat(), args.window_days, args.dry_run)
+    report = render_report(plan, plan["skips"], today.isoformat(), args.window_days, args.dry_run)
     root = Path(args.books)
     changes = [(name, before, now) for name, before, now in
                ((QUESTIONS, questions_data, plan["questions"].encode("utf-8")),
@@ -2010,6 +2760,9 @@ def main(argv: list[str] | None = None) -> int:
     survey.add_argument("--tasks-dir", metavar="DIR", help="folder of scheduled-task folders; default HOME/.claude/scheduled-tasks")
     survey.add_argument("--home", metavar="DIR", help="home folder for ~ in project paths; default the current user's")
     survey.add_argument("--window-days", metavar="N", type=int, default=30, help="a branch move this recent counts as activity, 1 to 60; default 30")
+    survey.add_argument("--sensors", metavar="LIST", help=f"comma-separated sensors to run, from {', '.join(NAMED_SENSORS)}; default {','.join(DEFAULT_SENSORS)}")
+    survey.add_argument("--launchd-list", metavar="FILE", help="the text of launchctl list, read as a file; arch.py never runs launchctl; needs the liveness sensor")
+    survey.add_argument("--heartbeat", action="store_true", help="add a liveness survey row once per UTC day, so a brief can tell a quiet week from a dead job; needs the liveness sensor")
     survey.add_argument("--context-audit", metavar="SCRIPT", help="the context-audit skill's context_audit.py; runs its due on each active project's clones, the one sensor that starts a process")
     survey.add_argument("--dry-run", action="store_true", help="print the report and write nothing")
     survey.set_defaults(func=cmd_survey)

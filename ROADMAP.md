@@ -854,6 +854,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** a test per roles-file shape (missing file, missing role, list, `inherit`, `cli:`) and every generated block regenerated.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+**Status (2026-12-03):** done in bstack 0.69.3: `role.py`, `tests/test_role.py`, and the roles snippet cut to the judgment calls.
 
 ### R67. qualitydirector's command reference moves into `--help`
 **What:** The 74.5 KB `SKILL.md` keeps when to use each command and the judgment calls; flags, columns and validation rules move into each subcommand's `--help` (or `quality.py help TOPIC`), built from the script's own definitions. A test fails when `SKILL.md` passes a size budget or names a flag argparse lacks.
@@ -871,7 +872,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** a test per message; `make check` fails when the lifecycle doc drifts from `TRANSITIONS`.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
-**Status (2026-12-03):** built in cfo 0.7.1 and architecture 0.6.1 on `feat/r68-books-messages`, in review.
+**Status (2026-12-03):** built in cfo 0.7.1 and architecture 0.7.1 on `feat/r68-books-messages`, in review.
 
 ### R69. beau-help's catalog is one short line per skill
 **What:** kitgen emits a short line per skill (a `short:` field, or the description's first sentence) for `beau-help/references/catalog.md`, which today restates every full description.
@@ -1209,8 +1210,11 @@ and dependency-pin sensors. Staging the other roles' summaries for a cloud brief
 the first entry that reads them. Two gaps closed in 0.4.1: the job's commit subject and log
 line now carry the survey's UTC date, the same as the rows, and `references/weekly-brief.md`
 step 3 says an old newest survey row means either that nothing changed or that the job did
-not run or failed, since the survey writes a row only on a change. A brief still cannot tell
-those apart: the third charter's liveness sensor adds a heartbeat row for that.
+not run or failed, since the survey writes a row only on a change. Third of the four sensors
+in 0.6.0: `liveness`, the quiet-job sensor, with a daily heartbeat row so a brief can tell a
+quiet week from a job that stopped. It is off by default; the books turn it on after their
+pinned kit commit moves. The fourth, `pins`, the dependency-pin sensor, is in 0.7.0, also off by
+default. Left: the books turn both on.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
 **What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone

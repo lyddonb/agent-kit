@@ -3,20 +3,66 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## cfo 0.7.1 (2026-12-03)
+## cfo 0.7.1 (2026-12-06)
 
 - `books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.
 - cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books.
 - `books.py check --base REF` also fails a forbidden file name committed since REF and later renamed or deleted, because the name stays in history.
 
-## architecture 0.6.1 (2026-12-03)
+## architecture 0.7.1 (2026-12-06)
 
 - `arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone.
 - `references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift.
 
-## bstack 0.69.11 (2026-12-03)
+## bstack 0.70.1 (2026-12-06)
 
-- beau-help lists cfo 0.7.1 and architecture 0.6.1, whose check messages name the fix.
+- beau-help lists cfo 0.7.1 and architecture 0.7.1, whose check messages name the fix.
+
+## bstack 0.70.0 (2026-12-06)
+
+- local-ci's tick now runs open pull request heads before default branch heads, so a pull request someone waits on no longer sits behind a run on the default branch. Pull requests keep their order (oldest first, repo by repo), and no run is stopped to let another in. The price: a default branch head waits for every pull request in line, and one that the next merge replaces before its turn gets no verdict of its own. `run --branch NAME` checks one now.
+- A local-ci run that reaches the time limit is no longer a red status. The status stays `pending` with a description that starts `stopped for time` and gives the machine's load, and the next tick runs that head again. A second stop in a row is the `failure` `timed out ... in 2 runs in a row; not run again`, with the log on the pull request.
+- A repo's `scripts/ci` can tell local-ci that a run covered less than the whole suite: it writes what it ran to the file `$LOCAL_CI_PARTIAL`. The status then ends in `partial run (...)`, and that pass is not reused for a default branch head with the same files, so the merge commit runs. Adding the line `same-files: safe` lets the pass be reused. A `scripts/ci` that writes nothing behaves as before. Passes noted before this version are not reused, which costs one extra default branch run per repo at most.
+- `replay.py` has a `v3` scheduler, the queue as it was before this version, to compare with `current`.
+- Try: `Run `python3 <local-ci skill folder>/scripts/replay.py sample > day.json`, then `python3 <local-ci skill folder>/scripts/replay.py replay day.json --scheduler v3 --scheduler current` and compare the PR heads column.`
+
+## bstack 0.69.11 (2026-12-06)
+
+- `next.py PATH...` prints what waits on you, what is in flight and the open roadmap items in one report: it runs `waiting.py`, `inflight.py` and `roadmap.py` in that order and shows each one's output unchanged. A workspace's agent file can name this one command.
+- A `git commit` or `git push` in a public GitHub repo now runs `quality.py leak-check` on what it adds, when you set the path of your private quality books (`BSTACK_LEAK_BOOKS`, or `books:` in `~/.agents/leak.yaml`). A hit is logged to your weekly flags run as a `leak-gate` observation. It never blocks, runs after the commit and push gates have answered, and with no books set it does nothing and says so once.
+- `quality.py leak-check --public-name NAME` stops matching a private repo's name, slug and repo link, for a repo you have decided may be named in public; its commits, tests, jobs, steps and run links still match. The leak gate passes the names listed under `public_names:` in `~/.agents/leak.yaml`.
+- Try: `Run `python3 plugins/bstack/skills/parallel-next/scripts/next.py <your repos folder>`.`
+
+## architecture 0.7.0 (2026-12-06)
+
+- New `pins` sensor, off until you name it in `--sensors`: two rows per project. `PROJECT:actions` is `floating` when a workflow uses a third-party action at a tag or branch, `sha` when every one is at a 40-character commit or a docker digest, `none` or `unread`. An action owned by `actions` or `github` at a tag is counted and does not make the row `floating`. `PROJECT:deps` is `unlocked` when a `package.json` or `pyproject.toml` declares dependencies with no lockfile beside it or above it, or a `requirements` line has no `==`; otherwise `locked`, `none` or `unread`.
+- `floating` opens one `floating-action` risk per project and `unlocked` one `unlocked-deps` risk, only when the books' rubric has a row for that failure mode.
+- It reads each owned clone's working tree only while the clone is on its default branch, opens only workflow files and the three manifest kinds, follows no symlink, and keeps to three folders deep, 200 files and 5,000 folder entries per clone. A row holds counts and a fact, never text from a file.
+- The daily job takes `pins` in `--sensors` with no other change. Move the books' pinned kit commit to this release before you turn it on: an older `arch.py check` rejects `pins` rows.
+- Try: `Run `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,pins --dry-run` and read the `pins by fact:` lines.`
+
+## bstack 0.69.12 (2026-12-06)
+
+- beau-help lists architecture 0.7.0, whose survey can say when a project uses a floating action or has unlocked dependencies.
+
+## architecture 0.6.0 (2026-12-06)
+
+- `arch.py survey --sensors LIST` picks which sensors run. The default is still `schedule,activity`, and a default survey writes the same bytes as before.
+- New `liveness` sensor, off until you name it: one row per launchd or runner job a component claims, as `ok`, `failing` (stopped with a positive exit status), `not-loaded` (its plist is there and launchd does not list it), `quiet` (its log is older than the component's new `quiet_after_days`) or `unread`. `--launchd-list FILE` gives it the saved text of `launchctl list`; `arch.py` never runs `launchctl`.
+- `failing` opens one `job-failing` risk per component and `not-loaded` or `quiet` one `job-stopped` risk, only when the books' rubric has a row for that failure mode.
+- `--heartbeat` adds one `liveness` row for subject `survey` per UTC day, and `summary --json` reports its date as `observations.heartbeat`, so a brief can tell a week with no change from a job that stopped.
+- `daily-survey.sh --sensors LIST` stores the list in the agent at `--install`. With `liveness` in it the job runs `launchctl list` once, read-only, and ends `failed` when that list does not show its own agent. A list `arch.py` would reject exits 2 before anything is stored. Without `--sensors` the installed job runs as before.
+- Move the books' pinned kit commit to this release before you turn `liveness` on: an older `arch.py check` rejects its rows and `quiet_after_days`.
+- Try: `Run `launchctl list > /tmp/launchd.txt`, then `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,liveness --launchd-list /tmp/launchd.txt --dry-run` and read the `liveness by fact:` lines.`
+
+## bstack 0.69.10 (2026-12-06)
+
+- beau-help lists architecture 0.6.0, whose survey can say when a claimed scheduled job is failing, not loaded or quiet.
+
+## bstack 0.69.9 (2026-12-03)
+
+- New `role.py ROLE --tool TOOL` in beau-mode prints which model a subagent role uses in your tool, from the project's `.agents/roles.yaml` then `~/.agents/roles.yaml`: one line per entry, or `inherit`. The roles paragraph that beau-mode and every skill with subagents carry shrinks to one command plus the judgment calls (a rejected model, a `cli:` reviewer, saying a review was not independent).
+- Try: `Run `python3 plugins/bstack/skills/beau-mode/scripts/role.py reviewers --tool claude-code`.`
 
 ## bstack 0.69.8 (2026-12-03)
 

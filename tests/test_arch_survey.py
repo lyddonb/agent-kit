@@ -3,9 +3,11 @@ import contextlib
 import datetime
 import errno
 import hashlib
+import ast
 import importlib.util
 import io
 import os
+import pty
 import plistlib
 import random
 import shutil
@@ -13,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import unittest
 from pathlib import Path
@@ -57,6 +60,60 @@ projects:
       - ~/code/delta
 """
 PLAIN_PROJECTS = "version: 1\nprojects:\n  alpha:\n    state: active\n    paths: [~/code/alpha]\n  beta:\n    state: dormant\n    paths: [~/code/beta]\n"
+GOLDEN_SYSTEMS = (
+    "version: 1\ncomponents:\n  nightly-sync:\n    project: alpha\n    what: Syncs the feed\n    runs_on: mac\n"
+    "    state: proposed\n    jobs: [launchd:com.example.listed, launchd:com.example.vanished, task:weekly-report]\n"
+    "ignore: [launchd:com.vendor.updater]\n")
+GOLDEN_OBSERVATIONS = (
+    "date,sensor,subject,fact,detail\n"
+    "2026-11-28,schedule,launchd:com.example.listed,listed,program=run-listed; schedule=StartInterval\n"
+    "2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n"
+    "2026-11-28,schedule,launchd:com.vendor.updater,ignored,program=up; schedule=none\n"
+    "2026-11-28,schedule,task:stray-task,unlisted,program=none; schedule=unseen\n"
+    "2026-11-28,schedule,task:weekly-report,listed,program=none; schedule=unseen\n"
+    "2026-11-28,schedule,launchd:com.example.vanished,missing,component=nightly-sync\n"
+    "2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=1; skipped=1\n"
+    "2026-11-28,activity,beta,dormant-busy,last_ref_move=2026-11-20; read=1; skipped=0\n"
+    "2026-11-28,activity,delta,active-quiet,last_ref_move=2026-01-01; read=1; skipped=0\n"
+    "2026-11-28,activity,gamma,unread,last_ref_move=none; read=0; skipped=0\n"
+    "2026-11-28,schedule,launchd:com.example.stray,gone,not found\n")
+GOLDEN_RISKS = (
+    RISKS_HEADER +
+    "A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,"
+    "survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n"
+    "A1,2026-11-28,open,,,3,3,3,,,\n")
+GOLDEN_QUESTIONS = (
+    "# Questions\n\n## Open\n\n"
+    "- **Q2 (2026-11-28) Is beta still dormant?** The survey saw last_ref_move=2026-11-20; read=1; skipped=0. "
+    "Best guess: active. Key: `activity:beta:dormant-busy`.\n"
+    "- **Q3 (2026-11-28) Is delta still active?** The survey saw last_ref_move=2026-01-01; read=1; skipped=0. "
+    "Best guess: dormant. Key: `activity:delta:active-quiet`.\n\n"
+    "## Answered\n\n- **Q1 (2026-01-01) Old?** Answer: yes.\n")
+def systems_text(*components):
+    text = "version: 1\ncomponents:\n"
+    for cid, jobs, quiet in components:
+        text += f"  {cid}:\n    project: alpha\n    what: w\n    runs_on: mac\n    state: confirmed\n"
+        text += "    jobs: [" + ", ".join(jobs) + "]\n"
+        if quiet is not None:
+            text += f"    quiet_after_days: {quiet}\n"
+    return text
+
+
+def launchctl_list(*rows):
+    return "PID\tStatus\tLabel\n" + "".join(f"{pid}\t{status}\t{label}\n" for pid, status, label in rows)
+
+
+def touch(path, days_ago, today=TODAY):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("log\n")
+    stamp = datetime.datetime.combine(today - datetime.timedelta(days=days_ago), datetime.time(12), datetime.timezone.utc).timestamp()
+    os.utime(path, (stamp, stamp))
+    return str(path)
+
+
+LIVE = ("--sensors", "liveness")
+
+
 BOOK_FILES = ("risks.csv", "rubric.csv", "observations.csv", "systems.yaml", "questions.md")
 
 
@@ -126,11 +183,11 @@ class World:
         (self.books / "questions.md").write_text(QUESTIONS)
         self.projects.write_text(projects)
 
-    def survey(self, *extra, owner="acme"):
+    def survey(self, *extra, owner="acme", today=None):
         out, err = io.StringIO(), io.StringIO()
         argv = ["survey", str(self.books), "--projects", str(self.projects), "--owner", owner,
                 "--launch-agents", str(self.agents), "--tasks-dir", str(self.tasks), "--home", str(self.home), *extra]
-        with mock.patch.object(arch, "utc_today", lambda: TODAY), \
+        with mock.patch.object(arch, "utc_today", lambda: today or TODAY), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = arch.main(argv)
         return code, out.getvalue(), err.getvalue()
@@ -755,6 +812,1259 @@ class QuestionTests(Case):
             self.assertEqual(code, 0, "and the file stays valid")
 
 
+class DefaultSensorsTests(Case):
+    def golden_world(self):
+        world = self.world(projects=PROJECTS, systems=GOLDEN_SYSTEMS)
+        write_plist(world.agents, "listed.plist", "com.example.listed", Program="/usr/bin/run-listed", StartInterval=60)
+        write_plist(world.agents, "stray.plist", "com.example.stray", ProgramArguments=["/usr/bin/stray"], RunAtLoad=True)
+        write_plist(world.agents, "ignored.plist", "com.vendor.updater", Program="/x/up")
+        write_task(world.tasks, "weekly-report")
+        write_task(world.tasks, "stray-task")
+        world.repo("alpha", "https://github.com/acme/alpha", RECENT)
+        world.repo("beta", "https://github.com/acme/beta", RECENT)
+        world.repo("delta", "https://github.com/acme/delta", OLD)
+        return world
+
+    def assertGolden(self, world, step):
+        self.assertEqual(
+            (world.read("observations.csv"), world.read("risks.csv"), world.read("questions.md")),
+            (GOLDEN_OBSERVATIONS, GOLDEN_RISKS, GOLDEN_QUESTIONS),
+            f"{step}: the three books files are byte for byte what the survey wrote before sensors could be chosen")
+
+    def test_a_default_survey_writes_the_bytes_the_two_sensor_survey_always_wrote(self):
+        world = self.golden_world()
+        self.survey_ok(world)
+        (world.agents / "stray.plist").unlink()
+        self.survey_ok(world)
+        self.assertGolden(world, "no --sensors flag")
+
+    def test_books_that_hold_liveness_rows_get_no_row_from_a_default_survey(self):
+        world = self.golden_world()
+        self.survey_ok(world)
+        listing = world.root / "launchctl.txt"
+        listing.write_text(launchctl_list(("-", "0", "com.example.listed")))
+        self.survey_ok(world, "--sensors", "liveness", "--launchd-list", str(listing))
+        self.assertIn("liveness,launchd:com.example.listed,ok,", world.read("observations.csv"), "the books hold a liveness row")
+        settled = world.snapshot()
+        self.survey_ok(world)
+        self.assertEqual(world.snapshot(), settled, "a default survey adds nothing")
+        (world.books / "systems.yaml").write_text(SYSTEMS_EMPTY)
+        self.survey_ok(world)
+        self.assertNotIn("liveness,launchd:com.example.listed,gone", world.read("observations.csv"),
+                         "and a dropped claim is not swept by a run that had no liveness sensor")
+
+    def test_naming_the_two_default_sensors_writes_the_same_bytes_in_any_order(self):
+        for flag in ("schedule,activity", "activity,schedule"):
+            world = self.golden_world()
+            self.survey_ok(world, "--sensors", flag)
+            (world.agents / "stray.plist").unlink()
+            self.survey_ok(world, "--sensors", flag)
+            self.assertGolden(world, f"--sensors {flag}")
+
+    def test_a_sensor_that_is_off_writes_no_row_and_marks_nothing_gone(self):
+        world = self.golden_world()
+        self.survey_ok(world)
+        before = world.read("observations.csv")
+        world.projects.write_text("version: 1\nprojects:\n  alpha:\n    state: active\n    paths: [~/code/alpha]\n")
+        (world.agents / "stray.plist").unlink()
+        out = self.survey_ok(world, "--sensors", "schedule")
+        self.assertEqual(world.read("observations.csv"), before + "2026-11-28,schedule,launchd:com.example.stray,gone,not found\n",
+                         "schedule alone sweeps schedule keys and leaves every activity key as it was\n" + out)
+        self.assertNotIn("projects by fact", out, "the report names only the sensors that ran")
+        out = self.survey_ok(world, "--sensors", "activity")
+        self.assertEqual(world.read("observations.csv").count(",activity,"), 7,
+                         "activity alone sweeps the dropped projects: beta, delta and gamma each get one gone row\n" + out)
+        self.assertNotIn("jobs by fact", out, "and the report does not name the schedule sensor")
+        self.assertCheckClean(world, "after single-sensor surveys")
+
+    def test_a_sensor_that_is_off_reads_nothing_of_its_inputs(self):
+        world = self.golden_world()
+        shutil.rmtree(world.agents)
+        shutil.rmtree(world.tasks)
+        self.survey_ok(world, "--sensors", "activity")
+        code, _, err = world.survey("--sensors", "schedule")
+        self.assertEqual(code, 2, "the schedule sensor still needs its folder\n" + err)
+
+    def test_a_bad_sensor_list_exits_two_and_writes_nothing(self):
+        world = self.golden_world()
+        before = world.snapshot()
+        for flag in ("pin", "", ",", "schedule,", "schedule,schedule", "Schedule", "schedule activity"):
+            code, out, err = world.survey("--sensors", flag)
+            self.assertEqual((code, out), (2, ""), f"--sensors {flag!r} is refused\n{err}")
+            self.assertIn("--sensors", err, f"--sensors {flag!r}: the message names the flag")
+            self.assertEqual(world.snapshot(), before, f"--sensors {flag!r} wrote nothing")
+
+
+class SkipTests(Case):
+    def test_two_identical_skips_and_two_plists_are_all_reported_in_the_order_main_printed_them(self):
+        world = self.world(projects="version: 1\nprojects:\n  alpha:\n    state: active\n    paths: [~/code/missing, ~/code/missing, ~/code/other]\n")
+        (world.agents / "bad.plist").write_text("not a plist")
+        (world.agents / "bad2.plist").write_text("not a plist")
+        write_task(world.tasks, "ok-task")
+        out = self.survey_ok(world, "--dry-run")
+        self.assertEqual(out, (
+            "survey 2026-11-28, window 30 days, dry run\n"
+            "jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n"
+            "  unlisted: task:ok-task  program=none; schedule=unseen\n"
+            "projects by fact:\n"
+            "  unread: alpha  last_ref_move=none; read=0; skipped=3\n"
+            "skipped:\n"
+            "  launchd bad.plist: is not a readable property list\n"
+            "  launchd bad2.plist: is not a readable property list\n"
+            "  project alpha: ~/code/missing: path is missing\n"
+            "  project alpha: ~/code/missing: path is missing\n"
+            "  project alpha: ~/code/other: path is missing\n"
+            "would add 2 observations, 0 risks, 0 questions\n"
+            "  observation schedule task:ok-task unlisted\n"
+            "  observation activity alpha unread\n"), "the report is the bytes origin/main's survey printed: a skip repeated by the data is repeated in the report")
+
+    def test_agent_skips_are_reported_once_whether_schedule_liveness_or_both_read_the_folder(self):
+        for sensors, count in (("schedule,liveness", 1), ("liveness", 1), ("schedule", 1), ("activity,liveness", 1)):
+            world = self.world()
+            (world.agents / "bad.plist").write_text("not a plist")
+            out = self.survey_ok(world, "--sensors", sensors, "--dry-run")
+            self.assertEqual(out.count("launchd bad.plist: is not a readable property list"), count, f"--sensors {sensors}\n{out}")
+
+
+class LivenessTests(Case):
+    def jobs(self, *specs, quiet=None, components=None, listing=None, projects=PLAIN_PROJECTS):
+        keys = [f"launchd:{label}" for label, _ in specs]
+        world = self.world(projects=projects, systems=systems_text(*(components or [("nightly", keys, quiet)])))
+        for label, plist in specs:
+            if plist is not None:
+                write_plist(world.agents, f"{label}.plist", label, **plist)
+        world.listing = None
+        if listing is not None:
+            world.listing = world.root / "launchctl.txt"
+            world.listing.write_text(listing)
+        return world
+
+    def logs(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        return folder
+
+    def run_live(self, world, *extra, today=None):
+        flags = list(LIVE) + (["--launchd-list", str(world.listing)] if world.listing else [])
+        code, out, err = world.survey(*flags, *extra, today=today)
+        self.assertEqual(code, 0, f"the survey succeeds\n{out}{err}")
+        return out
+
+    def rows(self, world):
+        found = {}
+        for line in world.read("observations.csv").splitlines()[1:]:
+            _, sensor, subject, rest = line.split(",", 3)
+            if sensor == "liveness":
+                found[subject] = rest
+        return found
+
+    def test_each_fact_follows_the_table_in_order(self):
+        folder = self.logs()
+        aged = lambda name, days: {"StandardOutPath": touch(folder / name, days)}
+        cases = {
+            "running-bad": ({}, ("123", "78"), "ok", "exit=78; running=yes; loaded=yes; last_output=none"),
+            "stopped-bad": ({}, ("-", "78"), "failing", "exit=78; running=no; loaded=yes; last_output=none"),
+            "killed": ({}, ("-", "-9"), "ok", "exit=-9; running=no; loaded=yes; last_output=none"),
+            "terminated": ({}, ("-", "-15"), "ok", "exit=-15; running=no; loaded=yes; last_output=none"),
+            "failed-once": ({}, ("-", "1"), "failing", "exit=1; running=no; loaded=yes; last_output=none"),
+            "killed-and-quiet": ({"StandardOutPath": touch(folder / "kq", 30)}, ("-", "-9"), "quiet", "exit=-9; running=no; loaded=yes; last_output=2026-10-29"),
+            "stopped-clean": ({}, ("-", "0"), "ok", "exit=0; running=no; loaded=yes; last_output=none"),
+            "absent": ({}, None, "not-loaded", "exit=none; running=no; loaded=no; last_output=none"),
+            "no-log-never-quiet": ({}, ("-", "0"), "ok", "exit=0; running=no; loaded=yes; last_output=none"),
+            "old-log": (aged("old", 8), ("-", "0"), "quiet", "exit=0; running=no; loaded=yes; last_output=2026-11-20"),
+            "edge-log": (aged("edge", 7), ("-", "0"), "ok", "exit=0; running=no; loaded=yes; last_output=2026-11-21"),
+            "failing-beats-quiet": (aged("fq", 30), ("-", "1"), "failing", "exit=1; running=no; loaded=yes; last_output=2026-10-29"),
+            "running-old-log": (aged("rq", 30), ("55", "1"), "quiet", "exit=1; running=yes; loaded=yes; last_output=2026-10-29"),
+            "not-loaded-beats-quiet": (aged("nq", 30), None, "not-loaded", "exit=none; running=no; loaded=no; last_output=2026-10-29"),
+        }
+        components = [(name, [f"launchd:com.example.{name}"], 7) for name in cases]
+        specs = [(f"com.example.{name}", plist) for name, (plist, _, _, _) in cases.items()]
+        listed = [(row[0], row[1], f"com.example.{name}") for name, (_, row, _, _) in cases.items() if row]
+        world = self.jobs(*specs, components=components, listing=launchctl_list(*listed))
+        self.run_live(world)
+        got = self.rows(world)
+        for name, (_, _, fact, detail) in cases.items():
+            self.assertEqual(got[f"launchd:com.example.{name}"], f"{fact},{detail}", f"{name}: fact and detail follow the table")
+        self.assertCheckClean(world, "after the liveness survey")
+
+    def test_without_a_list_the_log_decides_and_no_log_is_unread(self):
+        folder = self.logs()
+        world = self.jobs(("com.example.logged", {"StandardErrorPath": touch(folder / "e", 1)}),
+                          ("com.example.bare", {}), ("com.example.stale", {"StandardOutPath": touch(folder / "s", 20)}),
+                          components=[("a", ["launchd:com.example.logged", "launchd:com.example.bare"], None),
+                                      ("b", ["launchd:com.example.stale"], 5)])
+        self.run_live(world)
+        self.assertEqual(self.rows(world), {
+            "launchd:com.example.bare": "unread,exit=none; running=unread; loaded=unread; last_output=none",
+            "launchd:com.example.logged": "ok,exit=none; running=unread; loaded=unread; last_output=2026-11-27",
+            "launchd:com.example.stale": "quiet,exit=none; running=unread; loaded=unread; last_output=2026-11-08"},
+            "no list: loaded, running and exit are unread, a log time can make a job ok or quiet, and nothing else can")
+
+    def test_a_claimed_job_with_no_plist_is_judged_by_the_list_alone(self):
+        for listing, expected in ((launchctl_list(("-", "0", "com.example.nope")), "ok,exit=0; running=no; loaded=yes; last_output=none"),
+                                  (launchctl_list(("-", "3", "com.example.nope")), "failing,exit=3; running=no; loaded=yes; last_output=none"),
+                                  (launchctl_list(), "unread,exit=none; running=unread; loaded=unread; last_output=none"),
+                                  (None, "unread,exit=none; running=unread; loaded=unread; last_output=none")):
+            world = self.jobs(("com.example.nope", None), listing=listing)
+            self.run_live(world)
+            self.assertEqual(self.rows(world), {"launchd:com.example.nope": expected}, f"a job with no plist and list {listing!r}")
+
+    def test_a_job_missing_from_the_list_is_not_loaded_only_when_its_plist_is_in_the_folder(self):
+        world = self.jobs(("com.example.agent", {}), ("com.example.daemon", None), ("com.example.other", {}),
+                          listing=launchctl_list(("-", "0", "com.example.other")),
+                          components=[("a", ["launchd:com.example.agent", "launchd:com.example.daemon", "launchd:com.example.other"], None)])
+        self.run_live(world)
+        self.assertEqual({key: value.split(",")[0] for key, value in self.rows(world).items()},
+                         {"launchd:com.example.agent": "not-loaded", "launchd:com.example.daemon": "unread",
+                          "launchd:com.example.other": "ok"},
+                         "a plist in the folder and no line in the list is not loaded; no plist and no line cannot be told, so it is unread")
+        self.assertEqual(world.read("risks.csv").count("job-stopped"), 0, "the rubric here has no job-stopped row, so no risk opens")
+
+    def test_only_claimed_launchd_and_runner_jobs_are_judged(self):
+        runner = "actions.runner.acme.box"
+        world = self.world(projects=PLAIN_PROJECTS, systems=systems_text(
+            ("one", ["launchd:com.example.claimed", f"runner:{runner}", "task:weekly"], None)) + "ignore: [\"launchd:com.example.ignored\"]\n")
+        write_plist(world.agents, "a.plist", "com.example.claimed")
+        write_plist(world.agents, "b.plist", "com.example.ignored")
+        write_plist(world.agents, "c.plist", "com.example.stray")
+        write_plist(world.agents, "d.plist", runner)
+        write_task(world.tasks, "weekly")
+        listing = world.root / "list.txt"
+        listing.write_text(launchctl_list(("-", "0", "com.example.claimed"), ("-", "0", runner), ("-", "9", "com.example.stray")))
+        code, out, err = world.survey("--sensors", "schedule,liveness", "--launchd-list", str(listing))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(sorted(self.rows(world)), [f"launchd:com.example.claimed", f"runner:{runner}"],
+                         "an unlisted job, an ignored job and a task get no liveness row")
+        self.assertEqual(self.rows(world)[f"runner:{runner}"][:2], "ok", "a runner job is judged like a launchd job")
+
+    def test_the_newest_log_time_wins_and_unusable_log_paths_read_as_none(self):
+        folder = self.logs()
+        real = touch(folder / "real.log", 2)
+        link = folder / "link.log"
+        link.symlink_to(real)
+        os.utime(link, (0, 0), follow_symlinks=False) if os.utime in os.supports_follow_symlinks else None
+        future = touch(folder / "future.log", -5)
+        (folder / "dir.log").mkdir()
+        specs = [
+            ("com.example.both", {"StandardOutPath": touch(folder / "o.log", 6), "StandardErrorPath": touch(folder / "e.log", 3)}),
+            ("com.example.link", {"StandardOutPath": str(link)}),
+            ("com.example.future", {"StandardOutPath": future}),
+            ("com.example.dir", {"StandardOutPath": str(folder / "dir.log")}),
+            ("com.example.relative", {"StandardOutPath": "real.log"}),
+            ("com.example.missing", {"StandardOutPath": str(folder / "nothing.log"), "StandardErrorPath": 7}),
+        ]
+        world = self.jobs(*specs)
+        self.run_live(world)
+        got = self.rows(world)
+        self.assertTrue(got["launchd:com.example.both"].endswith("last_output=2026-11-25"), "the newer of the two files, as a UTC date")
+        for name in ("link", "future", "dir", "relative", "missing"):
+            self.assertTrue(got[f"launchd:com.example.{name}"].endswith("last_output=none"),
+                            f"{name}: a symlink, a time after tomorrow, a folder, a relative path and a missing file all read as none")
+        self.assertIsNone(arch.newest_output(("/tmp/a\x00b", "/tmp/\udcff/x"), TODAY), "a path the system cannot take reads as none, not as an error")
+
+    def test_lines_for_unclaimed_labels_and_plist_secrets_leave_no_trace(self):
+        folder = self.logs()
+        secret_dir = folder / "CANARY-logdir"
+        world = self.jobs(("com.example.mine", {"StandardOutPath": touch(secret_dir / "out.log", 1),
+                                                "EnvironmentVariables": {"TOKEN": "CANARY-env"}, "ProgramArguments": ["/bin/run", "--key=CANARY-arg"]}),
+                          listing=launchctl_list(("-", "0", "com.example.mine"), ("77", "5", "com.CANARY.other"),
+                                                 ("-", "0", "com.apple.CANARY-vendor")) + "garbage CANARY line\n\t\t\n")
+        seen = []
+        for extra in (("--dry-run",), ()):
+            code, out, err = world.survey(*LIVE, "--launchd-list", str(world.listing), *extra)
+            self.assertEqual(code, 0, out + err)
+            seen += [out, err]
+        seen += [(world.books / name).read_text() for name in BOOK_FILES]
+        for text in seen:
+            self.assertNotIn("CANARY", text, "no unclaimed label, no log folder name and no plist secret reaches output or a file")
+        self.assertIn("last_output=2026-11-27", world.read("observations.csv"), "the claimed job's log time was read")
+
+    def test_the_list_reader_keeps_only_well_formed_lines_for_claimed_labels(self):
+        label = "com.example.one"
+        junk = ("\t".join(["PID", "Status", "Label"]) + "\n", f"1\t0\t{label}\textra\n", f"x\t0\t{label}\n", f"-\tzz\t{label}\n",
+                f"-\t{'9' * 5000}\t{label}\n", f"-\t0\t{label}\r\n", f"{'1' * 5000}\t0\t{label}\n", f"\u2028-\t0\t{label}\n",
+                f"-\t0\t{label} \n", "\t\t\n", "\n", "non-ascii é\tx\ty\n", "\xff\xfe\n")
+        for lines, expected in (
+                (junk, "not-loaded"),
+                (junk + (f"-\t5\t{label}\n", f"-\t0\t{label}\n"), "failing"),
+                ((junk[0], f"-\t0\t{label}\n", f"-\t5\t{label}\n"), "ok")):
+            world = self.jobs((label, {}), listing="".join(lines))
+            self.run_live(world)
+            self.assertEqual(self.rows(world)[f"launchd:{label}"].split(",")[0], expected,
+                             "a malformed line is ignored, and when a label repeats the first well-formed line wins")
+
+    def test_a_bad_list_file_or_flag_combination_exits_two_and_writes_nothing(self):
+        world = self.jobs(("com.example.one", {}))
+        before = world.snapshot()
+        real = world.root / "list.txt"
+        real.write_text(launchctl_list())
+        link = world.root / "link.txt"
+        link.symlink_to(real)
+        big = world.root / "big.txt"
+        big.write_bytes(b"x" * 1_000_001)
+        empty = world.root / "empty.txt"
+        empty.write_text("")
+        headless = world.root / "headless.txt"
+        headless.write_text("-\t0\tcom.example.one\n")
+        for flags, why in ((LIVE + ("--launchd-list", str(world.root / "none.txt")), "a missing file"),
+                           (LIVE + ("--launchd-list", str(link)), "a symlink"),
+                           (LIVE + ("--launchd-list", str(big)), "a file over 1 MB"),
+                           (LIVE + ("--launchd-list", str(world.root)), "a folder"),
+                           (LIVE + ("--launchd-list", str(empty)), "an empty file, which would read every job as not loaded"),
+                           (LIVE + ("--launchd-list", str(headless)), "a file without launchctl's header line"),
+                           (("--launchd-list", str(real)), "the list with liveness off")):
+            code, out, err = world.survey(*flags)
+            self.assertEqual((code, out), (2, ""), f"{why} is refused\n{err}")
+            self.assertIn("--launchd-list", err, f"{why}: the message names the flag")
+            self.assertEqual(world.snapshot(), before, f"{why}: nothing was written")
+
+    def test_a_job_no_component_claims_any_more_is_gone_and_a_returning_job_gets_its_fact(self):
+        world = self.jobs(("com.example.one", {}), ("com.example.two", {}), listing=launchctl_list(("-", "0", "com.example.one"), ("-", "0", "com.example.two")))
+        self.run_live(world)
+        (world.books / "systems.yaml").write_text(systems_text(("nightly", ["launchd:com.example.one"], None)))
+        self.run_live(world)
+        self.assertEqual(self.rows(world)["launchd:com.example.two"], "gone,not found", "the dropped claim is swept")
+        settled = world.snapshot()
+        self.run_live(world)
+        self.assertEqual(world.snapshot(), settled, "and swept once")
+        (world.books / "systems.yaml").write_text(systems_text(("nightly", ["launchd:com.example.one", "launchd:com.example.two"], None)))
+        self.run_live(world)
+        lines = [line for line in world.read("observations.csv").splitlines() if "liveness,launchd:com.example.two" in line]
+        self.assertEqual([line.split(",")[3] for line in lines], ["ok", "gone", "ok"], "a job that is claimed again gets a new row")
+        self.assertCheckClean(world, "after gone and back")
+
+    def test_a_liveness_row_changes_only_when_the_fact_does(self):
+        folder = self.logs()
+        world = self.jobs(("com.example.one", {"StandardOutPath": touch(folder / "o", 1)}),
+                          listing=launchctl_list(("-", "0", "com.example.one")))
+        self.run_live(world)
+        first = world.snapshot()
+        touch(folder / "o", 0)
+        self.run_live(world)
+        self.assertEqual(world.snapshot(), first, "a changed detail adds no row")
+        world.listing.write_text(launchctl_list(("-", "2", "com.example.one")))
+        self.run_live(world)
+        self.assertEqual(self.rows(world)["launchd:com.example.one"].split(",")[0], "failing")
+        self.assertEqual(world.read("observations.csv").count("liveness,launchd:com.example.one"), 2, "a new fact adds one row")
+
+    def test_summary_counts_the_liveness_facts_and_has_a_null_heartbeat_without_one(self):
+        import json
+        world = self.jobs(("com.example.one", {}), ("com.example.two", {}),
+                          listing=launchctl_list(("-", "4", "com.example.one"), ("-", "0", "com.example.two")))
+        self.run_live(world)
+        block = json.loads(world.summary("--json")[1])["observations"]
+        self.assertEqual(block["counts"]["liveness"], {"ok": 1, "failing": 1, "not-loaded": 0, "quiet": 0, "unread": 0, "gone": 0, "ran": 0},
+                         "counts by liveness fact")
+        self.assertIsNone(block["heartbeat"], "no heartbeat row, no date")
+        self.assertIn("liveness ok 1, failing 1, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; pins sha 0, floating 0, locked 0, unlocked 0, none 0, unread 0, gone 0; context-audit ok 0, due 0, unread 0, gone 0; heartbeat none\n", world.summary()[1],
+                      "the text line follows")
+
+    RUBRIC_WITH_JOBS = RUBRIC + "job-failing,3,2,2,a job's last run failed\njob-stopped,4,2,3,a job is not loaded or has gone quiet\n"
+
+    def risk_rows(self, world):
+        return [line for line in world.read("risks.csv").splitlines()[1:]]
+
+    def test_failing_not_loaded_and_quiet_each_open_one_risk_when_the_rubric_has_the_mode(self):
+        folder = self.logs()
+        for label, listing, plist, quiet, mode, scores in (
+                ("failing", ("-", "2"), {}, None, "job-failing", "3,2,2"),
+                ("not-loaded", None, {}, None, "job-stopped", "4,2,3"),
+                ("quiet", ("-", "0"), {"StandardOutPath": touch(folder / "q", 40)}, 5, "job-stopped", "4,2,3")):
+            world = self.jobs(("com.example.one", plist), quiet=quiet, listing=launchctl_list(*([listing + ("com.example.one",)] if listing else [])))
+            (world.books / "rubric.csv").write_text(self.RUBRIC_WITH_JOBS)
+            self.run_live(world)
+            self.assertEqual(self.risk_rows(world), [
+                f"A1,2026-11-28,observe,nightly,{mode},,,,survey 2026-11-28: launchd:com.example.one is {label},,",
+                f"A1,2026-11-28,open,,,{scores},,,"], f"{label}: one risk of two rows, with the rubric's scores and evidence naming the job and fact")
+            self.assertCheckClean(world, label)
+            settled = world.snapshot()
+            self.run_live(world)
+            self.assertEqual(world.snapshot(), settled, f"{label}: a rerun opens nothing")
+
+    def test_a_mode_the_rubric_lacks_writes_the_observation_and_opens_no_risk(self):
+        for rubric in (RUBRIC, RUBRIC + "job-stopped,4,2,3,x\n"):
+            world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "2", "com.example.one")))
+            (world.books / "rubric.csv").write_text(rubric)
+            self.run_live(world)
+            self.assertIn("liveness,launchd:com.example.one,failing,", world.read("observations.csv"), "the fact is recorded")
+            self.assertEqual(self.risk_rows(world), [], "but job-failing has no rubric row, so no risk and no error")
+            self.assertCheckClean(world, "without the rubric row")
+
+    def test_one_risk_per_component_and_mode_whatever_the_number_of_jobs_or_their_facts(self):
+        listing = launchctl_list(("-", "2", "com.example.a"), ("-", "3", "com.example.b"), ("-", "0", "com.example.d"))
+        world = self.jobs(("com.example.a", {}), ("com.example.b", {}), ("com.example.c", {}), ("com.example.d", {}), ("com.example.e", {}),
+                          components=[("first", ["launchd:com.example.a", "launchd:com.example.b", "launchd:com.example.c", "launchd:com.example.e"], None),
+                                      ("second", ["launchd:com.example.d"], None)], listing=listing)
+        (world.books / "rubric.csv").write_text(self.RUBRIC_WITH_JOBS)
+        self.run_live(world)
+        self.assertEqual([line.split(",")[3:5] for line in self.risk_rows(world) if ",observe," in line],
+                         [["first", "job-failing"], ["first", "job-stopped"]],
+                         "two failing jobs and two not-loaded jobs in one component open one risk per mode, and a healthy component opens none")
+        self.assertCheckClean(world, "after two modes")
+
+    def test_a_risk_once_opened_is_not_opened_again_when_a_job_recovers_and_fails_again(self):
+        world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "2", "com.example.one")))
+        (world.books / "rubric.csv").write_text(self.RUBRIC_WITH_JOBS)
+        for status in ("2", "0", "5"):
+            world.listing.write_text(launchctl_list(("-", status, "com.example.one")))
+            self.run_live(world)
+        self.assertEqual(world.read("risks.csv").count(",observe,"), 1, "any state of a risk for the component and mode blocks a second")
+        self.assertEqual([line.split(",")[3] for line in world.read("observations.csv").splitlines() if "liveness" in line], ["failing", "ok", "failing"])
+
+    def heartbeats(self, world):
+        return [line for line in world.read("observations.csv").splitlines() if ",liveness,survey," in line]
+
+    def test_a_heartbeat_row_is_added_once_per_utc_day_and_only_when_asked(self):
+        world = self.jobs(("com.example.one", {}), ("com.example.two", {}), listing=launchctl_list(("-", "0", "com.example.one")))
+        before = world.snapshot()
+        self.run_live(world)
+        self.assertEqual(self.heartbeats(world), [], "without --heartbeat no heartbeat row is ever written")
+        self.run_live(world, "--heartbeat")
+        self.assertEqual(self.heartbeats(world), ["2026-11-28,liveness,survey,ran,jobs=2; list=yes"], "the first survey of the day with the flag adds one")
+        settled = world.snapshot()
+        self.run_live(world, "--heartbeat")
+        self.assertEqual(world.snapshot(), settled, "a second survey on the same UTC day adds no row")
+        self.run_live(world, "--heartbeat", today=TODAY + datetime.timedelta(days=1))
+        self.assertEqual(self.heartbeats(world), ["2026-11-28,liveness,survey,ran,jobs=2; list=yes", "2026-11-29,liveness,survey,ran,jobs=2; list=yes"],
+                         "the first survey of the next day adds exactly one, though no job changed")
+        self.run_live(world, "--heartbeat", today=TODAY + datetime.timedelta(days=1))
+        self.assertEqual(len(self.heartbeats(world)), 2, "and its rerun adds none")
+        self.assertCheckClean(world, "after three days of heartbeats")
+        self.assertNotEqual(world.snapshot(), before)
+
+    def test_a_heartbeat_without_a_list_says_so_and_a_dry_run_counts_it_without_writing(self):
+        world = self.jobs(("com.example.one", {}))
+        before = world.snapshot()
+        out = self.run_live(world, "--heartbeat", "--dry-run")
+        self.assertIn("observation liveness survey ran", out, "the report names the row")
+        self.assertRegex(out, r"(?m)^would add 2 observations, 0 risks, 0 questions$", "and counts it among the rows it would add")
+        self.assertEqual(world.snapshot(), before, "a dry run writes nothing")
+        self.run_live(world, "--heartbeat")
+        self.assertEqual(self.heartbeats(world), ["2026-11-28,liveness,survey,ran,jobs=1; list=no"])
+
+    def test_the_heartbeat_is_never_swept_and_a_heartbeat_row_dated_tomorrow_blocks_today(self):
+        world = self.jobs(("com.example.one", {}))
+        self.run_live(world, "--heartbeat")
+        (world.books / "systems.yaml").write_text(SYSTEMS_EMPTY)
+        self.run_live(world, "--heartbeat", today=TODAY + datetime.timedelta(days=1))
+        self.run_live(world, today=TODAY + datetime.timedelta(days=2))
+        self.survey_ok(world)
+        self.assertEqual([line.split(",")[3] for line in self.heartbeats(world)], ["ran", "ran"], "the survey key never gets gone")
+        self.assertEqual(self.rows(world)["launchd:com.example.one"], "gone,not found", "though the job key does")
+        world = self.jobs(("com.example.one", {}))
+        self.run_live(world, "--heartbeat", today=TODAY + datetime.timedelta(days=1))
+        self.run_live(world, "--heartbeat")
+        self.assertEqual(len(self.heartbeats(world)), 1, "a latest row dated after today means today already has one")
+
+    def test_a_heartbeat_needs_the_liveness_sensor(self):
+        world = self.jobs(("com.example.one", {}))
+        before = world.snapshot()
+        code, out, err = world.survey("--heartbeat")
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertIn("--heartbeat needs the liveness sensor", err, "the message says what to add")
+        self.assertEqual(world.snapshot(), before, "nothing was written")
+
+    def test_summary_reports_the_date_of_the_latest_heartbeat(self):
+        import json
+        world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "0", "com.example.one")))
+        self.run_live(world, "--heartbeat", today=TODAY - datetime.timedelta(days=3))
+        self.run_live(world, "--heartbeat", today=TODAY - datetime.timedelta(days=1))
+        block = json.loads(world.summary("--json")[1])["observations"]
+        self.assertEqual(block["heartbeat"], "2026-11-27", "the date of the latest (liveness, survey) row")
+        self.assertEqual(block["counts"]["liveness"]["ran"], 1, "the latest row per key is counted once")
+        self.assertIn("; heartbeat 2026-11-27\n", world.summary()[1], "the text line follows")
+
+    def test_the_survey_report_has_a_liveness_section_only_when_the_sensor_ran(self):
+        world = self.jobs(("com.example.one", {}), listing=launchctl_list(("-", "4", "com.example.one")))
+        out = self.run_live(world)
+        self.assertIn("liveness by fact:\n  failing: launchd:com.example.one  exit=4; running=no; loaded=yes; last_output=none\n", out,
+                      "the report lists each job under its fact")
+        self.assertRegex(out, r"(?m)^added 1 observations, 0 risks, 0 questions$", "the counts line keeps its shape")
+        self.assertTrue(out.startswith("survey 2026-11-28, window 30 days\n"), "and so does the first line")
+
+
+PINS = ("--sensors", "pins")
+SHA40 = "a" * 40
+DIGEST = "sha256:" + "b" * 64
+PINS_RUBRIC = RUBRIC + "floating-action,3,3,3,a third-party action can change under us\nunlocked-deps,2,3,3,a dependency can change under us\n"
+
+
+def workflow(*uses):
+    return "name: ci\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n" + "".join(f"      - uses: {use}\n" for use in uses)
+
+
+def put(root, relative, text="", binary=False):
+    path = Path(root) / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    (path.write_bytes if binary else path.write_text)(text)
+    return path
+
+
+def pins_repo(world, name, branch="main", default="main", origin=None):
+    root = world.home / "code" / name
+    plain_repo(root, origin or f"https://github.com/acme/{name}")
+    put(root, ".git/HEAD", f"ref: refs/heads/{branch}\n")
+    if default:
+        put(root, ".git/refs/remotes/origin/HEAD", f"ref: refs/remotes/origin/{default}\n")
+    return root
+
+
+def projects_of(*specs):
+    return "version: 1\nprojects:\n" + "".join(f"  {pid}:\n    state: active\n    paths: [{', '.join(paths)}]\n" for pid, *paths in specs)
+
+
+class PinsTests(Case):
+    def pinned(self, projects=None, rubric=PINS_RUBRIC):
+        world = self.world(projects=projects or projects_of(("alpha", "~/code/alpha")))
+        (world.books / "rubric.csv").write_text(rubric)
+        return world
+
+    def rows(self, world):
+        found = {}
+        if not (world.books / "observations.csv").exists():
+            return found
+        for line in world.read("observations.csv").splitlines()[1:]:
+            _, sensor, subject, fact, detail = line.split(",", 4)
+            if sensor == "pins":
+                found[subject] = (fact, detail)
+        return found
+
+    def run_pins(self, world, *extra):
+        return self.survey_ok(world, *PINS, *extra)
+
+    def fleet(self, cases, halves):
+        world = self.pinned(projects_of(*[(name, f"~/code/{name}") for name in cases]))
+        for name, files in cases.items():
+            root = pins_repo(world, name)
+            for relative, text in files.items():
+                put(root, relative, text)
+        self.run_pins(world)
+        got = self.rows(world)
+        for name, (fact, detail) in halves.items():
+            self.assertEqual(got[name], (fact, detail), f"{name}: fact and detail follow the rules")
+        self.assertCheckClean(world, "after the pins survey")
+        return world
+
+    def test_each_actions_fact_follows_the_rules(self):
+        flow = lambda *uses: {".github/workflows/ci.yml": workflow(*uses)}
+        cases = {
+            "pinned": flow(f"acme/tool@{SHA40}", f"docker://img@{DIGEST}"),
+            "tagged": flow(f"acme/tool@{SHA40}", "other/tool@v2"),
+            "branched": flow("other/tool@main"),
+            "noref": flow("other/tool"),
+            "dockertag": flow("docker://img:1.2"),
+            "firstparty": flow("actions/checkout@v4", "github/codeql-action/init@v3", "Actions/setup-node@v4"),
+            "firstbranch": flow("actions/checkout@main"),
+            "firstmixed": flow("actions/checkout@v4", f"acme/tool@{SHA40}"),
+            "localonly": flow("./local-action", "./.github/actions/x"),
+            "nouses": {".github/workflows/ci.yml": "name: ci\non: push\njobs: {}\n"},
+            "noworkflows": {"README.md": "hi\n"},
+            "quoted": flow(f"'acme/tool@{SHA40}' # v4.1", f'"other/tool@v1" # pinned?'),
+            "short": flow("acme/tool@" + "a" * 39, "acme/tool@" + "1" * 41),
+            "yamlext": {".github/workflows/a.yaml": workflow("o/t@v1"), ".github/workflows/b.yml": workflow(f"o/t@{SHA40}"),
+                        ".github/workflows/c.txt": workflow("o/t@v9")},
+            "digests": flow(f"docker://img@sha256:{'c' * 64}", f"docker://img@sha384:{'d' * 96}", f"docker://img@sha512:{'e' * 128}"),
+            "shortdigest": flow(f"docker://img@sha384:{'d' * 64}"),
+            "wrongalgo": flow(f"docker://img@sha512:{'e' * 96}"),
+            "reusable": flow(f"o/r/.github/workflows/x.yml@{SHA40}"),
+            "barekey": {".github/workflows/ci.yml": "jobs:\n  a:\n    uses: o/r/.github/workflows/x.yml@v1\n"},
+        }
+        halves = {
+            "pinned:actions": ("sha", "sha=2; tag=0; branch=0; first_party_tag=0; files=1"),
+            "tagged:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=1"),
+            "branched:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "noref:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "dockertag:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "firstparty:actions": ("sha", "sha=0; tag=0; branch=0; first_party_tag=3; files=1"),
+            "firstbranch:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "firstmixed:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=1; files=1"),
+            "localonly:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "nouses:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "noworkflows:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=0"),
+            "quoted:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=1"),
+            "short:actions": ("floating", "sha=0; tag=1; branch=1; first_party_tag=0; files=1"),
+            "yamlext:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=2"),
+            "digests:actions": ("sha", "sha=3; tag=0; branch=0; first_party_tag=0; files=1"),
+            "shortdigest:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "wrongalgo:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "reusable:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "barekey:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+        }
+        self.fleet(cases, halves)
+
+    def test_the_uses_scan_reads_flow_steps_and_quoted_keys_and_skips_block_scalars(self):
+        steps = lambda *lines: {".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n" + "".join(f"      {line}\n" for line in lines)}
+        cases = {
+            "flow": steps("- { uses: evil/act@main, with: { a: b } }"),
+            "flowsha": steps(f"- {{ uses: acme/tool@{SHA40}, with: {{ ref: main, uses: x/y@main }} }}"),
+            "flowquoted": steps("- { 'uses': \"evil/act@v1\", name: x }"),
+            "flowother": steps("- { name: x, run: echo }"),
+            "flowopen": steps("- { name: x,", "  run: y }"),
+            "flowlong": steps("- { name: " + "x" * 5000 + " }"),
+            "dquotedkey": steps('- "uses": evil/act@main'),
+            "squotedkey": steps("- 'uses': evil/act@main"),
+            "runblock": steps(f"- uses: acme/tool@{SHA40}", "- run: |", "    cat <<X", "    uses: someone/thing@main", "    X"),
+            "runfolded": steps(f"- uses: acme/tool@{SHA40}", "- run: >-", "    uses: someone/thing@main", "  name: after"),
+            "runkeepindent": steps(f"- uses: acme/tool@{SHA40}", "- run: |2+  # why", "      uses: someone/thing@main", "", "      uses: other/thing@v1"),
+            "siblingafterblock": steps("- name: x", "  run: |", "    uses: bad/act@main", f"  uses: acme/tool@{SHA40}"),
+            "afterblockfloating": steps("- run: |", "    echo hi", "- uses: evil/act@main"),
+            "scalaritem": steps(f"- uses: acme/tool@{SHA40}", "- |", "  uses: bad/act@main"),
+            "usesfolded": steps(f"- uses: acme/tool@{SHA40}", "- uses: >-", "    evil/act@main"),
+            "usesliteral": steps("- uses: |", "    evil/act@main"),
+            "usesfoldedbutfloating": steps("- uses: evil/act@v1", "- uses: >-", "    other/act@main"),
+        }
+        halves = {
+            "flow:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "flowsha:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "flowquoted:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "flowother:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "flowopen:actions": ("unread", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "flowlong:actions": ("unread", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "dquotedkey:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "squotedkey:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "runblock:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "runfolded:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "runkeepindent:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "siblingafterblock:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "afterblockfloating:actions": ("floating", "sha=0; tag=0; branch=1; first_party_tag=0; files=1"),
+            "scalaritem:actions": ("sha", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "usesfolded:actions": ("unread", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+            "usesliteral:actions": ("unread", "sha=0; tag=0; branch=0; first_party_tag=0; files=1"),
+            "usesfoldedbutfloating:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+        }
+        world = self.fleet(cases, halves)
+        out = self.run_pins(world)
+        self.assertIn("uses entries that could not be read", out, "an unreadable value is counted, not quoted")
+        self.assertNotIn("evil/act", out, "no text from a file reaches the report")
+
+    def test_a_workflow_line_built_to_be_slow_is_scanned_in_linear_time(self):
+        hostile = {"dashes": "- " * 500_000, "spaces": "uses" + " " * 1_000_000 + "x", "open flow": "- {" + " " * 1_000_000,
+                   "nested flow": "- {" + "{" * 1_000_000, "colons": "a:" * 500_000, "quotes": "'" * 1_000_000 + ":"}
+        for name, text in hostile.items():
+            started = time.monotonic()
+            arch.workflow_uses(text)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 3, f"a 1 MB workflow line of {name} took {elapsed:.1f}s")
+
+    def test_each_deps_fact_follows_the_rules(self):
+        node = lambda deps='{"a": "^1"}', key="dependencies": f'{{"name": "x", "{key}": {deps}}}'
+        cases = {
+            "nodelocked": {"package.json": node(), "package-lock.json": "{}"},
+            "pnpmlocked": {"package.json": node(key="devDependencies"), "pnpm-lock.yaml": ""},
+            "yarnlocked": {"package.json": node(), "yarn.lock": ""},
+            "bunlocked": {"package.json": node(), "bun.lock": ""},
+            "nodeopen": {"package.json": node()},
+            "nodeempty": {"package.json": node("{}")},
+            "nodenodeps": {"package.json": '{"name": "x"}'},
+            "nodewrongkind": {"package.json": node(), "uv.lock": ""},
+            "nodebroken": {"package.json": "{not json"},
+            "uvlocked": {"pyproject.toml": '[project]\nname = "x"\ndependencies = ["a>=1"]\n', "uv.lock": ""},
+            "poetrylocked": {"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.10"\nrequests = "^2"\n', "poetry.lock": ""},
+            "pyopen": {"pyproject.toml": '[project]\nname = "x"\ndependencies = [\n  "a>=1",\n]\n'},
+            "pyempty": {"pyproject.toml": '[project]\nname = "x"\ndependencies = []\n'},
+            "pyemptymulti": {"pyproject.toml": '[project]\nname = "x"\ndependencies = [\n]\n'},
+            "pypythononly": {"pyproject.toml": '[tool.poetry.dependencies]\npython = "^3.10"\n'},
+            "pyextras": {"pyproject.toml": '[project.optional-dependencies]\ndev = ["a"]\n'},
+            "pygroups": {"pyproject.toml": '[dependency-groups]\ndev = ["a"]\n'},
+            "pycommented": {"pyproject.toml": '[project]\n# dependencies = ["a"]\nname = "x"\n'},
+            "reqpinned": {"requirements.txt": "# deps\na==1.0\nb==2 ; python_version > '3'  # why\n-r other.txt\n"},
+            "reqloose": {"requirements-dev.txt": "a==1.0\nb>=2\n"},
+            "reqmarker": {"requirements.txt": 'a==1.0\npywin32; sys_platform == "win32"\n'},
+            "reqmarkerpinned": {"requirements.txt": 'a==1.0; python_version >= "3"\nb===2.0\n'},
+            "reqoptions": {"requirements.txt": "-r other.txt\n-e .\n--hash=sha256:abc\n-c constraints.txt\na==1 \\\n    --hash=sha256:def\n"},
+            "reqonlyincludes": {"requirements.txt": "-r base.txt\n--index-url https://example.invalid/simple\n"},
+            "nothing": {"README.md": "x\n"},
+            "mixed": {"package.json": node(), "package-lock.json": "{}", "tools/pyproject.toml": '[project]\ndependencies = ["a"]\n'},
+            "sublock": {"web/package.json": node(), "web/package-lock.json": "{}", "api/package.json": node()},
+            "bunbinary": {"package.json": node(), "bun.lockb": ""},
+            "shrinkwrap": {"package.json": node(), "npm-shrinkwrap.json": "{}"},
+            "pdmlocked": {"pyproject.toml": '[project]\ndependencies = ["a"]\n', "pdm.lock": ""},
+            "pylocked": {"pyproject.toml": '[project]\ndependencies = ["a"]\n', "pylock.toml": ""},
+            "emptyextras": {"pyproject.toml": '[project.optional-dependencies]\ndev = []\ndocs = [\n]\n'},
+            "emptygroups": {"pyproject.toml": '[dependency-groups]\ndev = []  # none yet\n'},
+            "halfemptyextras": {"pyproject.toml": '[project.optional-dependencies]\ndev = []\ndocs = [\n  "a>=1",\n]\n'},
+            "peeronly": {"package.json": node('{"react": ">=18"}', "peerDependencies")},
+            "peerplusdev": {"package.json": '{"peerDependencies": {"react": "18"}, "devDependencies": {"a": "1"}}'},
+            "monorepo": {"package.json": node(), "package-lock.json": "{}", "packages/ui/package.json": node()},
+            "uvworkspace": {"pyproject.toml": '[tool.uv.workspace]\nmembers = ["packages/*"]\n[project]\ndependencies = ["a"]\n', "uv.lock": "",
+                            "packages/a/pyproject.toml": '[project]\ndependencies = ["b"]\n'},
+            "deeplock": {"package-lock.json": "{}", "a/b/c/package.json": node()},
+            "wronglockabove": {"uv.lock": "", "web/package.json": node(), "web/api/pyproject.toml": '[project]\ndependencies = ["b"]\n'},
+        }
+        halves = {
+            "nodelocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "pnpmlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "yarnlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "bunlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "nodeopen:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "nodeempty:deps": ("none", "manifests=0; unlocked=0"),
+            "nodenodeps:deps": ("none", "manifests=0; unlocked=0"),
+            "nodewrongkind:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "nodebroken:deps": ("unread", "manifests=0; unlocked=0"),
+            "uvlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "poetrylocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "pyopen:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "pyempty:deps": ("none", "manifests=0; unlocked=0"),
+            "pyemptymulti:deps": ("none", "manifests=0; unlocked=0"),
+            "pypythononly:deps": ("none", "manifests=0; unlocked=0"),
+            "pyextras:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "pygroups:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "pycommented:deps": ("none", "manifests=0; unlocked=0"),
+            "reqpinned:deps": ("locked", "manifests=1; unlocked=0"),
+            "reqloose:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "reqmarker:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "reqmarkerpinned:deps": ("locked", "manifests=1; unlocked=0"),
+            "reqoptions:deps": ("locked", "manifests=1; unlocked=0"),
+            "reqonlyincludes:deps": ("none", "manifests=0; unlocked=0"),
+            "nothing:deps": ("none", "manifests=0; unlocked=0"),
+            "mixed:deps": ("unlocked", "manifests=2; unlocked=1"),
+            "sublock:deps": ("unlocked", "manifests=2; unlocked=1"),
+            "bunbinary:deps": ("locked", "manifests=1; unlocked=0"),
+            "shrinkwrap:deps": ("locked", "manifests=1; unlocked=0"),
+            "pdmlocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "pylocked:deps": ("locked", "manifests=1; unlocked=0"),
+            "emptyextras:deps": ("none", "manifests=0; unlocked=0"),
+            "emptygroups:deps": ("none", "manifests=0; unlocked=0"),
+            "halfemptyextras:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "peeronly:deps": ("none", "manifests=0; unlocked=0"),
+            "peerplusdev:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "monorepo:deps": ("locked", "manifests=2; unlocked=0"),
+            "uvworkspace:deps": ("locked", "manifests=2; unlocked=0"),
+            "deeplock:deps": ("locked", "manifests=1; unlocked=0"),
+            "wronglockabove:deps": ("unlocked", "manifests=2; unlocked=1"),
+        }
+        self.fleet(cases, halves)
+
+    def test_a_second_survey_of_an_unchanged_tree_adds_nothing(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        self.run_pins(world)
+        self.assertEqual(sorted(self.rows(world)), ["alpha:actions", "alpha:deps"], "one row for each half")
+        settled = world.snapshot()
+        self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "an unchanged tree adds no row, risk or question")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v2"))
+        self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "and a changed detail with the same fact adds nothing")
+
+    def test_a_fact_that_changes_adds_one_row_and_a_return_adds_another(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}"))
+        self.run_pins(world)
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        facts = [line.split(",")[3] for line in world.read("observations.csv").splitlines() if "pins,alpha:actions" in line]
+        self.assertEqual(facts, ["floating", "sha", "floating"], "each change of fact is a row")
+        self.assertEqual(world.read("risks.csv").count(",open,"), 1, "and the floating risk opened once")
+
+    def test_a_clone_off_its_default_branch_adds_no_row_and_is_named_in_the_skips(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        settled = world.snapshot()
+        put(root, ".git/HEAD", "ref: refs/heads/feature\n")
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}"))
+        out = self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "no new row, and the old rows are not swept to gone")
+        self.assertIn("pins, project alpha: ~/code/alpha: not on its default branch, not read", out, "the skipped section says why")
+        self.assertNotIn("alpha:actions", out.split("skipped:")[0], "the report lists no pins fact for it")
+        put(root, ".git/HEAD", "ref: refs/heads/main\n")
+        self.run_pins(world)
+        self.assertEqual([line.split(",")[3] for line in world.read("observations.csv").splitlines() if "pins,alpha:actions" in line],
+                         ["floating", "sha"], "back on the default branch the tree is read again")
+
+    def test_a_clone_that_leaves_its_default_branch_during_the_scan_is_discarded(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        real = arch.scan_clone_pins
+
+        def switching(path):
+            found = real(path)
+            put(root, ".git/HEAD", "ref: refs/heads/feature\n")
+            return found
+
+        with mock.patch.object(arch, "scan_clone_pins", switching):
+            out = self.run_pins(world)
+        self.assertEqual(self.rows(world), {}, "nothing from a tree that changed branch under the scan is booked")
+        self.assertIn("pins, project alpha: ~/code/alpha: not on its default branch, not read", out, "and the skipped section says why")
+        self.assertNotIn("alpha:actions", out.split("skipped:")[0], "the report lists no fact for it")
+
+    def test_a_clone_whose_branch_is_unknown_or_hostile_is_not_read(self):
+        cases = {
+            "detached": lambda root: put(root, ".git/HEAD", SHA40 + "\n"),
+            "nodefault": lambda root: (root / ".git/refs/remotes/origin/HEAD").unlink(),
+            "odddefault": lambda root: put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/ma\x07in\n"),
+            "otherremote": lambda root: put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/upstream/main\n"),
+            "emptyname": lambda root: put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/\n"),
+            "linkedhead": lambda root: ((root / ".git/HEAD").unlink(), os.symlink(root / ".git/config", root / ".git/HEAD")),
+            "linkedrefs": lambda root: (shutil.rmtree(root / ".git/refs"), os.symlink(root / ".github", root / ".git/refs")),
+            "longname": lambda root: (put(root, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/" + "m" * 300 + "\n"),
+                                      put(root, ".git/HEAD", "ref: refs/heads/" + "m" * 300 + "\n")),
+        }
+        for name, arrange in cases.items():
+            world = self.pinned(projects_of((name, f"~/code/{name}")))
+            root = pins_repo(world, name)
+            put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+            arrange(root)
+            out = self.run_pins(world)
+            self.assertEqual(self.rows(world), {}, f"{name}: no row")
+            self.assertIn("not on its default branch, not read", out, f"{name}: named in the skips")
+
+    def test_a_project_that_leaves_the_projects_file_is_gone_for_both_subjects(self):
+        world = self.pinned(projects_of(("alpha", "~/code/alpha"), ("beta", "~/code/beta")))
+        for name in ("alpha", "beta"):
+            put(pins_repo(world, name), "package.json", '{"dependencies": {"a": "1"}}')
+        self.run_pins(world)
+        world.projects.write_text(projects_of(("beta", "~/code/beta")))
+        self.run_pins(world)
+        rows = self.rows(world)
+        self.assertEqual((rows["alpha:actions"][0], rows["alpha:deps"][0], rows["beta:deps"][0]), ("gone", "gone", "unlocked"),
+                         "both halves of the dropped project are gone and the other project is untouched")
+        self.assertEqual(rows["alpha:actions"][1], "not found", "with the plain detail")
+        settled = world.snapshot()
+        self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "a rerun adds nothing")
+        self.assertCheckClean(world, "after gone")
+
+    def test_a_run_without_pins_never_sweeps_pins_rows(self):
+        world = self.pinned(projects_of(("alpha", "~/code/alpha")))
+        pins_repo(world, "alpha")
+        self.run_pins(world)
+        world.projects.write_text(projects_of(("beta", "~/code/beta")))
+        before = world.read("observations.csv")
+        self.survey_ok(world)
+        self.assertNotIn("pins,alpha:actions,gone", world.read("observations.csv"), "a default survey does not sweep pins")
+        self.assertEqual(world.read("observations.csv").count(",pins,"), before.count(",pins,"), "and adds no pins row")
+
+    def test_several_clones_of_one_project_add_up_over_those_on_their_default_branch(self):
+        world = self.pinned(projects_of(("alpha", "~/code/one", "~/code/two", "~/code/off", "~/code/gone")))
+        for name, uses in (("one", "o/t@v1"), ("two", f"o/t@{SHA40}"), ("off", "o/t@main")):
+            root = pins_repo(world, name, origin="https://github.com/acme/alpha")
+            put(root, ".github/workflows/ci.yml", workflow(uses))
+            put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        put(world.home / "code" / "off", ".git/HEAD", "ref: refs/heads/topic\n")
+        out = self.run_pins(world)
+        self.assertEqual(self.rows(world), {
+            "alpha:actions": ("floating", "sha=1; tag=1; branch=0; first_party_tag=0; files=2"),
+            "alpha:deps": ("unlocked", "manifests=2; unlocked=2")}, "counts are summed over the two clones on their default branch")
+        self.assertIn("~/code/off: not on its default branch, not read", out, "the third is named")
+        self.assertIn("~/code/gone: path is missing", out, "and so is a missing path, once, because activity is off")
+
+    def test_a_project_with_no_clone_on_its_default_branch_gets_no_row(self):
+        world = self.pinned(projects_of(("alpha", "~/code/missing"), ("beta",), ("gamma", "~/code/gamma")))
+        pins_repo(world, "gamma", origin="https://github.com/other/gamma")
+        out = self.run_pins(world)
+        self.assertEqual(self.rows(world), {}, "no owned clone on its default branch, no row")
+        self.assertIn("path is missing", out, "the cause is named")
+        self.assertIn("origin is not acme's", out, "whatever it is")
+
+    def test_activity_and_pins_name_a_missing_path_once(self):
+        world = self.pinned(projects_of(("alpha", "~/code/missing")))
+        out = self.survey_ok(world, "--sensors", "activity,pins")
+        self.assertEqual(out.count("path is missing"), 1, "the shared gate reports once\n" + out)
+
+    def test_a_file_that_cannot_be_read_makes_its_half_unread_unless_the_half_already_found_a_floating_one(self):
+        cases = {
+            "bigmanifest": {"package.json": "x" * 1_200_000},
+            "bigworkflow": {".github/workflows/ci.yml": "# " + "x" * 1_200_000},
+            "bigbutfloating": {".github/workflows/a.yml": workflow("o/t@v1"), ".github/workflows/b.yml": "# " + "x" * 1_200_000},
+            "bigbutunlocked": {"a/package.json": '{"dependencies": {"a": "1"}}', "b/package.json": "x" * 1_200_000},
+            "bigbutpinned": {".github/workflows/a.yml": workflow(f"o/t@{SHA40}"), ".github/workflows/b.yml": "# " + "x" * 1_200_000},
+        }
+        world = self.fleet(cases, {
+            "bigmanifest:deps": ("unread", "manifests=0; unlocked=0"),
+            "bigmanifest:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=0"),
+            "bigworkflow:actions": ("unread", "sha=0; tag=0; branch=0; first_party_tag=0; files=0"),
+            "bigbutfloating:actions": ("floating", "sha=0; tag=1; branch=0; first_party_tag=0; files=1"),
+            "bigbutunlocked:deps": ("unlocked", "manifests=1; unlocked=1"),
+            "bigbutpinned:actions": ("unread", "sha=1; tag=0; branch=0; first_party_tag=0; files=1"),
+        })
+        self.assertEqual(world.read("questions.md"), QUESTIONS, "the sensor asks nothing")
+
+    def test_a_hostile_tree_leaves_no_clone_text_in_a_row_or_the_report_and_stays_within_the_caps(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        secret = "SECRET-TOKEN-1234"
+        put(root, ".npmrc", f"//registry.example.invalid/:_authToken={secret}\n")
+        put(root, ".env", f"KEY={secret}\n")
+        put(root, ".github/workflows/ci.yml",
+            f"env:\n  TOKEN: {secret}\njobs:\n  a:\n    steps:\n      - uses: o/t@v1; tag=99; sha=99\n"
+            f"      - uses: o/t@v\x07\x1b[31m{secret}\n      - uses: '{secret}\n      - uses: o/t@v2 # {secret}\n")
+        outside = put(world.root, "elsewhere/real.yml", workflow("o/t@main"))
+        os.symlink(outside, root / ".github/workflows/linked.yml")
+        for index in range(250):
+            put(root, f"many/f{index:03d}.txt", "x\n")
+        put(root, "a/b/c/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "a/b/c/d/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "node_modules/p/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, ".venv/pyproject.toml", '[project]\ndependencies = ["a"]\n')
+        out = self.run_pins(world)
+        observations = world.read("observations.csv")
+        for text in (out, observations):
+            self.assertNotIn(secret, text, "no text from a read or unread file reaches a row or the report")
+            self.assertNotIn("\x07", text, "and no control character")
+        self.assertEqual(self.rows(world), {
+            "alpha:actions": ("floating", "sha=0; tag=1; branch=3; first_party_tag=0; files=1"),
+            "alpha:deps": ("unlocked", "manifests=1; unlocked=1")},
+            "each hostile uses line is one more reference and nothing else, a depth-4 manifest, node_modules and .venv are not read, and the symlinked file is not followed")
+        self.assertIn("1 workflow symlinks, not followed", out, "the symlink is counted, not named")
+        self.assertCheckClean(world, "after the hostile survey")
+
+    def test_a_manifest_made_of_empty_dependency_lists_is_judged_in_linear_time(self):
+        text = "[project]\n" + "dependencies=[\n]\n" * 58000
+        started = time.monotonic()
+        declared = arch.pyproject_declares(text)
+        elapsed = time.monotonic() - started
+        self.assertFalse(declared, "empty lists declare nothing")
+        self.assertLess(elapsed, 5, f"986 KB of empty lists took {elapsed:.1f}s: the look-ahead must not rebuild the rest of the file per list")
+
+    def test_a_symlinked_workflows_folder_or_github_folder_is_not_followed(self):
+        world = self.pinned(projects_of(("alpha", "~/code/alpha"), ("beta", "~/code/beta")))
+        outside = world.root / "elsewhere"
+        put(outside, "ci.yml", workflow("o/t@v1"))
+        alpha = pins_repo(world, "alpha")
+        put(alpha, ".github/keep", "")
+        os.symlink(outside, alpha / ".github" / "workflows")
+        beta = pins_repo(world, "beta")
+        os.symlink(outside.parent, beta / ".github")
+        out = self.run_pins(world)
+        got = self.rows(world)
+        self.assertEqual((got["alpha:actions"][0], got["beta:actions"][0]), ("unread", "unread"), "a linked folder is unread, never floating")
+        self.assertIn("workflows folder is not a plain readable folder", out, "and named")
+
+    def swap_for_a_link_before_it_is_opened(self, victim, outside):
+        swapped = []
+        real_open, real_scandir = os.open, os.scandir
+
+        def swap():
+            if not swapped:
+                swapped.append(victim)
+                victim.rename(victim.with_name(victim.name + ".moved"))
+                os.symlink(outside, victim)
+
+        def opening(path, *args, **kwargs):
+            if kwargs.get("dir_fd") is not None and os.fspath(path) == victim.name:
+                swap()
+            return real_open(path, *args, **kwargs)
+
+        def listing(path="."):
+            if not isinstance(path, int) and Path(os.fsdecode(path)) == victim:
+                swap()
+            return real_scandir(path)
+
+        patches = contextlib.ExitStack()
+        patches.enter_context(mock.patch.object(arch.os, "open", opening))
+        patches.enter_context(mock.patch.object(arch.os, "scandir", listing))
+        return patches, swapped
+
+    def test_a_folder_swapped_for_a_symlink_after_it_was_checked_is_not_followed(self):
+        for victim_parts, files in (
+            ((".github", "workflows"), {".github/workflows/ci.yml": workflow(f"o/t@{SHA40}")}),
+            (("pkg",), {"pkg/package.json": '{"dependencies": {"a": "1"}}', "pkg/package-lock.json": "{}"}),
+            (("pkg", "inner"), {"pkg/inner/package.json": '{"dependencies": {"a": "1"}}', "pkg/inner/package-lock.json": "{}"}),
+        ):
+            with self.subTest(victim="/".join(victim_parts)):
+                world = self.pinned()
+                root = pins_repo(world, "alpha")
+                for relative, text in files.items():
+                    put(root, relative, text)
+                outside = world.root / "elsewhere"
+                put(outside, "ci.yml", workflow("evil/act@main"))
+                put(outside, "package.json", '{"dependencies": {"a": "1"}}')
+                patches, swapped = self.swap_for_a_link_before_it_is_opened(root.joinpath(*victim_parts), outside)
+                with patches:
+                    found = arch.scan_clone_pins(root)
+                self.assertTrue(swapped, "the folder was swapped between the check and the open")
+                self.assertEqual(found.uses["branch"], 0, "the outside workflow was not read")
+                self.assertEqual(found.unlocked, 0, "the outside manifest was not read")
+                half = arch.actions_fact(found) if victim_parts[0] == ".github" else arch.deps_fact(found)
+                self.assertEqual(half, "unread", "the half that lost its folder is unread, not clean")
+
+    def test_a_listing_cut_short_by_the_entry_budget_makes_its_half_unread(self):
+        cases = {
+            "manyworkflows": {f".github/workflows/w{index:02d}.yml": workflow(f"o/t@{SHA40}") for index in range(15)},
+            "sharedbudget": {**{f".github/workflows/w{index}.yml": workflow(f"o/t@{SHA40}") for index in range(8)},
+                             **{f"notes{index}.md": "x\n" for index in range(8)}},
+            "undercap": {f"notes{index}.md": "x\n" for index in range(4)},
+        }
+        with mock.patch.object(arch, "MAX_PIN_ENTRIES", 10):
+            world = self.fleet(cases, {
+                "manyworkflows:actions": ("unread", "sha=10; tag=0; branch=0; first_party_tag=0; files=10"),
+                "sharedbudget:deps": ("unread", "manifests=0; unlocked=0"),
+                "undercap:deps": ("none", "manifests=0; unlocked=0"),
+                "undercap:actions": ("none", "sha=0; tag=0; branch=0; first_party_tag=0; files=0"),
+            })
+            out = self.run_pins(world)
+        self.assertEqual(self.rows(world)["sharedbudget:actions"][0], "sha", "the workflows that fit in the budget are all read")
+        self.assertIn("workflows listing stopped at 10 entries", out, "the cut is counted in the report")
+        self.assertIn("clone listing stopped at 10 entries", out, "and so is the one that ran out of budget")
+
+    def test_a_manifest_in_a_cut_listing_is_not_unlocked_for_lack_of_a_lockfile_the_cut_may_have_hidden(self):
+        cases = {
+            "cutlock": {"pyproject.toml": '[project]\ndependencies = ["a"]\n', "uv.lock": ""},
+            "cutnode": {"package.json": '{"dependencies": {"a": "1"}}', "package-lock.json": "{}"},
+            "cutloose": {"requirements.txt": "a>=1\n", "uv.lock": ""},
+        }
+        real = arch.sorted_entries
+
+        def cut_before_the_lockfiles(folder, limit):
+            entries, _ = real(folder, limit)
+            return [entry for entry in entries if entry.name not in arch.LOCK_NAMES], True
+
+        with mock.patch.object(arch, "sorted_entries", cut_before_the_lockfiles):
+            self.fleet(cases, {
+                "cutlock:deps": ("unread", "manifests=1; unlocked=0"),
+                "cutnode:deps": ("unread", "manifests=1; unlocked=0"),
+                "cutloose:deps": ("unlocked", "manifests=1; unlocked=1"),
+            })
+
+    def test_a_folder_is_not_listed_past_the_entry_budget(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        for index in range(30):
+            put(root, f"many/n{index:02d}.md", "x\n")
+        pulled = []
+        real = os.scandir
+
+        class Counting:
+            def __init__(self, inner):
+                self.inner, self.count = inner, 0
+                pulled.append(self)
+
+            def __enter__(self):
+                self.inner.__enter__()
+                return self
+
+            def __exit__(self, *exc):
+                return self.inner.__exit__(*exc)
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                entry = next(self.inner)
+                self.count += 1
+                return entry
+
+        with mock.patch.object(arch, "MAX_PIN_ENTRIES", 10), mock.patch.object(arch.os, "scandir", lambda path: Counting(real(path))):
+            arch.scan_clone_pins(root)
+        self.assertLessEqual(max(listing.count for listing in pulled), 11, "a folder gives up at most one entry past the budget")
+
+    def test_a_symlinked_manifest_is_not_read_and_leaves_its_half_unread(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        outside = put(world.root / "elsewhere", "package.json", '{"dependencies": {"a": "1"}}')
+        os.symlink(outside, root / "package.json")
+        reads = []
+        real = arch.read_small
+        with mock.patch.object(arch, "read_small", lambda path, limit, **kwargs: reads.append(path) or real(path, limit, **kwargs)):
+            out = self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"], ("unread", "manifests=0; unlocked=0"), "the target's dependencies are not counted")
+        self.assertNotIn("package.json", [Path(path).name for path in reads], "and the link is never opened")
+        self.assertIn("1 manifest symlinks, not followed", out)
+
+    def test_a_symlinked_folder_is_not_followed_and_does_not_make_the_half_unread(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "package-lock.json", "{}")
+        put(root, "pkgs/a/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "pkgs/a/package-lock.json", "{}")
+        outside = world.root / "elsewhere"
+        put(outside, "package.json", '{"dependencies": {"a": "1"}}')
+        os.symlink(outside, root / "web")
+        os.symlink(outside, root / "pkgs" / "linked")
+        os.symlink(outside, root / "node_modules")
+        os.symlink(outside / "package.json", root / "README.md")
+        deep = root / "a" / "b" / "c"
+        deep.mkdir(parents=True)
+        os.symlink(outside, deep / "toodeep")
+        out = self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"], ("locked", "manifests=2; unlocked=0"), "the fact is what the rest of the tree says")
+        self.assertIn("2 folder symlinks, not followed", out, "the two walked-past links are counted, with no name")
+        self.assertNotIn("elsewhere", out)
+        self.assertNotIn("linked", out)
+        self.assertNotIn("1 manifest symlinks", out, "a link to a file that is not a manifest is nothing")
+
+    def test_the_file_and_depth_caps_hold(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        for index in range(250):
+            put(root, f"pkgs/p{index:03d}/requirements.txt", "a==1\n" if index < 150 else "a>=1\n")
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}"))
+        reads = []
+        real = arch.read_small
+
+        def counting(path, limit, **kwargs):
+            if Path(path).name in ("requirements.txt", "ci.yml"):
+                reads.append(path)
+            return real(path, limit, **kwargs)
+
+        with mock.patch.object(arch, "read_small", counting):
+            out = self.run_pins(world)
+        self.assertEqual(len(reads), arch.MAX_PIN_FILES, "no more than 200 files are opened")
+        self.assertEqual(self.rows(world)["alpha:deps"], ("unlocked", "manifests=199; unlocked=49"),
+                         "the first 199 folders in name order are the ones read, and what they hold decides the fact")
+        self.assertIn("51 manifests past the 200 file cap, not read", out, "the rest are counted")
+        for relative in ("pkgs/p150", "pkgs/p249"):
+            (root / relative / "requirements.txt").write_text("a==1\n")
+        for index in range(150, 199):
+            (root / f"pkgs/p{index:03d}/requirements.txt").write_text("a==1\n")
+        self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"], ("unread", "manifests=199; unlocked=0"),
+                         "with nothing loose in the part that was read, a clone cut short by the cap cannot claim locked")
+        again = world.snapshot()
+        self.run_pins(world)
+        self.assertEqual(world.snapshot(), again, "the same files are chosen on every run")
+
+    def test_the_shallowest_folders_are_read_first(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, "requirements.txt", "a>=1\n")
+        for index in range(250):
+            put(root, f"deep/p{index:03d}/requirements.txt", "a==1\n")
+        self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"][1], "manifests=200; unlocked=1", "the root manifest is among the 200 read")
+
+    def test_a_floating_action_opens_one_risk_and_an_unlocked_dependency_another(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        out = self.run_pins(world)
+        component = arch.component_for("project:alpha")
+        risks = [line.split(",") for line in world.read("risks.csv").splitlines()[1:]]
+        self.assertEqual([(row[0], row[2], row[3], row[4]) for row in risks if row[2] == "observe"],
+                         [("A1", "observe", component, "floating-action"), ("A2", "observe", component, "unlocked-deps")],
+                         "one risk per project and failure mode, on the project's own component")
+        self.assertIn("survey 2026-11-28: alpha:actions is floating", world.read("risks.csv"), "the evidence names the subject and the fact")
+        self.assertRegex(out, r"(?m)^added 2 observations, 2 risks, 0 questions$", "the report counts them")
+        self.assertCheckClean(world, "after the risks")
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}"))
+        self.run_pins(world)
+        put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        self.assertEqual(world.read("risks.csv").count(",open,"), 2, "a floating action that comes back opens no second risk")
+
+    def test_the_longest_project_id_makes_a_legal_component_name(self):
+        pid = "A" + "b._-" * 15 + "Z" + "9" * 2
+        self.assertEqual(len(pid), 64, "the longest id")
+        world = self.pinned(projects_of((pid, f"~/code/{pid}")))
+        put(pins_repo(world, pid), "package.json", '{"dependencies": {"a": "1"}}')
+        self.run_pins(world)
+        self.assertEqual(world.read("risks.csv").count(",open,"), 1, "the risk opened")
+        self.assertCheckClean(world, "with a 64 character id")
+
+    def test_a_project_with_no_rubric_row_gets_the_observation_and_no_risk(self):
+        for rubric, expected in ((RUBRIC, 0), (RUBRIC + "floating-action,3,3,3,x\n", 1), (RUBRIC + "unlocked-deps,2,3,3,x\n", 1)):
+            world = self.pinned(rubric=rubric)
+            root = pins_repo(world, "alpha")
+            put(root, ".github/workflows/ci.yml", workflow("o/t@v1"))
+            put(root, "package.json", '{"dependencies": {"a": "1"}}')
+            self.run_pins(world)
+            self.assertEqual(world.read("risks.csv").count(",open,"), expected, f"{expected} risk with rubric {rubric!r}")
+            self.assertEqual(sorted(self.rows(world)), ["alpha:actions", "alpha:deps"], "the observations are written either way")
+            self.assertCheckClean(world, "without the rubric row")
+
+    def test_a_pinned_or_locked_project_opens_no_risk(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, ".github/workflows/ci.yml", workflow(f"o/t@{SHA40}", "actions/checkout@v4"))
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "package-lock.json", "{}")
+        self.run_pins(world)
+        self.assertEqual(world.read("risks.csv"), RISKS_HEADER, "no risk")
+
+    def test_pins_alone_needs_no_launchd_folders_and_a_default_survey_adds_no_pins_row(self):
+        world = self.pinned()
+        put(pins_repo(world, "alpha"), "package.json", '{"dependencies": {"a": "1"}}')
+        shutil.rmtree(world.agents)
+        shutil.rmtree(world.tasks)
+        out = self.run_pins(world)
+        self.assertNotIn("jobs by fact", out, "the report names only the pins sensor")
+        self.assertIn("pins by fact:", out, "and names it")
+        self.assertIn("  unlocked: alpha:deps  manifests=1; unlocked=1", out, "with the fact and its detail")
+        world.agents.mkdir(parents=True)
+        world.tasks.mkdir(parents=True)
+        settled = world.snapshot()
+        out = self.survey_ok(world)
+        self.assertEqual(world.read("observations.csv").count(",pins,"), 2, "a default survey adds no pins row")
+        put(world.home / "code" / "alpha", "package-lock.json", "{}")
+        later = self.survey_ok(world)
+        self.assertNotIn("pins by fact", out + later, "the default report has no pins section")
+        self.assertEqual(world.read("observations.csv").count(",pins,"), 2, "even after a pins fact moved")
+        self.assertEqual(world.read("risks.csv"), settled["risks.csv"].decode(), "and no risk")
+
+    def test_the_default_and_pins_sensors_together_write_pins_after_the_first_two(self):
+        world = self.pinned()
+        pins_repo(world, "alpha")
+        out = self.survey_ok(world, "--sensors", "pins,activity,schedule")
+        self.assertLess(out.index("jobs by fact"), out.index("projects by fact"), "schedule then activity")
+        self.assertLess(out.index("projects by fact"), out.index("pins by fact"), "then pins")
+
+    def test_check_accepts_pins_rows_and_rejects_a_bad_subject_or_a_fact_from_the_other_half(self):
+        world = self.world()
+        header = "date,sensor,subject,fact,detail\n"
+        good = ("2026-11-28,pins,alpha:actions,sha,sha=1; tag=0; branch=0; first_party_tag=0; files=1\n"
+                "2026-11-28,pins,alpha:deps,locked,manifests=1; unlocked=0\n"
+                "2026-11-28,pins,Al.p_h-a:deps,gone,not found\n")
+        (world.books / "observations.csv").write_text(header + good)
+        self.assertCheckClean(world, "valid pins rows")
+        for rows, message, step in (
+                ("2026-11-28,pins,alpha,sha,d\n", "subject must be PROJECT:actions or PROJECT:deps", "no suffix"),
+                ("2026-11-28,pins,alpha:other,sha,d\n", "subject must be PROJECT:actions", "an unknown half"),
+                ("2026-11-28,pins,al pha:actions,sha,d\n", "subject must be PROJECT:actions", "a bad project id"),
+                ("2026-11-28,pins,:actions,sha,d\n", "subject must be PROJECT:actions", "an empty project id"),
+                ("2026-11-28,pins,alpha:actions,locked,d\n", "pins fact must be one of sha, floating, none, unread, gone", "locked on actions"),
+                ("2026-11-28,pins,alpha:deps,floating,d\n", "pins fact must be one of locked, unlocked, none, unread, gone", "floating on deps"),
+                ("2026-11-28,pins,alpha:deps,sha,d\n", "pins fact must be one of locked", "sha on deps"),
+                ("2026-11-28,pins,alpha:actions,unlocked,d\n", "pins fact must be one of sha", "unlocked on actions"),
+                ("2026-11-28,pins,alpha:deps:actions,none,d\n", "subject must be PROJECT:actions", "two suffixes"),
+                ("2026-11-28,pins,alpha:actions,sha,=1\n", "starts with = + - or @", "a formula in detail")):
+            (world.books / "observations.csv").write_text(header + rows)
+            code, out, _ = world.check()
+            self.assertEqual(code, 1, f"{step}: check fails\n{out}")
+            self.assertIn(message, out, f"{step}: check says why\n{out}")
+
+    def test_summary_counts_pins_in_json_and_text(self):
+        import json
+        world = self.pinned(projects_of(("alpha", "~/code/alpha"), ("beta", "~/code/beta")))
+        put(pins_repo(world, "alpha"), "package.json", '{"dependencies": {"a": "1"}}')
+        put(pins_repo(world, "beta"), ".github/workflows/ci.yml", workflow("o/t@v1"))
+        self.run_pins(world)
+        counts = json.loads(world.summary("--json")[1])["observations"]["counts"]["pins"]
+        self.assertEqual(counts, {"sha": 0, "floating": 1, "locked": 0, "unlocked": 1, "none": 2, "unread": 0, "gone": 0},
+                         "counts by fact, the two halves together")
+        self.assertIn("pins sha 0, floating 1, locked 0, unlocked 1, none 2, unread 0, gone 0;", world.summary()[1], "and in the text line")
+
+    def test_the_survey_on_a_real_git_clone_reads_its_default_branch(self):
+        world = self.pinned()
+        source = world.root / "source"
+        make_repo(source, None, "2026-11-20T12:00:00+00:00")
+        put(source, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        git(source, "add", "-A")
+        git(source, "commit", "-q", "-m", "ci")
+        target = world.home / "code" / "alpha"
+        target.parent.mkdir(parents=True)
+        git(world.root, "clone", "-q", str(source), str(target))
+        git(target, "remote", "set-url", "origin", "https://github.com/acme/alpha")
+        self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:actions"][0], "floating", "git's own HEAD and origin/HEAD files are read as written")
+        git(target, "checkout", "-q", "-b", "topic")
+        settled = world.snapshot()
+        out = self.run_pins(world)
+        self.assertEqual(world.snapshot(), settled, "on another branch nothing is added")
+        self.assertIn("not on its default branch", out, "and it says so")
+
+
 class RunRuleTests(Case):
     def populated(self):
         world = self.world(projects=PLAIN_PROJECTS)
@@ -841,7 +2151,8 @@ class RunRuleTests(Case):
                          [("activity", "alpha", "active-quiet"), ("activity", "beta", "unread"), ("schedule", "launchd:com.example.stray", "unlisted")],
                          "the latest row per key, sorted")
         code, text, _ = world.summary()
-        self.assertIn("observations: schedule listed 0, ignored 0, unlisted 1, missing 0, gone 0; activity consistent 0, active-quiet 1, dormant-busy 0, unread 1, gone 0; context-audit ok 0, due 0, unread 0, gone 0\n", text,
+        self.assertIn("observations: schedule listed 0, ignored 0, unlisted 1, missing 0, gone 0; activity consistent 0, active-quiet 1, dormant-busy 0, unread 1, gone 0; "
+                      "liveness ok 0, failing 0, not-loaded 0, quiet 0, unread 0, gone 0, ran 0; pins sha 0, floating 0, locked 0, unlocked 0, none 0, unread 0, gone 0; context-audit ok 0, due 0, unread 0, gone 0; heartbeat none\n", text,
                       "text output gets one line of counts")
         self.assertEqual(world.summary()[1], text, "and is stable")
 
@@ -864,6 +2175,78 @@ class NoProcessTests(Case):
         script.chmod(0o755)
         return script, marker
 
+    PROCESS_STARTERS = (
+        [f"subprocess.{name}" for name in ("run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput")]
+        + [f"os.{name}" for name in dir(os) if name.startswith(("spawn", "exec"))]
+        + [f"os.{name}" for name in ("system", "popen", "posix_spawn", "posix_spawnp", "fork", "forkpty", "startfile") if hasattr(os, name)]
+        + ["pty.spawn"])
+    PROCESS_FUNCTIONS = {name.split(".")[1] for name in PROCESS_STARTERS if name.startswith("os.")}
+    PROCESS_ALLOWED_IN = {"_git", "run_due"}
+    FORBIDDEN_MODULES = {"ctypes", "socket", "urllib", "http", "multiprocessing", "pty", "importlib"}
+    PROCESS_MODULES = {"os", "subprocess", "posix", "nt"}
+
+    def test_the_guard_refuses_every_way_the_standard_library_starts_a_process(self):
+        for name in ("subprocess.run", "subprocess.Popen", "os.system", "os.popen", "os.fork", "os.execv", "os.spawnv",
+                     "os.posix_spawn", "os.forkpty", "pty.spawn"):
+            self.assertIn(name, self.PROCESS_STARTERS, f"{name} is refused while the survey runs")
+
+    @classmethod
+    def process_problems(cls, source):
+        tree = ast.parse(source)
+        problems = []
+        found = {}
+
+        def walk(node, owner):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                owner = node.name
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                root, attr = node.value.id, node.attr
+                if root in ("subprocess", "pty") or (root == "os" and attr in cls.PROCESS_FUNCTIONS):
+                    found.setdefault(owner, []).append(f"{root}.{attr}")
+            for child in ast.iter_child_nodes(node):
+                walk(child, owner)
+
+        walk(tree, None)
+        problems += [f"{owner or 'module level'} names {names}" for owner, names in found.items() if owner not in cls.PROCESS_ALLOWED_IN]
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root = alias.name.split(".")[0]
+                    if root in cls.FORBIDDEN_MODULES:
+                        problems.append(f"imports {root}")
+                    if alias.asname and root in cls.PROCESS_MODULES:
+                        problems.append(f"renames {root}")
+            elif isinstance(node, ast.ImportFrom):
+                root = (node.module or "").split(".")[0]
+                if root in cls.FORBIDDEN_MODULES | cls.PROCESS_MODULES or node.level:
+                    problems.append(f"imports from {root or 'a relative module'}")
+            elif isinstance(node, ast.Name) and node.id in ("__import__", "eval", "exec"):
+                problems.append(f"uses {node.id}")
+        return problems, found
+
+    def test_arch_py_names_a_process_function_only_inside_the_two_functions_that_may_start_one(self):
+        problems, found = self.process_problems(SCRIPT.read_text())
+        self.assertEqual(problems, [], "a process function, a renamed import or a risky module in arch.py")
+        self.assertIn("_git", found, "the check does find the git helper that check and summary --base use")
+        self.assertIn("run_due", found, "and the one function of the context-audit sensor")
+
+    def test_the_source_check_reports_each_plain_edit_that_would_start_a_process_or_hide_one(self):
+        source = SCRIPT.read_text()
+        reader = "def read_launchd_list(path: str, wanted: set) -> dict:\n"
+        edits = {
+            "os.fork in a reader": source.replace(reader, reader + "    os.fork()\n", 1),
+            "subprocess in a reader": source.replace(reader, reader + "    subprocess.run(['x'])\n", 1),
+            "a renamed subprocess": source.replace("import subprocess\n", "import subprocess as sp\n", 1),
+            "from subprocess import run": source.replace("import subprocess\n", "import subprocess\nfrom subprocess import run\n", 1),
+            "from os import system": source.replace("import subprocess\n", "import subprocess\nfrom os import system\n", 1),
+            "import ctypes": source.replace("import subprocess\n", "import subprocess\nimport ctypes\n", 1),
+            "import socket": source.replace("import subprocess\n", "import subprocess\nimport socket\n", 1),
+            "a dynamic import": source.replace(reader, reader + "    __import__('subprocess')\n", 1),
+        }
+        for name, edited in edits.items():
+            self.assertNotEqual(edited, source, f"{name}: the edit applied")
+            self.assertNotEqual(self.process_problems(edited)[0], [], f"{name}: the source check must report it")
+
     def test_a_full_survey_starts_no_process(self):
         world = self.world(projects=PROJECTS)
         write_plist(world.agents, "stray.plist", "com.example.stray", Program="/bin/stray", RunAtLoad=True)
@@ -871,18 +2254,33 @@ class NoProcessTests(Case):
         world.repo("alpha", "https://github.com/acme/alpha", RECENT)
         world.repo("beta", "https://github.com/acme/beta", RECENT)
         world.repo("delta", "https://github.com/acme/delta", OLD)
+        alpha = world.home / "code" / "alpha"
+        put(alpha, ".git/HEAD", "ref: refs/heads/main\n")
+        put(alpha, ".git/refs/remotes/origin/HEAD", "ref: refs/remotes/origin/main\n")
+        put(alpha, ".github/workflows/ci.yml", workflow("o/t@v1"))
+        put(alpha, "package.json", '{"dependencies": {"a": "1"}}')
 
         def refuse(*args, **kwargs):
             raise AssertionError(f"the survey started a process: {args!r}")
 
-        with mock.patch("subprocess.run", refuse), mock.patch("subprocess.Popen", refuse), \
-                mock.patch("os.system", refuse), mock.patch("os.popen", refuse):
+        listing = world.root / "launchctl.txt"
+        listing.write_text(launchctl_list(("-", "1", "com.example.stray")))
+        with contextlib.ExitStack() as refused:
+            for target in self.PROCESS_STARTERS:
+                refused.enter_context(mock.patch(target, refuse))
             code, out, err = world.survey()
+            (world.books / "systems.yaml").write_text(systems_text(("one", ["launchd:com.example.stray"], None)))
+            live_code, live_out, live_err = world.survey("--sensors", "schedule,activity,liveness,pins", "--launchd-list", str(listing), "--heartbeat")
         self.assertEqual(code, 0, f"a full survey succeeds with every way to start a process refused\n{out}{err}")
+        self.assertEqual(live_code, 0, f"and so does one that reads a launchctl list from a file\n{live_out}{live_err}")
+        self.assertIn("liveness,launchd:com.example.stray,", world.read("observations.csv"), "the liveness sensor ran")
+        self.assertIn(",liveness,survey,ran,jobs=1; list=yes", world.read("observations.csv"), "and so did the heartbeat")
         observations = world.read("observations.csv")
         self.assertIn("activity,alpha,consistent,last_ref_move=2026-11-20; read=1", observations, "a clone was really read, with a date")
         self.assertIn("activity,delta,active-quiet,last_ref_move=2026-01-01", observations, "and another")
         self.assertIn("schedule,launchd:com.example.stray,unlisted,", observations, "and the schedule sensor ran")
+        self.assertIn("pins,alpha:actions,floating,", observations, "and the pins sensor read a workflow file as text")
+        self.assertIn("pins,alpha:deps,unlocked,", observations, "and a manifest")
 
     def test_the_reader_agrees_with_git_on_a_real_repository(self):
         world = self.world(projects=self.ACTIVE_ALPHA)
@@ -1161,6 +2559,70 @@ class PropertyTests(Case):
             self.assertEqual(world.summary("--json")[0], 0, f"seed {seed}: summary accepts the books")
 
 
+class LivenessPropertyTests(Case):
+    LABELS = ["com.example.a", "com.example.b", "A.b", "a-b", "x" * 70, "com.example.long." + "y" * 150]
+    NOISE = ["", "\t", "\t\t\t", "PID\tStatus\tLabel", "garbage", "-\t0", "-\t0\t", "\t0\tcom.example.a", "1\t2\t3\t4",
+             "-\t" + "9" * 400 + "\tcom.example.a", "9" * 400 + "\t0\tcom.example.b", "-\t0\t" + "z" * 5000, "\u2028\t0\tA.b",
+             "-\t0\tcaf\u00e9", "\x00\x00", "-\t-0\tcom.example.a", "-\t+3\tcom.example.b", " -\t0\tcom.example.a", "-\t0\tcom.example.a\r"]
+
+    def test_any_list_and_any_log_times_leave_books_that_pass_check_and_a_second_run_adds_nothing(self):
+        for seed in range(25):
+            generator = random.Random(seed)
+            folder = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+            labels = generator.sample(self.LABELS, generator.randint(1, len(self.LABELS)))
+            components = []
+            world = self.world(projects=PLAIN_PROJECTS)
+            for index, label in enumerate(labels):
+                keys = {}
+                for key in ("StandardOutPath", "StandardErrorPath"):
+                    choice = generator.choice(["none", "file", "file", "missing", "link", "relative", "folder"])
+                    path = folder / f"{index}-{key}"
+                    if choice == "file":
+                        keys[key] = touch(path, generator.randint(-5, 90))
+                    elif choice == "missing":
+                        keys[key] = str(path)
+                    elif choice == "link":
+                        target = touch(folder / f"target-{index}-{key}", generator.randint(0, 30))
+                        path.symlink_to(target)
+                        keys[key] = str(path)
+                    elif choice == "relative":
+                        keys[key] = f"{index}.log"
+                    elif choice == "folder":
+                        path.mkdir()
+                        keys[key] = str(path)
+                write_plist(world.agents, f"{index}.plist", label, **keys)
+                quiet = generator.choice([None, 1, 7, 60])
+                components.append((f"c{index}", [f"launchd:{label}"], quiet))
+            (world.books / "systems.yaml").write_text(systems_text(*components))
+            (world.books / "rubric.csv").write_text(LivenessTests.RUBRIC_WITH_JOBS)
+            lines = []
+            for label in labels:
+                if generator.random() < 0.8:
+                    lines.append(f"{generator.choice(['-', '-', str(generator.randint(1, 99999))])}\t{generator.choice([0, 0, 1, -9, 78, 2 ** 31])}\t{label}")
+            lines += [generator.choice(self.NOISE) for _ in range(generator.randint(0, 12))]
+            generator.shuffle(lines)
+            lines.insert(0, "PID\tStatus\tLabel")
+            given = generator.random() < 0.8
+            listing = world.root / "list.txt"
+            listing.write_text("\n".join(lines) + generator.choice(["", "\n"]), encoding="utf-8", errors="surrogatepass") if given else None
+            flags = ["--sensors", "schedule,activity,liveness", "--heartbeat"] + (["--launchd-list", str(listing)] if given else [])
+            code, out, err = world.survey(*flags)
+            self.assertEqual(code, 0, f"seed {seed}: the survey succeeds\n{out}{err}\n{lines!r}")
+            self.assertCheckClean(world, f"seed {seed} after the first survey")
+            settled = world.snapshot()
+            self.assertEqual(world.survey(*flags)[0], 0, f"seed {seed}: the second survey succeeds")
+            self.assertEqual(world.snapshot(), settled, f"seed {seed}: the second survey on the same UTC day adds no row")
+            for label in labels:
+                self.assertEqual(len([line for line in world.read("observations.csv").splitlines() if f",liveness,launchd:{label}," in line]), 1,
+                                 f"seed {seed}: {label} has one row")
+            later = world.survey(*flags, today=TODAY + datetime.timedelta(days=1))
+            self.assertEqual(later[0], 0, f"seed {seed}: the next day surveys\n{later[1]}{later[2]}")
+            self.assertCheckClean(world, f"seed {seed} the next day")
+            self.assertEqual(world.read("observations.csv").count(",liveness,survey,ran,"), 2, f"seed {seed}: one heartbeat per day")
+            self.assertEqual(world.summary("--json")[0], 0, f"seed {seed}: summary accepts the books")
+
+
 class CheckTests(Case):
     def written(self, **kwargs):
         world = self.world(**kwargs)
@@ -1178,7 +2640,7 @@ class CheckTests(Case):
         world = self.world()
         header = "date,sensor,subject,fact,detail\n"
         for rows, message, step in (
-                ("2026-11-28,radar,launchd:x,listed,d\n", "sensor must be one of schedule, activity", "an unknown sensor"),
+                ("2026-11-28,radar,launchd:x,listed,d\n", "sensor must be one of schedule, activity, liveness", "an unknown sensor"),
                 ("2026-11-28,schedule,launchd:x,consistent,d\n", "schedule fact must be one of", "an activity fact on the schedule sensor"),
                 ("2026-11-28,schedule,task:x,missing,d\n2026-11-28,schedule,task:x,vanished,d\n", "schedule fact must be one of listed, ignored, unlisted, missing, gone", "an unknown fact"),
                 ("2026-11-28,activity,alpha,listed,d\n", "activity fact must be one of", "a schedule fact on the activity sensor"),
@@ -1200,6 +2662,44 @@ class CheckTests(Case):
         code, _, err = world.check()
         self.assertEqual(code, 2, "an oversized observations file exits 2")
         self.assertIn("over the 5000000 byte limit", err, "with the same cap as the risks")
+
+    def test_check_accepts_liveness_rows_and_refuses_the_wrong_fact_for_the_subject(self):
+        world = self.world()
+        header = "date,sensor,subject,fact,detail\n"
+        detail = "exit=0; running=no; loaded=yes; last_output=none"
+        good = "".join(f"2026-11-28,liveness,{subject},{fact},{detail}\n" for subject, fact in (
+            ("launchd:com.example.a", "ok"), ("launchd:com.example.b", "failing"), ("launchd:com.example.c", "not-loaded"),
+            ("launchd:com.example.d", "quiet"), ("launchd:com.example.e", "unread"), ("launchd:com.example.f", "gone"),
+            ("runner:actions.runner.acme.box", "ok"), ("survey", "ran")))
+        (world.books / "observations.csv").write_text(header + good)
+        self.assertEqual(world.check()[0], 0, "every liveness fact and the heartbeat pass")
+        for rows, message, step in (
+                ("2026-11-28,liveness,launchd:com.example.a,ran,d\n", "liveness fact must be one of ok, failing, not-loaded, quiet, unread, gone", "ran on a job key"),
+                ("2026-11-28,liveness,survey,ok,d\n", "liveness fact must be one of ran", "a job fact on the survey subject"),
+                ("2026-11-28,liveness,survey,gone,d\n", "liveness fact must be one of ran", "gone on the survey subject"),
+                ("2026-11-28,liveness,launchd:com.example.a,stuck,d\n", "liveness fact must be one of", "an unknown fact"),
+                ("2026-11-28,liveness,task:weekly,ok,d\n", "subject must be survey, or launchd:LABEL or runner:LABEL", "a task subject"),
+                ("2026-11-28,liveness,alpha,ok,d\n", "subject must be survey", "a project id"),
+                ("2026-11-28,liveness,cron:x,ok,d\n", "subject must be survey", "an unknown kind"),
+                ("2026-11-28,liveness,runner:other,ok,d\n", "subject must be survey", "a runner key without the prefix"),
+                ("2026-11-28,liveness,survey,ran,d\n2026-11-01,liveness,survey,ran,d\n", "earlier than this subject's previous row", "a heartbeat going back"),
+                ("2026-12-30,liveness,survey,ran,d\n", "is in the future", "a future heartbeat")):
+            (world.books / "observations.csv").write_text(header + rows)
+            self.assertProblem(world, message, step)
+
+    def test_check_judges_quiet_after_days(self):
+        def systems(value):
+            return systems_text(("nightly", ["launchd:com.example.a"], value))
+
+        for value, ok in ((1, True), (60, True), (7, True), (0, False), (61, False), (-3, False), ("1.0", False), ("1.5", False), ("true", False),
+                          ('"7"', False), ("~", False), ("[7]", False), ("'07'", False)):
+            world = self.world(systems=systems(value))
+            code, out, _ = world.check()
+            self.assertEqual(code, 0 if ok else 1, f"quiet_after_days: {value} {'passes' if ok else 'fails'}\n{out}")
+            if not ok:
+                self.assertIn("quiet_after_days must be a whole number from 1 to 60", out, f"{value}: the problem says what is allowed")
+        world = self.world(systems=systems_text(("nightly", ["launchd:com.example.a"], None)))
+        self.assertEqual(world.check()[0], 0, "the key is optional")
 
     def test_check_with_a_base_catches_an_edited_or_deleted_past_observation(self):
         world = self.written()
@@ -1474,6 +2974,219 @@ class ContextAuditTests(Case):
         self.assertEqual(code, 2, err)
         self.assertIn("--context-audit names no file", err)
         self.assertEqual(world.snapshot(), before)
+
+AUDIT_GOLDEN = [
+    {
+        "step": 'first',
+        "report": (
+            'survey 2026-11-28, window 30 days\n'
+            'jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n'
+            '  unlisted: launchd:com.example.stray  program=stray; schedule=RunAtLoad\n'
+            '  unlisted: task:weekly-report  program=none; schedule=unseen\n'
+            'projects by fact:\n'
+            '  consistent: alpha  last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '  consistent: beta  last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '  consistent: gamma  last_ref_move=2026-01-01; read=1; skipped=0\n'
+            'repos by context audit:\n'
+            '  ok: fresh  reasons=none\n'
+            '  due: never  reasons=no-record\n'
+            '  due: doubled  reasons=always-grew\n'
+            'skipped: nothing\n'
+            'added 8 observations, 1 risks, 2 questions\n'
+            '  observation schedule launchd:com.example.stray unlisted\n'
+            '  observation schedule task:weekly-report unlisted\n'
+            '  observation activity alpha consistent\n'
+            '  observation activity beta consistent\n'
+            '  observation activity gamma consistent\n'
+            '  observation context-audit never due\n'
+            '  observation context-audit fresh ok\n'
+            '  observation context-audit doubled due\n'
+            '  risk A1 launchd-com-example-stray-56a71036\n'
+            '  question Q2\n'
+            '  question Q3\n'),
+        "observations": (
+            'date,sensor,subject,fact,detail\n'
+            '2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n'
+            '2026-11-28,schedule,task:weekly-report,unlisted,program=none; schedule=unseen\n'
+            '2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '2026-11-28,activity,beta,consistent,last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '2026-11-28,activity,gamma,consistent,last_ref_move=2026-01-01; read=1; skipped=0\n'
+            '2026-11-28,context-audit,never,due,reasons=no-record\n'
+            '2026-11-28,context-audit,fresh,ok,reasons=none\n'
+            '2026-11-28,context-audit,doubled,due,reasons=always-grew\n'),
+        "risks": (
+            'risk_id,date,event,component,failure_mode,consequence,likelihood,detection,evidence,question,note\n'
+            'A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n'
+            'A1,2026-11-28,open,,,3,3,3,,,\n'),
+        "questions": (
+            '# Questions\n'
+            '\n'
+            '## Open\n'
+            '\n'
+            '- **Q2 (2026-11-28) Run a context audit in never?** The survey saw no audit record. The audit and its edits belong to never: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:never:due`.\n'
+            '- **Q3 (2026-11-28) Run a context audit in doubled?** The survey saw always-loaded text grown more than 20% since the last audit. The audit and its edits belong to doubled: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:doubled:due`.\n'
+            '\n'
+            '## Answered\n'
+            '\n'
+            '- **Q1 (2026-01-01) Old?** Answer: yes.\n'),
+    },
+    {
+        "step": 'second',
+        "report": (
+            'survey 2026-11-28, window 30 days\n'
+            'jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n'
+            '  unlisted: launchd:com.example.stray  program=stray; schedule=RunAtLoad\n'
+            '  unlisted: task:weekly-report  program=none; schedule=unseen\n'
+            'projects by fact:\n'
+            '  consistent: alpha  last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '  consistent: beta  last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '  consistent: gamma  last_ref_move=2026-01-01; read=1; skipped=0\n'
+            'repos by context audit:\n'
+            '  ok: fresh  reasons=none\n'
+            '  due: never  reasons=no-record\n'
+            '  due: doubled  reasons=always-grew\n'
+            'skipped: nothing\n'
+            'added 0 observations, 0 risks, 0 questions\n'),
+        "observations": (
+            'date,sensor,subject,fact,detail\n'
+            '2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n'
+            '2026-11-28,schedule,task:weekly-report,unlisted,program=none; schedule=unseen\n'
+            '2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '2026-11-28,activity,beta,consistent,last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '2026-11-28,activity,gamma,consistent,last_ref_move=2026-01-01; read=1; skipped=0\n'
+            '2026-11-28,context-audit,never,due,reasons=no-record\n'
+            '2026-11-28,context-audit,fresh,ok,reasons=none\n'
+            '2026-11-28,context-audit,doubled,due,reasons=always-grew\n'),
+        "risks": (
+            'risk_id,date,event,component,failure_mode,consequence,likelihood,detection,evidence,question,note\n'
+            'A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n'
+            'A1,2026-11-28,open,,,3,3,3,,,\n'),
+        "questions": (
+            '# Questions\n'
+            '\n'
+            '## Open\n'
+            '\n'
+            '- **Q2 (2026-11-28) Run a context audit in never?** The survey saw no audit record. The audit and its edits belong to never: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:never:due`.\n'
+            '- **Q3 (2026-11-28) Run a context audit in doubled?** The survey saw always-loaded text grown more than 20% since the last audit. The audit and its edits belong to doubled: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:doubled:due`.\n'
+            '\n'
+            '## Answered\n'
+            '\n'
+            '- **Q1 (2026-01-01) Old?** Answer: yes.\n'),
+    },
+    {
+        "step": 'landed-and-gone',
+        "report": (
+            'survey 2026-11-28, window 30 days\n'
+            'jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n'
+            '  unlisted: launchd:com.example.stray  program=stray; schedule=RunAtLoad\n'
+            '  unlisted: task:weekly-report  program=none; schedule=unseen\n'
+            'projects by fact:\n'
+            '  consistent: alpha  last_ref_move=2026-11-20; read=1; skipped=1\n'
+            '  consistent: beta  last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '  consistent: gamma  last_ref_move=2026-01-01; read=1; skipped=0\n'
+            'repos by context audit:\n'
+            '  ok: never  reasons=none\n'
+            '  due: doubled  reasons=always-grew\n'
+            '  gone: fresh  not found\n'
+            'skipped:\n'
+            '  project alpha: ~/code/fresh: path is missing\n'
+            'added 2 observations, 0 risks, 0 questions\n'
+            '  observation context-audit never ok\n'
+            '  observation context-audit fresh gone\n'),
+        "observations": (
+            'date,sensor,subject,fact,detail\n'
+            '2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n'
+            '2026-11-28,schedule,task:weekly-report,unlisted,program=none; schedule=unseen\n'
+            '2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '2026-11-28,activity,beta,consistent,last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '2026-11-28,activity,gamma,consistent,last_ref_move=2026-01-01; read=1; skipped=0\n'
+            '2026-11-28,context-audit,never,due,reasons=no-record\n'
+            '2026-11-28,context-audit,fresh,ok,reasons=none\n'
+            '2026-11-28,context-audit,doubled,due,reasons=always-grew\n'
+            '2026-11-28,context-audit,never,ok,reasons=none\n'
+            '2026-11-28,context-audit,fresh,gone,not found\n'),
+        "risks": (
+            'risk_id,date,event,component,failure_mode,consequence,likelihood,detection,evidence,question,note\n'
+            'A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n'
+            'A1,2026-11-28,open,,,3,3,3,,,\n'),
+        "questions": (
+            '# Questions\n'
+            '\n'
+            '## Open\n'
+            '\n'
+            '- **Q2 (2026-11-28) Run a context audit in never?** The survey saw no audit record. The audit and its edits belong to never: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:never:due`.\n'
+            '- **Q3 (2026-11-28) Run a context audit in doubled?** The survey saw always-loaded text grown more than 20% since the last audit. The audit and its edits belong to doubled: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:doubled:due`.\n'
+            '\n'
+            '## Answered\n'
+            '\n'
+            '- **Q1 (2026-01-01) Old?** Answer: yes.\n'),
+    },
+    {
+        "step": 'without-flag',
+        "report": (
+            'survey 2026-11-28, window 30 days\n'
+            'jobs by fact (task jobs have no schedule the sensor can see, so they open no risk):\n'
+            '  unlisted: launchd:com.example.stray  program=stray; schedule=RunAtLoad\n'
+            '  unlisted: task:weekly-report  program=none; schedule=unseen\n'
+            'projects by fact:\n'
+            '  consistent: alpha  last_ref_move=2026-11-20; read=1; skipped=1\n'
+            '  consistent: beta  last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '  consistent: gamma  last_ref_move=2026-01-01; read=1; skipped=0\n'
+            'skipped:\n'
+            '  project alpha: ~/code/fresh: path is missing\n'
+            'added 0 observations, 0 risks, 0 questions\n'),
+        "observations": (
+            'date,sensor,subject,fact,detail\n'
+            '2026-11-28,schedule,launchd:com.example.stray,unlisted,program=stray; schedule=RunAtLoad\n'
+            '2026-11-28,schedule,task:weekly-report,unlisted,program=none; schedule=unseen\n'
+            '2026-11-28,activity,alpha,consistent,last_ref_move=2026-11-20; read=2; skipped=0\n'
+            '2026-11-28,activity,beta,consistent,last_ref_move=2026-11-20; read=1; skipped=0\n'
+            '2026-11-28,activity,gamma,consistent,last_ref_move=2026-01-01; read=1; skipped=0\n'
+            '2026-11-28,context-audit,never,due,reasons=no-record\n'
+            '2026-11-28,context-audit,fresh,ok,reasons=none\n'
+            '2026-11-28,context-audit,doubled,due,reasons=always-grew\n'
+            '2026-11-28,context-audit,never,ok,reasons=none\n'
+            '2026-11-28,context-audit,fresh,gone,not found\n'),
+        "risks": (
+            'risk_id,date,event,component,failure_mode,consequence,likelihood,detection,evidence,question,note\n'
+            'A1,2026-11-28,observe,launchd-com-example-stray-56a71036,unlisted-job,,,,survey 2026-11-28: launchd:com.example.stray has no component in systems.yaml,,\n'
+            'A1,2026-11-28,open,,,3,3,3,,,\n'),
+        "questions": (
+            '# Questions\n'
+            '\n'
+            '## Open\n'
+            '\n'
+            '- **Q2 (2026-11-28) Run a context audit in never?** The survey saw no audit record. The audit and its edits belong to never: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:never:due`.\n'
+            '- **Q3 (2026-11-28) Run a context audit in doubled?** The survey saw always-loaded text grown more than 20% since the last audit. The audit and its edits belong to doubled: run the `context-audit` skill there, in a session you start. Best guess: yes. Key: `context-audit:doubled:due`.\n'
+            '\n'
+            '## Answered\n'
+            '\n'
+            '- **Q1 (2026-01-01) Old?** Answer: yes.\n'),
+    },
+]
+
+
+class ContextAuditKeptTests(Case):
+    audited_repo = ContextAuditTests.audited_repo
+    audit_world = ContextAuditTests.audit_world
+
+    def test_with_the_flag_every_step_writes_the_bytes_and_the_report_the_survey_wrote_before_the_registry(self):
+        world = self.audit_world()
+        write_plist(world.agents, "stray.plist", "com.example.stray", Program="stray", RunAtLoad=True)
+        write_task(world.tasks, "weekly-report")
+        flag = ("--context-audit", str(AUDIT_SCRIPT))
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        for golden in AUDIT_GOLDEN:
+            if golden["step"] == "landed-and-gone":
+                subprocess.run([sys.executable, str(AUDIT_SCRIPT), "stamp", str(world.home / "code" / "never"), "--date", "2026-11-28"],
+                               check=True, capture_output=True, env={**env, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+                shutil.rmtree(world.home / "code" / "fresh")
+            code, out, err = world.survey(*(() if golden["step"] == "without-flag" else flag))
+            self.assertEqual(code, 0, f"{golden['step']}: the survey succeeds\n{out}{err}")
+            self.assertEqual(out, golden["report"], f"{golden['step']}: the report")
+            self.assertEqual((world.read("rubric.csv"), world.read("systems.yaml")), (RUBRIC, SYSTEMS_EMPTY), f"{golden['step']}: the other books files")
+            for name, key in (("observations.csv", "observations"), ("risks.csv", "risks"), ("questions.md", "questions")):
+                self.assertEqual(world.read(name), golden[key], f"{golden['step']}: {name}")
 
 
 if __name__ == "__main__":

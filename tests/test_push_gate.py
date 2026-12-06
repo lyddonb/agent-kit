@@ -53,7 +53,7 @@ class PushGateTest(unittest.TestCase):
         self.ledger_log = self.tmp / "ledger.log"
         self.env = {**self.git_env, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                     "BSTACK_POLICY": str(self.policy), "BSTACK_FLAGS": str(self.tmp / "flags.yaml"),
-                    "BSTACK_CHECKS_STATE": str(self.tmp / "state"), "FAKE_LEDGER_LOG": str(self.ledger_log)}
+                    "BSTACK_LEAK_CONFIG": str(self.tmp / "no-leak.yaml"), "BSTACK_CHECKS_STATE": str(self.tmp / "state"), "FAKE_LEDGER_LOG": str(self.ledger_log)}
         self.set_policy("enforce")
 
     def git(self, cwd, *args):
