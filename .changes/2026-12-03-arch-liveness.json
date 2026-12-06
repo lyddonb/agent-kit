@@ -6,7 +6,7 @@
     "arch.py: a liveness sensor reads the saved text of launchctl list (--launchd-list FILE) and each claimed job's log time, and writes ok, failing, not-loaded, quiet or unread per job. --heartbeat adds one survey row per UTC day, and summary --json reports its date.",
     "arch.py: failing opens a job-failing risk and not-loaded or quiet a job-stopped risk, one per component, only when the rubric has that failure mode. A component may set quiet_after_days, 1 to 60.",
     "daily-survey.sh: --sensors LIST is stored at --install and checked by arch.py's own parser. With liveness the job runs launchctl list once and fails unless the list shows its own agent.",
-    "architecture 0.6.0, bstack 0.69.9, and R54's status line."
+    "architecture 0.6.0, bstack 0.69.10, and R54's status line."
   ],
   "claims": [
     {
