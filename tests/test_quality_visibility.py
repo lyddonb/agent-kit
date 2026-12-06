@@ -739,6 +739,38 @@ class LeakRuleTest(TempCase):
                          (0, "leak-check: 0 matches in 1 files; checked against 0 private repos (0 links, 0 commits, 0 tests, 0 job names, 0 step names, 0 repo names)\n"))
 
 
+class LeakPublicNameTest(LeakCase):
+    def kinds_with(self, text, *names) -> list[tuple[str, str]]:
+        code, out = self.leak(text, *[f"--public-name={n}" for n in names])
+        self.assertIn(code, (0, 1), out)
+        return [tuple(line.split(": ", 2)[1:]) for line in out.splitlines()[:-1]]
+
+    def test_a_public_name_drops_the_repos_name_slug_and_repo_link_but_not_its_other_strings(self):
+        text = (f"secret-app is fine\nsee acme/secret-app\nat https://github.com/acme/secret-app/pulls\n"
+                f"run {SECRET_LINK}\nsha {SHA_SECRET[:10]}\n{SECRET_TEST}\n{JOB_ONLY_HERE}\n{STEP_ONLY_HERE}\n")
+        self.assertEqual(self.kinds_with(text, "secret-app"),
+                         [("link", SECRET_LINK), ("commit", SHA_SECRET[:10]), ("test", SECRET_TEST),
+                          ("job", JOB_ONLY_HERE), ("step", STEP_ONLY_HERE)],
+                         "a public name allows the name, the slug and the repo's link; its run links, commits, tests, jobs and steps still match")
+
+    def test_without_the_flag_the_same_text_matches_the_name_slug_and_link(self):
+        found = self.kinds_with("secret-app is fine\nsee acme/secret-app\nhttps://github.com/acme/secret-app\n")
+        self.assertEqual([k for k, _ in found], ["name", "link", "link"])
+
+    def test_the_flag_matches_any_case_repeats_and_an_unknown_name_changes_nothing(self):
+        self.assertEqual(self.kinds_with("Secret-App and acme/secret-app\n", "SECRET-APP", "no-such-repo"), [])
+        self.assertEqual(self.kinds_with("secret-app\n", "no-such-repo"), [("name", "secret-app")])
+
+    def test_the_slug_name_part_also_names_the_repo(self):
+        b = Builder(("vault", "acme/vault-svc")).run("vault", "acme/vault-svc", 1, SHA_SECRET)
+        b.visibility(STAMP, "vault", "acme/vault-svc", "private").write(self.books)
+        self.assertEqual(self.kinds_with("vault and vault-svc and acme/vault-svc\n", "vault-svc"), [])
+
+    def test_the_final_line_counts_what_is_still_checked(self):
+        code, out = self.leak("x\n", "--public-name=secret-app")
+        self.assertIn("(1 links, 1 commits, 1 tests, 1 job names, 1 step names, 0 repo names)", out)
+
+
 class LeakCommandTest(LeakCase):
     def test_without_repos_csv_nothing_can_be_called_public_so_it_is_a_usage_error(self):
         (self.books / quality.REPOS).unlink()

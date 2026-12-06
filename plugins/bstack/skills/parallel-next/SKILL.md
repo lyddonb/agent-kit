@@ -13,6 +13,8 @@ Load beau-mode first if it isn't loaded. This skill ends in a short list of item
 
 `PATHS` below means the repos to read, or the folder that holds them, the same every time.
 
+`scripts/next.py PATHS [--github OWNER/NAME] [--sessions SESSIONS.json] [--no-pulls]` runs waiting-on-me's `waiting.py`, `inflight.py` and `roadmap.py` in that order and prints each one's output unchanged under a `== name ==` line. Use it when a project's instructions name it, in place of running the three commands below one by one; the exit code is the highest of the three.
+
 ## 1. See what is in flight
 
 1. Run `git fetch` in each repo, so roadmaps and branches are read as the remote has them.
