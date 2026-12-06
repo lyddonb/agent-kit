@@ -2259,7 +2259,8 @@ def liveness_subject_problem(subject: str) -> str | None:
     return "must be survey, or launchd:LABEL or runner:LABEL"
 
 
-def liveness_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+def liveness_risk(obs: Obs, reading: Reading, today: str) -> tuple | None:
+    systems = reading.systems
     mode = LIVENESS_MODES.get(obs.fact)
     if mode is None or obs.subject not in systems.claims:
         return None
@@ -2281,11 +2282,13 @@ def pins_facts_for(subject: str) -> tuple:
     return PINS_HALVES.get(subject.rpartition(":")[2], PINS_FACTS)
 
 
-def pins_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+def pins_risk(obs: Obs, reading: Reading, today: str) -> tuple | None:
     mode = PINS_MODES.get(obs.fact)
-    if mode is None:
+    pid = obs.subject.rpartition(":")[0]
+    project = reading.projects.get(pid)
+    if mode is None or project is None or project.state != "active":
         return None
-    return component_for(f"project:{obs.subject.rpartition(':')[0]}"), mode, f"survey {today}: {obs.subject} is {obs.fact}"
+    return component_for(f"project:{pid}"), mode, f"survey {today}: {obs.subject} is {obs.fact}"
 
 
 def pins_listed(reading: Reading) -> set:
@@ -2306,7 +2309,7 @@ def activity_subject_problem(subject: str) -> str | None:
     return "must be a project id of letters, digits, dots, underscores and hyphens, at most 64 characters"
 
 
-def schedule_risk(obs: Obs, systems: Systems, today: str) -> tuple | None:
+def schedule_risk(obs: Obs, reading: Reading, today: str) -> tuple | None:
     if obs.fact != "unlisted" or obs.subject.partition(":")[0] not in RISK_KINDS:
         return None
     return (component_for(obs.subject), UNLISTED, f"survey {today}: {obs.subject} has no component in systems.yaml")
@@ -2316,7 +2319,7 @@ def every_fact(facts: tuple) -> Callable:
     return lambda subject: facts
 
 
-def no_risk(obs: Obs, systems: Systems, today: str) -> None:
+def no_risk(obs: Obs, reading: Reading, today: str) -> None:
     return None
 
 
@@ -2389,7 +2392,7 @@ def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, ques
     next_id = max((int(risk_id[1:]) for risk_id in inspection.risks), default=0) + 1
     risk_rows = []
     for obs in current:
-        concern = SENSORS[obs.sensor].risk_for(obs, systems, today) if obs.sensor in SENSORS else None
+        concern = SENSORS[obs.sensor].risk_for(obs, reading, today) if obs.sensor in SENSORS else None
         if concern is None:
             continue
         component, mode, evidence = concern
