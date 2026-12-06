@@ -20,6 +20,8 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    # A hung job ends here instead of at GitHub's six hours. It bounds a hang; never raise it to pass a slow run.
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
