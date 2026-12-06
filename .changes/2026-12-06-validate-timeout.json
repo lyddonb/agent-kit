@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "goal": "Bound the validate job so a hung step ends in minutes, not at GitHub's six-hour limit (quality books question Q15, answered yes on 2026-12-06).",
+  "changed": [
+    ".github/workflows/validate.yml sets timeout-minutes 10 on the validate job. Nothing else about the job changes.",
+    "tests/test_quality_audit.py expects the timeout where it pins what audit-ci reads from this repo's validate.yml."
+  ],
+  "claims": [
+    {
+      "claim": "The quality books' audit-ci reads the validate job's timeout as 10 minutes, where main reads none, and the audit tests pass.",
+      "verdict": "VERIFIED",
+      "check": "quality.py audit-ci on this commit, and python -m unittest test_quality_audit on Python 3.12 in a cloud checkout",
+      "commit": "5ae958c",
+      "record": ".changes/2026-12-06-validate-timeout/audit-and-tests.txt",
+      "remaining": "audit-ci reads the file; it does not run GitHub. The whole suite is checked by this pull request's validate run."
+    },
+    {
+      "claim": "A validate job that hangs is cancelled at 10 minutes, and no healthy run reaches the limit.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "Nothing hung a job to see it end. The limit was chosen from lifecycle.job_ms.p95 in the quality briefs (211000 ms on 2026-11-29, 139000 ms on 2026-12-06) and from the last three weekly scheduled runs, each under three minutes. Watch the next Saturday scheduled run, which checks every property-test seed."
+    }
+  ],
+  "next": [
+    {
+      "item": "Compare lifecycle.job_ms.p95 and red_runs for agent-kit in the weekly quality briefs before and after this merges",
+      "source": "quality books question Q15",
+      "why_now": "A run cancelled at the limit shows as a red run with no failing test; the next briefs show whether any healthy run got near 10 minutes.",
+      "impact": "If the suite grows toward the limit, that is a finding about the suite. The limit is not raised to pass a slow run."
+    }
+  ],
+  "release": {
+    "none": "CI only: no plugin or skill changes for a user."
+  }
+}
