@@ -3,6 +3,13 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.69.11 (2026-12-06)
+
+- `next.py PATH...` prints what waits on you, what is in flight and the open roadmap items in one report: it runs `waiting.py`, `inflight.py` and `roadmap.py` in that order and shows each one's output unchanged. A workspace's agent file can name this one command.
+- A `git commit` or `git push` in a public GitHub repo now runs `quality.py leak-check` on what it adds, when you set the path of your private quality books (`BSTACK_LEAK_BOOKS`, or `books:` in `~/.agents/leak.yaml`). A hit is logged to your weekly flags run as a `leak-gate` observation. It never blocks, runs after the commit and push gates have answered, and with no books set it does nothing and says so once.
+- `quality.py leak-check --public-name NAME` stops matching a private repo's name, slug and repo link, for a repo you have decided may be named in public; its commits, tests, jobs, steps and run links still match. The leak gate passes the names listed under `public_names:` in `~/.agents/leak.yaml`.
+- Try: `Run `python3 plugins/bstack/skills/parallel-next/scripts/next.py <your repos folder>`.`
+
 ## architecture 0.6.0 (2026-12-06)
 
 - `arch.py survey --sensors LIST` picks which sensors run. The default is still `schedule,activity`, and a default survey writes the same bytes as before.
