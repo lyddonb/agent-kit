@@ -17,8 +17,10 @@ Schedulers:
            newest first, from one reading of the queue
   v2       the queue read again before each job: default branch heads, then PRs oldest first; a
            PR run whose head was replaced is stopped
-  current  local_ci.py as it is in this checkout: its `turn` order, a default branch head whose
-           files already passed is not run again, and its default interval
+  v3       v2, a default branch head whose files already passed is not run again, and a tick
+           every 120 s
+  current  local_ci.py as it is in this checkout: its `turn` order (PR heads before default
+           branch heads), the same reuse, and its default interval
 
 A scheduler can be changed with +key=value: `current+workers=2`, `v2+interval=60`,
 `v2+reuse_trees=1`, `current+per_repo=1` (one run at a time per repo instead of per machine),
@@ -112,6 +114,7 @@ def schedulers() -> Dict[str, Scheduler]:
     return {
         "v1": Scheduler("v1", order_v1, reread=False, stop_replaced=False),
         "v2": Scheduler("v2", order_v2),
+        "v3": Scheduler("v3", order_v2, interval=120, reuse_trees=True),
         "current": Scheduler("current", local_ci.turn, interval=local_ci.DEFAULT_INTERVAL, reuse_trees=True),
     }
 
