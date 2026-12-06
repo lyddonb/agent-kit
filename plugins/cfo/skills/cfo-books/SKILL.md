@@ -158,11 +158,7 @@ Run `--dry-run` first. Standard library only; Python 3.10 or later, through uv.
 
 ## Check a brief
 
-```sh
-uv run --python 3.12 <skill dir>/scripts/books.py brief-check BRIEF [--summary FILE]
-```
-
-Fails (exit 1) on each number in the brief's prose that is not in the `summary --json` pasted in its last fenced JSON block (or in `--summary FILE`), and when the Decisions section lists more than five items. Fenced blocks are not read, a number glued to a word (`Q12`, `p95`) is not a number, and a number matches regardless of sign. Exit 2 when the brief or summary cannot be read. Run it on every brief before the commit.
+`books.py brief-check BRIEF [--books BOOKS_DIR]` fails on a number not in the brief's embedded summary (or the ledger and the other briefs' summaries) and on more than five decisions.
 
 ## Book agent runs
 

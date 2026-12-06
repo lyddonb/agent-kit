@@ -2524,7 +2524,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
-BRIEF_NUMBER = re.compile(r"(?<![\w.:/-])-?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w/]|:\d|-\d|\.\d)")
+BRIEF_NUMBER = re.compile(r"(?<![\w.:/#-])-?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w/]|:\d|-\d|-[A-Z]\d|\.\d)")
+BRIEF_MONTH_DATE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,4}(?:[-–]\d{1,2})?(?:,? \d{4})?\b")
 BRIEF_FENCE = re.compile(r"^```[^\n]*\n(.*?)^```[ \t]*$", re.S | re.M)
 
 
@@ -2541,12 +2542,15 @@ def brief_prose(text: str) -> str:
 def brief_numbers(text: str) -> list[tuple[int, str, Decimal]]:
     found = []
     for n, line in enumerate(text.splitlines(), 1):
-        line = re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s", "", line)
+        line = BRIEF_MONTH_DATE.sub(" ", re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s", "", line))
         for m in BRIEF_NUMBER.finditer(line):
+            digits = m.group(0).replace(",", "").rstrip("%")
             try:
-                found.append((n, m.group(0), abs(Decimal(m.group(0).replace(",", "").rstrip("%")))))
+                value = abs(Decimal(digits))
             except InvalidOperation:
                 continue
+            if value != 0 and len(digits.lstrip("-")) < 10:
+                found.append((n, m.group(0), value))
     return found
 
 
@@ -2568,14 +2572,15 @@ def brief_summary_values(node: object, out: set | None = None) -> set:
 
 
 def brief_embedded_summary(text: str) -> object:
-    for match in reversed(list(BRIEF_FENCE.finditer(text))):
+    found = []
+    for match in BRIEF_FENCE.finditer(text):
         try:
             value = json.loads(match.group(1))
         except ValueError:
             continue
         if isinstance(value, dict):
-            return value
-    return None
+            found.append(value)
+    return found or None
 
 
 def brief_item_count(text: str, section: str) -> int:
@@ -2605,7 +2610,7 @@ def brief_problems(text: str, summary: object, section: str, cap: int | None) ->
     return problems
 
 
-def brief_check_run(prog: str, brief: str, summary_file: str | None, section: str, cap: int | None) -> int:
+def brief_check_run(prog: str, brief: str, summary_file: str | None, section: str, cap: int | None, extra: object = None) -> int:
     try:
         with open(brief, encoding="utf-8") as handle:
             text = handle.read()
@@ -2620,7 +2625,7 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, section: st
     if summary is None:
         print(f"{prog}: {brief} embeds no summary JSON in a fenced block; give --summary FILE", file=sys.stderr)
         return 2
-    problems = brief_problems(text, summary, section, cap)
+    problems = brief_problems(text, [summary, extra], section, cap)
     for problem in problems:
         print(problem)
     if problems:
@@ -2631,7 +2636,18 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, section: st
 
 
 def cmd_brief_check(args: argparse.Namespace) -> int:
-    return brief_check_run("books.py", args.brief, args.summary, "Decisions", 5)
+    extra = None
+    if args.books:
+        try:
+            with open(Path(args.books) / LEDGER, encoding="utf-8") as handle:
+                extra = [handle.read()]
+            for prior in sorted((Path(args.books) / "briefs").glob("*.md")):
+                if prior.resolve() != Path(args.brief).resolve():
+                    extra.append(brief_embedded_summary(prior.read_text(encoding="utf-8")))
+        except OSError as error:
+            print(f"books.py: {error}", file=sys.stderr)
+            return 2
+    return brief_check_run("books.py", args.brief, args.summary, "Decisions", 5, extra)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2698,6 +2714,7 @@ def main(argv: list[str] | None = None) -> int:
     bc = sub.add_parser("brief-check", help="fail when a number in a brief is not in the summary JSON it embeds, or its decisions pass 5")
     bc.add_argument("brief", metavar="BRIEF")
     bc.add_argument("--summary", metavar="FILE", help="the summary JSON to check against; the last fenced JSON block of the brief by default")
+    bc.add_argument("--books", metavar="BOOKS_DIR", help="also accept the numbers in this books folder's ledger and in the summaries embedded in its other briefs")
     bc.set_defaults(func=cmd_brief_check)
     args = parser.parse_args(argv)
     return args.func(args)

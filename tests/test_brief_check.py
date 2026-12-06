@@ -83,6 +83,34 @@ class BriefCheckTests(unittest.TestCase):
         found = MODULES["quality"].brief_numbers(MODULES["quality"].brief_prose("`mean_ms` `8485` ms, `timeout-minutes: 21`, 1,234 and 5, 6."))
         self.assertEqual([token for _, token, _ in found], ["8485", "21", "1,234", "5", "6"])
 
+    def test_every_embedded_json_block_counts_as_the_summary(self):
+        brief = 'Median 41200 ms, 7 skill uses.\n\n```json\n{"suite_ms": 41200}\n```\n\n```json\n{"uses": 7}\n```\n'
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "brief.md"
+            path.write_text(brief, encoding="utf-8")
+            self.assertEqual(run("quality", "brief-check", str(path))[0], 0)
+
+    def test_zero_dates_month_days_ranges_week_ids_and_long_ids_are_not_numbers(self):
+        text = ("Spent 0.00 and 0 of it. Renewal Nov 8 to Dec 7, billed Oct 1-31, since July 2026 in 2026-W44 "
+                "(PR #25, receipt #2493-5252-1673, invoice 2930684477, \"Sept 30, 2026\").")
+        self.assertEqual(MODULES["quality"].brief_numbers(MODULES["quality"].brief_prose(text)), [])
+
+    def test_a_thousands_comma_and_trailing_zeros_still_match_the_plain_value(self):
+        self.assertEqual(MODULES["quality"].brief_problems("3,000 and 90.50 and 12%", {"a": 3000, "b": "90.5", "c": -12}, "Proposals", None), [])
+
+    def test_books_accepts_ledger_numbers_and_other_briefs_summaries_only_with_a_books_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            books = Path(d)
+            (books / "ledger").mkdir()
+            (books / "ledger/charges.csv").write_text("date,amount\n2026-11-02,17.25\n", encoding="utf-8")
+            (books / "briefs").mkdir()
+            (books / "briefs/2026-11-01.md").write_text('```json\n{"run_rate": 123.45}\n```\n', encoding="utf-8")
+            brief = books / "briefs/2026-11-08.md"
+            brief.write_text('Row 17.25; run-rate was 123.45 and is 200.\n\n```json\n{"run_rate": 200}\n```\n', encoding="utf-8")
+            code, out, _ = run("books", "brief-check", str(brief))
+            self.assertEqual((code, out.count("is not in the summary")), (1, 2))
+            self.assertEqual(run("books", "brief-check", str(brief), "--books", str(books))[0], 0)
+
     def test_a_summary_file_replaces_the_embedded_one(self):
         with tempfile.TemporaryDirectory() as d:
             brief = Path(d) / "brief.md"

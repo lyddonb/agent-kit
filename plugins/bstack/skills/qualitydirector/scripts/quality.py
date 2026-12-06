@@ -6641,7 +6641,7 @@ Without uv, use any Python 3.10 or later. The script uses only the standard libr
 uv run --python 3.12 <skill dir>/scripts/quality.py brief-check BRIEF [--summary FILE]
 ```
 
-Reads a brief and fails when a number in its prose is not in the summary JSON, or when its Proposals section lists more than three items. The summary is the last fenced block of the brief that parses as a JSON object, or `--summary FILE`. Fenced blocks, HTML comments and link targets are not read; a number inside a code span is. A number glued to a word (`test_case_77`, `p95`, `Q12`), a date, a time and a list's own numbering are not numbers. A number matches a summary value of the same size whatever its sign, a `%` sign or thousands commas. After one `line N: TOKEN is not in the summary` per number, the last line is `ok, N numbers, all in the summary` (exit 0) or `N problems` (exit 1). Exit 2: the brief or summary cannot be read, or the brief embeds no summary. Run it on the brief before committing it; it blocks nothing by itself.''',
+Exit 1 for each number in the prose that is not in a JSON block the brief embeds (or `--summary`), and for more than three proposals. Exit 2: unreadable, or no summary.''',
 }
 
 COMMAND_TOPICS = {
@@ -6672,7 +6672,8 @@ def cmd_help(args: argparse.Namespace) -> int:
     return 0
 
 
-BRIEF_NUMBER = re.compile(r"(?<![\w.:/-])-?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w/]|:\d|-\d|\.\d)")
+BRIEF_NUMBER = re.compile(r"(?<![\w.:/#-])-?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w/]|:\d|-\d|-[A-Z]\d|\.\d)")
+BRIEF_MONTH_DATE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,4}(?:[-–]\d{1,2})?(?:,? \d{4})?\b")
 BRIEF_FENCE = re.compile(r"^```[^\n]*\n(.*?)^```[ \t]*$", re.S | re.M)
 
 
@@ -6689,12 +6690,15 @@ def brief_prose(text: str) -> str:
 def brief_numbers(text: str) -> list[tuple[int, str, Decimal]]:
     found = []
     for n, line in enumerate(text.splitlines(), 1):
-        line = re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s", "", line)
+        line = BRIEF_MONTH_DATE.sub(" ", re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s", "", line))
         for m in BRIEF_NUMBER.finditer(line):
+            digits = m.group(0).replace(",", "").rstrip("%")
             try:
-                found.append((n, m.group(0), abs(Decimal(m.group(0).replace(",", "").rstrip("%")))))
+                value = abs(Decimal(digits))
             except InvalidOperation:
                 continue
+            if value != 0 and len(digits.lstrip("-")) < 10:
+                found.append((n, m.group(0), value))
     return found
 
 
@@ -6716,14 +6720,15 @@ def brief_summary_values(node: object, out: set | None = None) -> set:
 
 
 def brief_embedded_summary(text: str) -> object:
-    for match in reversed(list(BRIEF_FENCE.finditer(text))):
+    found = []
+    for match in BRIEF_FENCE.finditer(text):
         try:
             value = json.loads(match.group(1))
         except ValueError:
             continue
         if isinstance(value, dict):
-            return value
-    return None
+            found.append(value)
+    return found or None
 
 
 def brief_item_count(text: str, section: str) -> int:
@@ -6753,7 +6758,7 @@ def brief_problems(text: str, summary: object, section: str, cap: int | None) ->
     return problems
 
 
-def brief_check_run(prog: str, brief: str, summary_file: str | None, section: str, cap: int | None) -> int:
+def brief_check_run(prog: str, brief: str, summary_file: str | None, section: str, cap: int | None, extra: object = None) -> int:
     try:
         with open(brief, encoding="utf-8") as handle:
             text = handle.read()
@@ -6768,7 +6773,7 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, section: st
     if summary is None:
         print(f"{prog}: {brief} embeds no summary JSON in a fenced block; give --summary FILE", file=sys.stderr)
         return 2
-    problems = brief_problems(text, summary, section, cap)
+    problems = brief_problems(text, [summary, extra], section, cap)
     for problem in problems:
         print(problem)
     if problems:
