@@ -8,6 +8,13 @@
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
 - date: 2026-12-03
+  plugin: bstack
+  version: 0.69.8
+  changes:
+    - "The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed."
+    - "The Large work item playbook says what `ledger charter approve` does when the charter is already approved: it returns the earlier approval and records nothing, so a wrong actor stays."
+
+- date: 2026-12-03
   plugin: cfo
   version: 0.7.0
   changes:
