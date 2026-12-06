@@ -2143,7 +2143,52 @@ def vercel_rows(weeks: list[date], cells: dict[tuple[date, str], Decimal]) -> li
     return out
 
 
+def pacific_week(monday: str) -> dict[str, str]:
+    from zoneinfo import ZoneInfo
+
+    first = date.fromisoformat(monday)
+    if first.weekday() != 0:
+        raise UsageError(f"--week must be a Monday, got {monday} ({first.strftime('%A')})")
+    zone = ZoneInfo("America/Los_Angeles")
+
+    def midnight(day: date) -> datetime:
+        return datetime(day.year, day.month, day.day, tzinfo=zone)
+
+    def utc(moment: datetime) -> str:
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def offset(moment: datetime) -> str:
+        minutes = int(moment.utcoffset().total_seconds() // 60)
+        return f"{'-' if minutes < 0 else '+'}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+
+    start, end = midnight(first), midnight(first + timedelta(days=7))
+    year, week, _ = first.isocalendar()
+    return {"week": f"{year}-W{week:02d}", "start": utc(start), "end": utc(end),
+            "start_offset": offset(start), "end_offset": offset(end)}
+
+
+def cmd_vercel_week(args: argparse.Namespace) -> int:
+    if not _is_date(args.week):
+        print(f"books.py: --week must look like 2026-11-09, got {args.week!r}", file=sys.stderr)
+        return 2
+    try:
+        week = pacific_week(args.week)
+    except UsageError as e:
+        print(f"books.py: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(week, indent=2))
+    else:
+        print(f"week {week['week']}\nstart {week['start']} (UTC{week['start_offset']})\nend {week['end']} (UTC{week['end_offset']})")
+    return 0
+
+
 def cmd_vercel(args: argparse.Namespace) -> int:
+    if args.week is not None:
+        return cmd_vercel_week(args)
+    if args.books_dir is None or args.focus_jsonl is None:
+        print("books.py: vercel needs BOOKS_DIR and FOCUS_JSONL, or --week MONDAY alone", file=sys.stderr)
+        return 2
     books_dir = Path(args.books_dir)
     if not books_dir.is_dir():
         print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
@@ -2479,6 +2524,116 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0
 
 
+BRIEF_NUMBER = re.compile(r"(?<![\w.:/-])-?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w/]|:\d|-\d|\.\d)")
+BRIEF_FENCE = re.compile(r"^```[^\n]*\n(.*?)^```[ \t]*$", re.S | re.M)
+
+
+def brief_blank(match: "re.Match[str]") -> str:
+    return "\n" * match.group(0).count("\n")
+
+
+def brief_prose(text: str) -> str:
+    text = BRIEF_FENCE.sub(brief_blank, text)
+    text = re.sub(r"<!--.*?-->", brief_blank, text, flags=re.S)
+    return re.sub(r"\]\([^)\n]*\)", "]", text)
+
+
+def brief_numbers(text: str) -> list[tuple[int, str, Decimal]]:
+    found = []
+    for n, line in enumerate(text.splitlines(), 1):
+        line = re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s", "", line)
+        for m in BRIEF_NUMBER.finditer(line):
+            try:
+                found.append((n, m.group(0), abs(Decimal(m.group(0).replace(",", "").rstrip("%")))))
+            except InvalidOperation:
+                continue
+    return found
+
+
+def brief_summary_values(node: object, out: set | None = None) -> set:
+    out = set() if out is None else out
+    if isinstance(node, dict):
+        for value in node.values():
+            brief_summary_values(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            brief_summary_values(value, out)
+    elif isinstance(node, bool) or node is None:
+        pass
+    elif isinstance(node, (int, float)):
+        out.add(abs(Decimal(str(node))))
+    elif isinstance(node, str):
+        out.update(value for _, _, value in brief_numbers(node))
+    return out
+
+
+def brief_embedded_summary(text: str) -> object:
+    for match in reversed(list(BRIEF_FENCE.finditer(text))):
+        try:
+            value = json.loads(match.group(1))
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def brief_item_count(text: str, section: str) -> int:
+    lines = BRIEF_FENCE.sub(brief_blank, text).splitlines()
+    heading = re.compile(rf"^(#{{1,6}})\s*(?:\*\*)?{re.escape(section)}\b", re.I)
+    start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
+    if start is None:
+        return 0
+    level = len(heading.match(lines[start]).group(1))
+    items = []
+    for line in lines[start + 1:]:
+        h = re.match(r"^(#{1,6})\s", line)
+        if h and len(h.group(1)) <= level:
+            break
+        m = re.match(r"^(\s*)(?:[-*+]|\d+[.)])\s+\S", line)
+        if m:
+            items.append(len(m.group(1)))
+    return items.count(min(items)) if items else 0
+
+
+def brief_problems(text: str, summary: object, section: str, cap: int | None) -> list[str]:
+    allowed = brief_summary_values(summary)
+    problems = [f"line {n}: {token} is not in the summary" for n, token, value in brief_numbers(brief_prose(text)) if value not in allowed]
+    count = brief_item_count(text, section) if cap is not None else 0
+    if cap is not None and count > cap:
+        problems.append(f"{section}: {count} items, at most {cap} allowed")
+    return problems
+
+
+def brief_check_run(prog: str, brief: str, summary_file: str | None, section: str, cap: int | None) -> int:
+    try:
+        with open(brief, encoding="utf-8") as handle:
+            text = handle.read()
+        if summary_file:
+            with open(summary_file, encoding="utf-8") as handle:
+                summary = json.load(handle)
+        else:
+            summary = brief_embedded_summary(text)
+    except (OSError, ValueError) as error:
+        print(f"{prog}: {error}", file=sys.stderr)
+        return 2
+    if summary is None:
+        print(f"{prog}: {brief} embeds no summary JSON in a fenced block; give --summary FILE", file=sys.stderr)
+        return 2
+    problems = brief_problems(text, summary, section, cap)
+    for problem in problems:
+        print(problem)
+    if problems:
+        print(f"{len(problems)} problems")
+        return 1
+    print(f"ok, {len(brief_numbers(brief_prose(text)))} numbers, all in the summary")
+    return 0
+
+
+def cmd_brief_check(args: argparse.Namespace) -> int:
+    return brief_check_run("books.py", args.brief, args.summary, "Decisions", 5)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="books.py", description="Work with the CFO's books.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -2516,8 +2671,9 @@ def main(argv: list[str] | None = None) -> int:
     cc.add_argument("--json", action="store_true")
     cc.set_defaults(func=cmd_claude_code)
     vc = sub.add_parser("vercel", help="turn Vercel FOCUS billing JSONL into weekly rows, one per project per ISO week")
-    vc.add_argument("books_dir", metavar="BOOKS_DIR")
-    vc.add_argument("focus_jsonl", metavar="FOCUS_JSONL", help="output of `vercel api /v1/billing/charges`")
+    vc.add_argument("books_dir", nargs="?", metavar="BOOKS_DIR")
+    vc.add_argument("focus_jsonl", nargs="?", metavar="FOCUS_JSONL", help="output of `vercel api /v1/billing/charges`")
+    vc.add_argument("--week", metavar="MONDAY", help="print that Monday's Pacific week (UTC start, UTC end, offsets) and exit; reads no books")
     vc.add_argument("--through", metavar="YYYY-MM-DD", help="today (UTC) by default; only weeks ending before it are written")
     vc.add_argument("--dry-run", action="store_true", help="print the report and the rows, write nothing")
     vc.add_argument("--json", action="store_true")
@@ -2539,6 +2695,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="the typical figure to scale, when it is not the median actual; prints typical times the highest ratio")
     hs.add_argument("--json", action="store_true")
     hs.set_defaults(func=cmd_history)
+    bc = sub.add_parser("brief-check", help="fail when a number in a brief is not in the summary JSON it embeds, or its decisions pass 5")
+    bc.add_argument("brief", metavar="BRIEF")
+    bc.add_argument("--summary", metavar="FILE", help="the summary JSON to check against; the last fenced JSON block of the brief by default")
+    bc.set_defaults(func=cmd_brief_check)
     args = parser.parse_args(argv)
     return args.func(args)
 

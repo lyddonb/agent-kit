@@ -297,6 +297,7 @@ import zlib
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
 
 # ---------------------------------------------------------------------------
@@ -6636,6 +6637,11 @@ Known limits:
 - SIGINT sent to the recorder process alone (not the process group) is ignored. Ctrl-C in a terminal reaches the whole group, so it stops the suite as usual.
 
 Without uv, use any Python 3.10 or later. The script uses only the standard library.''',
+    "brief-check": r'''```sh
+uv run --python 3.12 <skill dir>/scripts/quality.py brief-check BRIEF [--summary FILE]
+```
+
+Reads a brief and fails when a number in its prose is not in the summary JSON, or when its Proposals section lists more than three items. The summary is the last fenced block of the brief that parses as a JSON object, or `--summary FILE`. Fenced blocks, HTML comments and link targets are not read; a number inside a code span is. A number glued to a word (`test_case_77`, `p95`, `Q12`), a date, a time and a list's own numbering are not numbers. A number matches a summary value of the same size whatever its sign, a `%` sign or thousands commas. After one `line N: TOKEN is not in the summary` per number, the last line is `ok, N numbers, all in the summary` (exit 0) or `N problems` (exit 1). Exit 2: the brief or summary cannot be read, or the brief embeds no summary. Run it on the brief before committing it; it blocks nothing by itself.''',
 }
 
 COMMAND_TOPICS = {
@@ -6649,6 +6655,7 @@ COMMAND_TOPICS = {
     "migrate-skills": ("book-skills",),
     "audit-ci": ("audit-ci",),
     "leak-check": ("leak-check",),
+    "brief-check": ("brief-check",),
 }
 
 
@@ -6663,6 +6670,116 @@ def cmd_help(args: argparse.Namespace) -> int:
         return 2
     print(HELP_TOPICS[args.topic])
     return 0
+
+
+BRIEF_NUMBER = re.compile(r"(?<![\w.:/-])-?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w/]|:\d|-\d|\.\d)")
+BRIEF_FENCE = re.compile(r"^```[^\n]*\n(.*?)^```[ \t]*$", re.S | re.M)
+
+
+def brief_blank(match: "re.Match[str]") -> str:
+    return "\n" * match.group(0).count("\n")
+
+
+def brief_prose(text: str) -> str:
+    text = BRIEF_FENCE.sub(brief_blank, text)
+    text = re.sub(r"<!--.*?-->", brief_blank, text, flags=re.S)
+    return re.sub(r"\]\([^)\n]*\)", "]", text)
+
+
+def brief_numbers(text: str) -> list[tuple[int, str, Decimal]]:
+    found = []
+    for n, line in enumerate(text.splitlines(), 1):
+        line = re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s", "", line)
+        for m in BRIEF_NUMBER.finditer(line):
+            try:
+                found.append((n, m.group(0), abs(Decimal(m.group(0).replace(",", "").rstrip("%")))))
+            except InvalidOperation:
+                continue
+    return found
+
+
+def brief_summary_values(node: object, out: set | None = None) -> set:
+    out = set() if out is None else out
+    if isinstance(node, dict):
+        for value in node.values():
+            brief_summary_values(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            brief_summary_values(value, out)
+    elif isinstance(node, bool) or node is None:
+        pass
+    elif isinstance(node, (int, float)):
+        out.add(abs(Decimal(str(node))))
+    elif isinstance(node, str):
+        out.update(value for _, _, value in brief_numbers(node))
+    return out
+
+
+def brief_embedded_summary(text: str) -> object:
+    for match in reversed(list(BRIEF_FENCE.finditer(text))):
+        try:
+            value = json.loads(match.group(1))
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def brief_item_count(text: str, section: str) -> int:
+    lines = BRIEF_FENCE.sub(brief_blank, text).splitlines()
+    heading = re.compile(rf"^(#{{1,6}})\s*(?:\*\*)?{re.escape(section)}\b", re.I)
+    start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
+    if start is None:
+        return 0
+    level = len(heading.match(lines[start]).group(1))
+    items = []
+    for line in lines[start + 1:]:
+        h = re.match(r"^(#{1,6})\s", line)
+        if h and len(h.group(1)) <= level:
+            break
+        m = re.match(r"^(\s*)(?:[-*+]|\d+[.)])\s+\S", line)
+        if m:
+            items.append(len(m.group(1)))
+    return items.count(min(items)) if items else 0
+
+
+def brief_problems(text: str, summary: object, section: str, cap: int | None) -> list[str]:
+    allowed = brief_summary_values(summary)
+    problems = [f"line {n}: {token} is not in the summary" for n, token, value in brief_numbers(brief_prose(text)) if value not in allowed]
+    count = brief_item_count(text, section) if cap is not None else 0
+    if cap is not None and count > cap:
+        problems.append(f"{section}: {count} items, at most {cap} allowed")
+    return problems
+
+
+def brief_check_run(prog: str, brief: str, summary_file: str | None, section: str, cap: int | None) -> int:
+    try:
+        with open(brief, encoding="utf-8") as handle:
+            text = handle.read()
+        if summary_file:
+            with open(summary_file, encoding="utf-8") as handle:
+                summary = json.load(handle)
+        else:
+            summary = brief_embedded_summary(text)
+    except (OSError, ValueError) as error:
+        print(f"{prog}: {error}", file=sys.stderr)
+        return 2
+    if summary is None:
+        print(f"{prog}: {brief} embeds no summary JSON in a fenced block; give --summary FILE", file=sys.stderr)
+        return 2
+    problems = brief_problems(text, summary, section, cap)
+    for problem in problems:
+        print(problem)
+    if problems:
+        print(f"{len(problems)} problems")
+        return 1
+    print(f"ok, {len(brief_numbers(brief_prose(text)))} numbers, all in the summary")
+    return 0
+
+
+def cmd_brief_check(args: argparse.Namespace) -> int:
+    return brief_check_run("quality.py", args.brief, args.summary, "Proposals", 3)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -6737,6 +6854,10 @@ def main(argv: list[str] | None = None) -> int:
                       help="a private repo whose name may appear in public text: its name, slug and repo link are not matched (repeatable)")
     leak.add_argument("--json", action="store_true")
     leak.set_defaults(func=cmd_leak_check)
+    bc = sub.add_parser("brief-check", help="fail when a number in a brief is not in the summary JSON it embeds, or its proposals pass 3")
+    bc.add_argument("brief", metavar="BRIEF")
+    bc.add_argument("--summary", metavar="FILE", help="the summary JSON to check against; the last fenced JSON block of the brief by default")
+    bc.set_defaults(func=cmd_brief_check)
     helper = sub.add_parser("help", help="print the reference for one command or book (quality.py help TOPIC)")
     helper.add_argument("topic", nargs="?", metavar="TOPIC", help="one of: " + ", ".join(HELP_TOPICS))
     helper.set_defaults(func=cmd_help)
