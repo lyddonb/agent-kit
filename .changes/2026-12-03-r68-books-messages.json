@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "goal": "Cut the cfo and architecture skill text that explains check messages: each message names its own fix, the books snippet loads in one skill, and the risk lifecycle table is generated from the code.",
+  "changed": [
+    "books.py's forbidden-content messages (line, file name, commit) and its changed-since and removed-since messages say how to fix the problem; the two cfo-books table rows that explained them are gone.",
+    "cfo-brief, estimate-run and spend-snapshot load a short books-pointer snippet instead of the full books snippet, which now loads only in cfo-books.",
+    "arch.py's illegal-move message lists the events the risk's state allows, and its past-row message says to restore the row and add a new one; the two arch-books table rows that explained them are gone.",
+    "kitgen generates risk-lifecycle.md's declarations and state table from TRANSITIONS in arch.py.",
+    "After a two-model review: the account-ID fix mentions the evidence column only for ledger/charges.csv and always keeps the tell-the-user clause, an edited header is restored rather than answered with a new row, a forbidden file name committed and then renamed fails --base, the history message no longer assumes nothing was pushed, the lifecycle doc's per-event meanings moved into its hand-written tables, the cfo-books scanner-coverage text is back, and kitgen drops arch.py from sys.modules after reading it."
+  ],
+  "claims": [
+    {
+      "claim": "Each changed books.py and arch.py message carries its fix text",
+      "verdict": "VERIFIED",
+      "check": "FixInMessageTest in tests/test_books.py (5 tests) and the illegal-move and edited-row tests in tests/test_arch_register.py, run with the other arch, books, kitgen and validate suites: 498 tests OK",
+      "commit": "def728d",
+      "record": "tests/test_books.py",
+      "remaining": ""
+    },
+    {
+      "claim": "make check fails when the lifecycle doc drifts from TRANSITIONS",
+      "verdict": "VERIFIED",
+      "check": "Added (closed, rescore) to TRANSITIONS in the real arch.py and ran make check: exit 2 from make, kitgen names risk-lifecycle.md (GENERATED block); tests/test_risk_lifecycle_doc.py repeats it with a patched copy",
+      "commit": "7f828e5",
+      "record": "tests/test_risk_lifecycle_doc.py",
+      "remaining": ""
+    },
+    {
+      "claim": "The generated lifecycle table passes the state-machines checker",
+      "verdict": "VERIFIED",
+      "check": "test_code_table_matches_the_spec in tests/test_arch_register.py runs check-machine.py on the doc and compares its moves to TRANSITIONS",
+      "commit": "7f828e5",
+      "record": "tests/test_arch_register.py",
+      "remaining": ""
+    },
+    {
+      "claim": "Each review finding that was fixed has a test that fails on the code before the fix",
+      "verdict": "VERIFIED",
+      "check": "Reviewed by an Opus code-reviewer subagent and by GPT (cursor-agent gpt-5.6-sol-high via second_opinion.py, 489 s). With the pre-fix books.py and arch.py restored, the 7 new tests in FixInMessageTest and AppendOnlyTests failed; with the fixes they pass",
+      "commit": "586b267",
+      "record": "tests/test_books.py",
+      "remaining": "Both reviewers found that deleting a middle ledger or register row reports every later line; that predates this branch, existing tests pin one problem per line, and it is left as a follow-up"
+    }
+  ],
+  "next": [
+    {
+      "item": "Move the architecture and finances books CI pins to an agent-kit SHA that has this change",
+      "source": "inferred",
+      "why_now": "The books CI runs arch.py and books.py from the pinned SHA, so the new messages do not reach those runs until the pin moves",
+      "impact": "An agent fixing a failed books check reads the fix in the message instead of a skill table that is gone"
+    },
+    {
+      "item": "Report a deleted middle row in ledger/charges.csv, ledger/runs.csv and arch registers once, as removed, instead of every later line as changed",
+      "source": "inferred",
+      "why_now": "Both reviewers of R68 reproduced it; each repeated problem now carries the same fix text",
+      "impact": "An agent sees one problem naming the deleted row instead of a cascade that hides which line went"
+    }
+  ],
+  "release": {
+    "note": "`books.py check` and `arch.py check` messages now say how to fix the problem, three cfo skills load a short pointer instead of the full books snippet, and the risk lifecycle table is generated from `TRANSITIONS`."
+  }
+}

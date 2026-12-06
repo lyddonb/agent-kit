@@ -1,6 +1,36 @@
 {
   "entries": [
     {
+      "id": "cfo@0.7.1",
+      "date": "2026-12-06",
+      "plugin": "cfo",
+      "version": "0.7.1",
+      "changes": [
+        "`books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.",
+        "cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books.",
+        "`books.py check --base REF` also fails a forbidden file name committed since REF and later renamed or deleted, because the name stays in history."
+      ]
+    },
+    {
+      "id": "architecture@0.7.1",
+      "date": "2026-12-06",
+      "plugin": "architecture",
+      "version": "0.7.1",
+      "changes": [
+        "`arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone.",
+        "`references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift."
+      ]
+    },
+    {
+      "id": "bstack@0.70.1",
+      "date": "2026-12-06",
+      "plugin": "bstack",
+      "version": "0.70.1",
+      "changes": [
+        "beau-help lists cfo 0.7.1 and architecture 0.7.1, whose check messages name the fix."
+      ]
+    },
+    {
       "id": "bstack@0.70.0",
       "date": "2026-12-06",
       "plugin": "bstack",

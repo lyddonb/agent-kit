@@ -3,6 +3,21 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## cfo 0.7.1 (2026-12-06)
+
+- `books.py check` messages for forbidden content and for a ledger line changed or removed since REF now say how to fix it, so the cfo-books table that explained them is gone.
+- cfo-brief, estimate-run and spend-snapshot load a short pointer to the cfo-books skill instead of the full books snippet, which now loads only in cfo-books.
+- `books.py check --base REF` also fails a forbidden file name committed since REF and later renamed or deleted, because the name stays in history.
+
+## architecture 0.7.1 (2026-12-06)
+
+- `arch.py check` says how to fix an illegal move (it lists the events the risk's state allows) and an edited past row (restore it as at the base and add a new row). The arch-books table that explained them is gone.
+- `references/risk-lifecycle.md`'s state table is generated from `TRANSITIONS` in `arch.py`, so `make check` fails when the doc and the code drift.
+
+## bstack 0.70.1 (2026-12-06)
+
+- beau-help lists cfo 0.7.1 and architecture 0.7.1, whose check messages name the fix.
+
 ## bstack 0.70.0 (2026-12-06)
 
 - local-ci's tick now runs open pull request heads before default branch heads, so a pull request someone waits on no longer sits behind a run on the default branch. Pull requests keep their order (oldest first, repo by repo), and no run is stopped to let another in. The price: a default branch head waits for every pull request in line, and one that the next merge replaces before its turn gets no verdict of its own. `run --branch NAME` checks one now.
