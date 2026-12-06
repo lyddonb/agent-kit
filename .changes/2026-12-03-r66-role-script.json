@@ -4,7 +4,7 @@
   "changed": [
     "beau-mode/scripts/role.py ROLE --tool TOOL prints the role's entry for a tool from the project's .agents/roles.yaml, then ~/.agents/roles.yaml: one line per entry, or inherit. Exit 2 on an unknown tool or a malformed file, naming the file.",
     "plugins/bstack/snippets/roles.md shrinks from 1998 to 1560 bytes and is regenerated into 14 SKILL.md files (about 6.1 KB less loaded text in total). It keeps rejected models, cli: reviewers, and saying a review was not independent.",
-    "bstack 0.69.3 and R66's status line."
+    "bstack 0.69.9 and R66's status line."
   ],
   "claims": [
     {
