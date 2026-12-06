@@ -374,5 +374,24 @@ class LeakGateTest(unittest.TestCase):
         self.assertEqual(self.leak_entries(), [])
 
 
+class HookTimeTest(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "plugins/bstack/hooks"))
+        import leak_gate
+        self.gate = leak_gate
+        self.addCleanup(sys.path.remove, str(ROOT / "plugins/bstack/hooks"))
+
+    def test_a_slow_gate_decision_leaves_the_scan_out_rather_than_pass_the_hook_limit(self):
+        ran = []
+        started = self.gate.STARTED
+        self.addCleanup(setattr, self.gate, "STARTED", started)
+        self.gate.STARTED = time.monotonic() - 10
+        self.gate.guarded(lambda: ran.append(1))
+        self.assertEqual(ran, [], "a scan that starts 10 s in could pass 30 s once the ledger's two calls run")
+        self.gate.STARTED = time.monotonic()
+        self.gate.guarded(lambda: ran.append(1))
+        self.assertEqual(ran, [1], "a scan that starts at once fits")
+
+
 if __name__ == "__main__":
     unittest.main()

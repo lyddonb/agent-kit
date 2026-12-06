@@ -26,6 +26,9 @@ import checks  # noqa: E402
 CHECK = "leak-gate"
 QUALITY = Path(__file__).resolve().parent.parent / "skills" / "qualitydirector" / "scripts" / "quality.py"
 BUDGET = 5.0
+STARTED = time.monotonic()
+HOOK_LIMIT = 30.0
+LOG_RESERVE = 17.0
 MAX_TEXT = 900_000
 MAX_BYTES = 900_000
 MAX_NEW_FILE = 256_000
@@ -307,6 +310,9 @@ def scan(kind: str, cwd: str, command: str, text_for, event: dict, budget: Budge
     kinds = leak_kinds(text, books, budget)
     if not kinds:
         return
+    if time.monotonic() - STARTED > HOOK_LIMIT - LOG_RESERVE:
+        checks.warn(CHECK, f"found {len(kinds)} private-repo strings but not logged: out of time")
+        return
     found = ", ".join(sorted(set(kinds)))
     session = str(event.get("session_id") or "unknown")
     entries = checks.transcript_entries(event.get("transcript_path") or "")
@@ -332,6 +338,11 @@ def push(event: dict, targets: list) -> None:
 
 
 def guarded(fn, *args) -> None:
+    """Runs after the gate has printed its answer. The hook as a whole stays inside Claude Code's 30 s limit:
+    the scan starts only while its budget and the ledger's two 8 s calls still fit."""
+    if time.monotonic() - STARTED > HOOK_LIMIT - LOG_RESERVE - BUDGET:
+        checks.warn(CHECK, "skipped: out of time")
+        return
     try:
         fn(*args)
     except OutOfTime:
