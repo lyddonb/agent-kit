@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "goal": "Let the Head of Architecture's survey record, per project, whether its workflows pin third-party actions to a commit and whether its dependency manifests have lockfiles, so a floating action or an unlocked dependency can become a risk in the register.",
+  "changed": [
+    "arch.py: a pins sensor, off until named in --sensors. It writes PROJECT:actions (sha, floating, none, unread) and PROJECT:deps (locked, unlocked, none, unread) from each owned clone's working tree, read only while the clone is on its default branch.",
+    "arch.py: floating opens a floating-action risk and unlocked an unlocked-deps risk, one per project, only when the rubric has that failure mode.",
+    "arch.py: the walk opens folders and files by descriptor with no symlink followed, and keeps to three folders deep, 200 files and 5,000 folder entries per clone.",
+    "references/survey.md and SKILL.md: the rows, the read rules, the branch rule and what the line scan cannot see.",
+    "architecture 0.7.0, bstack 0.69.11, and R54's status line."
+  ],
+  "claims": [
+    {
+      "claim": "Each actions and deps fact follows its rule, including workspace members under a root lockfile, flow-mapping steps, and a uses line inside a run script.",
+      "verdict": "VERIFIED",
+      "check": "PinsTests table tests on fixture clones, in the 263-test run; the cases for each review finding failed before their fix",
+      "commit": "d251f17",
+      "record": ".changes/2026-12-06-arch-pins/tests.txt",
+      "remaining": "No real books have run with the sensor on. That waits for the books' pinned kit commit to move."
+    },
+    {
+      "claim": "A clone off its default branch adds no row, and a project that leaves the projects file is gone for both subjects.",
+      "verdict": "VERIFIED",
+      "check": "the branch tests, including a clone that switches branch during the scan, in the 263-test run",
+      "commit": "d251f17",
+      "record": ".changes/2026-12-06-arch-pins/tests.txt",
+      "remaining": "A project whose only clone stays off its default branch keeps its last row."
+    },
+    {
+      "claim": "No text from a file the sensor reads reaches a row, the report or a risk, and a hostile tree stays inside the caps.",
+      "verdict": "VERIFIED",
+      "check": "the hostile-tree, symlink-swap, entry-budget and linear-time tests, in the 263-test run",
+      "commit": "d251f17",
+      "record": ".changes/2026-12-06-arch-pins/tests.txt",
+      "remaining": "The time tests use generous bounds, so a smaller slowdown would pass."
+    },
+    {
+      "claim": "A survey without pins in --sensors writes the same bytes as before, and the daily job accepts pins in its list.",
+      "verdict": "VERIFIED",
+      "check": "DefaultSensorsTests and ContextAuditKeptTests goldens untouched and passing; the job tests pass under macOS /bin/bash",
+      "commit": "d251f17",
+      "record": ".changes/2026-12-06-arch-pins/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "check and summary still run on Python 3.10 with pins rows in the books.",
+      "verdict": "UNCHECKED",
+      "check": "the survey test file passed under 3.10 in the build agent's run, and check and summary were run by hand under 3.10; no test in the suite runs 3.10",
+      "commit": "d251f17",
+      "record": "",
+      "remaining": "CI runs 3.12 only."
+    }
+  ],
+  "next": [
+    {
+      "item": "Move the books' pinned kit commit, add rubric rows, and turn liveness and pins on",
+      "source": "ROADMAP.md R54, the third charter",
+      "why_now": "Both sensors are merged and off. An older arch.py check rejects their rows, so the pin moves first.",
+      "impact": "The register gains risks for failing or quiet jobs, floating actions and unlocked dependencies, and the weekly brief can say when the daily job stopped."
+    }
+  ],
+  "release": {
+    "note": "The architecture survey gains an opt-in pins sensor: per project, it reports a third-party action at a tag or branch as floating and a dependency manifest with no lockfile as unlocked, and each can open a risk when the rubric has its failure mode."
+  }
+}
