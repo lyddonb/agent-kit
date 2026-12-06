@@ -1,8 +1,9 @@
 {
   "version": 1,
-  "goal": "Keep the architecture survey's pins sensor from counting another repo's manifests as a clone's own.",
+  "goal": "Keep the architecture survey's pins sensor from counting another repo's manifests as a clone's own, and from opening risks for projects that are not active.",
   "changed": [
     "arch.py: the manifest walk skips a folder below the clone root that holds its own .git, and the report counts those folders without naming them.",
+    "arch.py: a pins risk opens only for a project whose state is active; its rows are written either way.",
     "references/survey.md: the rule, and that the walk cannot see what git does not track.",
     "architecture 0.7.2 and a bstack patch release."
   ],
@@ -14,6 +15,14 @@
       "commit": "b388b96",
       "record": ".changes/2026-12-06-arch-pins-nested/tests.txt",
       "remaining": "An untracked manifest in a plain folder still counts: the walk does not read git's index."
+    },
+    {
+      "claim": "A dormant project with a floating action and an unlocked manifest gets both rows and no risk, and both risks open once it is active.",
+      "verdict": "VERIFIED",
+      "check": "the new test failed before the change (two risks opened) and passes after",
+      "commit": "a973fce",
+      "record": ".changes/2026-12-06-arch-pins-nested/tests.txt",
+      "remaining": ""
     },
     {
       "claim": "On a real clone that holds worktrees of other repos, the deps row no longer reads unlocked from them.",

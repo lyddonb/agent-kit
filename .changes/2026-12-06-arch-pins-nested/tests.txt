@@ -3,3 +3,6 @@ tests.test_arch_survey -k nested_repo_or_worktree before the fix: FAILED (failur
 After the fix, tests.test_arch_survey tests.test_arch_risk tests.test_arch_register tests.test_context_audit on Python 3.12:
 Ran 264 tests
 OK
+
+tests.test_arch_survey -k not_active_gets_its_rows before the change: FAILED, 'added 2 observations, 2 risks' for a dormant project
+After, the four suites on Python 3.12: Ran 266 tests, OK
