@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack recall @ 11713c6 (MIT, Lauren Tan)"
+short: "Rebuild your recent context on a topic from transcripts, PRs and git; \"catch me up on X\", \"where did I leave off\"."
 ---
 
 # Recall

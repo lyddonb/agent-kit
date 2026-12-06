@@ -30,6 +30,8 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 SPEC_FIELDS = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
+KIT_FIELDS = {"short"}
+SHORT_MAX = 160
 AP_PLUGIN_FIELDS = {"$schema", "name", "version", "description", "author", "homepage",
                     "repository", "license", "keywords", "extensions"}
 # Tool-specific placeholders that only resolve in one client.
@@ -131,8 +133,12 @@ def check_skill(skill_md: Path, r: Report):
                              not all(isinstance(k, str) and isinstance(v, str) for k, v in meta.items())):
         r.err(where, "metadata must map strings to strings (quote numbers like version: \"1.0\")")
 
+    short = fm.get("short")
+    if "short" in fm and (not isinstance(short, str) or not short.strip() or len(short) > SHORT_MAX):
+        r.err(where, f"short must be a non-empty string of at most {SHORT_MAX} characters")
+
     for key in fm:
-        if key not in SPEC_FIELDS:
+        if key not in SPEC_FIELDS | KIT_FIELDS:
             r.warn(where, f"frontmatter field {key!r} is not in the Agent Skills spec; most clients ignore it")
     if "allowed-tools" in fm:
         r.warn(where, "'allowed-tools' is experimental and tool names differ per client")

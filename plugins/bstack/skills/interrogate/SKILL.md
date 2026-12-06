@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.3.0"
   upstream: "pstack interrogate @ 246bc50 (MIT, Lauren Tan)"
+short: "Adversarial multi-model review of a diff, PR or design; a finding stands only if a run proves it."
 ---
 
 # Interrogate

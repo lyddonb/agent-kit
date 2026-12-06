@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Find implicit state machines (flags, status strings) and make them an explicit checked spec."
 ---
 
 # State machines

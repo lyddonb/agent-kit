@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack how @ ccb5507 (MIT, Lauren Tan)"
+short: "Explain how a subsystem or code path works before you change it; \"where should this live\"."
 ---
 
 # How

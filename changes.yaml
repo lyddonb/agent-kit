@@ -8,6 +8,18 @@
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
 - date: 2026-12-06
+  plugin: cfo
+  version: 0.7.2
+  changes:
+    - "cfo-brief has a one-line `short:` that says what the weekly routine does, so beau-help's catalog can match it to a request."
+
+- date: 2026-12-06
+  plugin: bstack
+  version: 0.70.3
+  changes:
+    - "beau-help loads a catalog with one short line per skill (a skill's `short:` field, at most 160 characters, else its description's first sentence), so asking what the kit can do reads under a third of the text it did. Playbooks are listed by title and path; to pick one, beau-help reads beau-mode's playbook index. Each skill's SKILL.md keeps its full description."
+
+- date: 2026-12-06
   plugin: architecture
   version: 0.7.2
   changes:

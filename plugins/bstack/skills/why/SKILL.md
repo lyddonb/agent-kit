@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack why @ 11713c6 (MIT, Lauren Tan)"
+short: "Find why code is the way it is, with a cited, confidence-tiered answer from git, PRs and tickets."
 ---
 
 # Why

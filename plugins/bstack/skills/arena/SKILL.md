@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack arena @ 11713c6 (MIT, Lauren Tan)"
+short: "Run N candidates at one task, score them with a judge on another model, graft the best; \"arena this\"."
 ---
 
 # Arena

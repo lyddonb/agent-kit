@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Audit agent docs (AGENTS.md, skills, rules): turn rules into checks, cut prose that doesn't earn its context."
 ---
 
 # Context audit
