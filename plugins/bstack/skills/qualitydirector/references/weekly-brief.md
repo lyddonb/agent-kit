@@ -83,7 +83,7 @@ What it checks: `Q help check`.
 
 It must print `ok, N rows, 0 problems`. CI runs the same check. If it names a problem in a books file, do not edit the file: tell Beau what `ingest` wrote and why the check refused it, and stop without opening a PR.
 
-Then audit the brief once: every number in it must appear in `summary.json` exactly.
+Then run `Q brief-check BOOKS/briefs/YYYY-MM-DD.md`. It must print `ok`; fix the brief, never the summary, until it does.
 
 ## 6. Open one pull request
 

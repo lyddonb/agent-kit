@@ -46,6 +46,7 @@ The reference for each command's flags, columns, caps and validation rules is th
 | `book-skills BOOKS` | book skill use from this machine's agent transcripts | `Q help book-skills` |
 | `migrate-skills BOOKS` | add the token columns to an older `skill-uses.csv` | `Q help book-skills` |
 | `leak-check BOOKS FILE...` | check text for private repo details before it goes public | `Q help leak-check` |
+| `brief-check BRIEF` | fail a brief with a number not in its summary, or more than three proposals | `Q help brief-check` |
 
 ## Order of a run
 

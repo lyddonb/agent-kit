@@ -68,7 +68,7 @@ Write `BOOKS/briefs/YYYY-MM-DD.md` (the branch's date) from `BOOKS/briefs/TEMPLA
 - **Questions:** each open question by id with its best guess, newest first. A new question is added to `questions.md` under `## Open` with the next unused number, in the format its rules give, only for a decision that is the owner's.
 - **Sources:** only what was read this run.
 - Write every job label, folder name and project name inside backticks.
-- Paste `SCRATCH/summary.json` in a fenced code block at the foot. Every number in the brief must appear in it, exactly.
+- Paste `SCRATCH/summary.json` in a fenced code block at the foot.
 
 A proposal that would change another role's books or any project is written as a question. Never open a pull request anywhere but the books.
 
@@ -76,9 +76,10 @@ A proposal that would change another role's books or any project is written as a
 
 ```sh
 A check BOOKS --base origin/main
+A brief-check BOOKS/briefs/YYYY-MM-DD.md
 ```
 
-It must pass. A problem in a books file is never fixed by editing the file: report what was written and why the check refused it, and stop without pushing.
+Both must pass; `brief-check` names each number not in the pasted summary. A problem in a books file is never fixed by editing the file: report what was written and why the check refused it, and stop without pushing.
 
 Commit only `briefs/YYYY-MM-DD.md`, `questions.md` and `risks.csv`, by name. Push by explicit name (`git push origin HEAD:refs/heads/BRANCH`), never to `main`, never forced. If the push is refused, the daily job pushed first. Do not rebase or merge: fetch, check out the branch's new tip, and redo steps 1 to 5 once. If it is refused again, stop and report.
 

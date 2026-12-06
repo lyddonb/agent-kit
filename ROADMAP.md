@@ -893,6 +893,7 @@ this repo arrive as their own entries.
 ### R71. Every number in a brief comes from the summary
 **What:** A `brief-check` in `quality.py`, `books.py` and `arch.py`: each number in a brief appears in the `summary --json` it embeds, and proposals are capped as the role's rules say. `books.py vercel --week MONDAY` computes the Pacific week's bounds and DST offset that a brief prompt now explains in prose. The books repos' agent files then point at the checks.
 **Where:** the three scripts, tests; the books repos' workflows call the check (their own PRs).
+**Status:** built in pull request 203 (bstack 0.71.0, cfo 0.8.0, architecture 0.8.0), draft until merged. The check is manual until the books repos call it in their own pull requests.
 **Depends on:** R62 (done).
 **Playbook:** Feature.
 **Done when:** the check fails on 7b9617f's parent, the brief before hand arithmetic was removed.

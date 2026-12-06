@@ -42,6 +42,7 @@ A weekly run turns those rows and the owner's answers into a brief, as a pull re
 ```sh
 uv run --python 3.12 <skill dir>/scripts/arch.py check BOOKS [--base REF] [--projects FILE]
 uv run --python 3.12 <skill dir>/scripts/arch.py summary BOOKS [--json]
+uv run --python 3.12 <skill dir>/scripts/arch.py brief-check BRIEF [--summary FILE]
 uv run --python 3.12 <skill dir>/scripts/arch.py survey BOOKS --projects FILE --owner LOGIN [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--context-audit SCRIPT] [--dry-run]
 uv run --python 3.12 <skill dir>/scripts/arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME] [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N] [--base REF] [--dry-run]
 ```
