@@ -1812,7 +1812,7 @@ def read_workflows(root: int, found: CloneFindings) -> None:
 
 def read_manifests(root: int, found: CloneFindings) -> None:
     pending = deque([((), frozenset())])
-    links = folder_links = unreadable = capped = 0
+    links = folder_links = nested = unreadable = capped = 0
     stopped = False
     while pending and not stopped:
         parts, above = pending.popleft()
@@ -1825,6 +1825,9 @@ def read_manifests(root: int, found: CloneFindings) -> None:
                 continue
             found.listed += len(entries)
             stopped = cut
+            if parts and any(entry.name == ".git" for entry in entries):
+                nested += 1
+                continue
             siblings: set = set()
             candidates = []
             subfolders = []
@@ -1861,6 +1864,8 @@ def read_manifests(root: int, found: CloneFindings) -> None:
             found.notes.append(f"{count} {why}")
     if folder_links:
         found.notes.append(f"{folder_links} folder symlinks, not followed")
+    if nested:
+        found.notes.append(f"{nested} nested repos or worktrees, not read")
 
 
 def scan_clone_pins(root: Path) -> CloneFindings:

@@ -1894,6 +1894,22 @@ class PinsTests(Case):
         self.assertNotIn("linked", out)
         self.assertNotIn("1 manifest symlinks", out, "a link to a file that is not a manifest is nothing")
 
+    def test_a_nested_repo_or_worktree_inside_a_clone_is_not_read_as_the_clones_own(self):
+        world = self.pinned()
+        root = pins_repo(world, "alpha")
+        put(root, "package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "package-lock.json", "{}")
+        put(root, "vendored/.git/HEAD", "ref: refs/heads/main\n")
+        put(root, "vendored/package.json", '{"dependencies": {"a": "1"}}')
+        put(root, "vendored/sub/requirements.txt", "a>=1\n")
+        put(root, "trees/one/.git", "gitdir: /somewhere/else\n")
+        put(root, "trees/one/pyproject.toml", '[project]\ndependencies = ["a"]\n')
+        out = self.run_pins(world)
+        self.assertEqual(self.rows(world)["alpha:deps"], ("locked", "manifests=1; unlocked=0"),
+                         "another repo's manifests are not this clone's")
+        self.assertIn("2 nested repos or worktrees, not read", out, "they are counted, with no name")
+        self.assertNotIn("vendored", out)
+
     def test_the_file_and_depth_caps_hold(self):
         world = self.pinned()
         root = pins_repo(world, "alpha")
