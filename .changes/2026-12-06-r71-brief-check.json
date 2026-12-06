@@ -12,7 +12,7 @@
       "claim": "brief-check rejects a brief of the shape 7b9617f removed instructions for: a hand-doubled timeout, an audit count and a hand-worked share, with four proposals.",
       "verdict": "VERIFIED",
       "check": "python -m unittest tests.test_brief_check on Python 3.12: the quality-hand-arithmetic fixture exits 1, names 21, 3 and 43%, and reports 4 proposals over the cap of 3; the good fixture exits 0.",
-      "commit": "8f4a834",
+      "commit": "eef12aa",
       "record": ".changes/2026-12-06-r71-brief-check/tests-and-demo.txt",
       "remaining": "7b9617f's parent holds no brief, only the speed-ladder text that told agents to double a p95 and quote audit counts. The fixture is invented from that text, not a real brief, which lives in a private repo."
     },
@@ -20,7 +20,7 @@
       "claim": "books.py vercel --week gives the bounds the weekly Mac job computes inline, including a week that spans the November change to standard time.",
       "verdict": "VERIFIED",
       "check": "Ran it for 2026-07-06, 2026-10-26 and 2026-12-07 and compared with the tests' expected values (07:00Z, 07:00Z to 08:00Z, 08:00Z).",
-      "commit": "8f4a834",
+      "commit": "eef12aa",
       "record": ".changes/2026-12-06-r71-brief-check/tests-and-demo.txt",
       "remaining": "weekly-claude-code.sh still computes the bounds itself; it was left alone."
     },
