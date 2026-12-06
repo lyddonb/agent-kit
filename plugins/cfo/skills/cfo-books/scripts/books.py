@@ -737,6 +737,7 @@ def check_yaml(books: Books) -> Iterator[Problem]:
 
 
 CAP_STATUSES = ("proposed", "confirmed")
+CAP_MAX_USD = 1000000000
 
 
 def _cap_problems(cap: Any) -> Iterator[str]:
@@ -744,8 +745,8 @@ def _cap_problems(cap: Any) -> Iterator[str]:
         yield "must be a mapping with usd, status, proposed_on and basis, like monthly_envelope"
         return
     usd = _yaml_decimal(cap.get("usd"))
-    if usd is None or usd <= 0:
-        yield "'usd' must be a dollar amount above 0, like 400"
+    if usd is None or not usd.is_finite() or not 0 < usd < CAP_MAX_USD or usd != _q(usd):
+        yield f"'usd' must be a dollar amount above 0 and under {CAP_MAX_USD:,}, in whole cents, like 400"
     if cap.get("status") not in CAP_STATUSES:
         yield f"'status' must be {' or '.join(CAP_STATUSES)}"
     for key in ("proposed_on", "confirmed_on"):
@@ -1649,6 +1650,7 @@ def forecast(books: Books, month: str, as_of: date, extra: dict[int, Decimal], s
 RANGE_MIN_RUNS = 10
 RANGE_DRAWS = 10000
 RANGE_SEED = 0
+RANGE_MAX_RUNS_A_MONTH = 1000
 
 
 def _nearest_rank(ordered: list[Any], pct: int) -> tuple[Any, int]:
@@ -1656,14 +1658,10 @@ def _nearest_rank(ordered: list[Any], pct: int) -> tuple[Any, int]:
     return ordered[rank - 1], rank
 
 
-def _cents(d: Decimal) -> int:
-    return int(_q(d) * 100)
-
-
-def _month_draw(rng: random.Random, cents: list[int], runs_a_month: Decimal) -> int:
+def _month_draw(rng: random.Random, units: list[int], runs_a_month: Decimal) -> int:
     whole = int(runs_a_month)
     count = whole + (rng.random() < float(runs_a_month - whole))
-    return sum(rng.choices(cents, k=count))
+    return sum(rng.choices(units, k=count))
 
 
 def _api_cap(books: Books) -> dict[str, Any] | None:
@@ -1675,6 +1673,8 @@ def _api_cap(books: Books) -> dict[str, Any] | None:
 
 def _ranges(books: Books, tiers: list[dict[str, Any]], samples: dict[int, list[Decimal]], seed: int) -> dict[str, Any]:
     rng = random.Random(seed)
+    places = max((-d.as_tuple().exponent for sample in samples.values() for d in sample), default=0)
+    unit = Decimal(1).scaleb(-max(places, 0))
     totals = [0] * RANGE_DRAWS
     calibrated, point = 0, Decimal(0)
     for t in tiers:
@@ -1686,12 +1686,15 @@ def _ranges(books: Books, tiers: list[dict[str, Any]], samples: dict[int, list[D
             continue
         calibrated += 1
         runs_a_month = Decimal(t["asked_per_week"]) * WEEKS_PER_MONTH
-        cents = [_cents(d) for d in sample]
-        draws = [_month_draw(rng, cents, runs_a_month) for _ in range(RANGE_DRAWS)]
+        if runs_a_month > RANGE_MAX_RUNS_A_MONTH:
+            raise UsageError(f"--ranges draws at most {RANGE_MAX_RUNS_A_MONTH:,} runs a month per tier;"
+                             f" tier {t['tier']} asks {t['asked_per_week']} a week, {runs_a_month:.0f} a month")
+        units = [int(d / unit) for d in sample]
+        draws = [_month_draw(rng, units, runs_a_month) for _ in range(RANGE_DRAWS)]
         totals = [a + b for a, b in zip(totals, draws)]
         draws.sort()
         per_run_p90, rank = _nearest_rank(sample, 90)
-        t["range"] = {"p50": _m(Decimal(_nearest_rank(draws, 50)[0]) / 100), "p90": _m(Decimal(_nearest_rank(draws, 90)[0]) / 100),
+        t["range"] = {"p50": _m(_nearest_rank(draws, 50)[0] * unit), "p90": _m(_nearest_rank(draws, 90)[0] * unit),
                       "per_run_p90": _m(per_run_p90), "per_run_p90_rank": rank}
     cap = _api_cap(books)
     out: dict[str, Any] = {"draws": RANGE_DRAWS, "seed": seed, "min_runs": RANGE_MIN_RUNS,
@@ -1699,7 +1702,7 @@ def _ranges(books: Books, tiers: list[dict[str, Any]], samples: dict[int, list[D
     if cap is not None:
         over = None
         if calibrated:
-            hits = sum(1 for total in totals if Decimal(total) / 100 + point > cap["usd"])
+            hits = sum(1 for total in totals if total * unit + point > cap["usd"])
             over = str((Decimal(hits) * 100 / RANGE_DRAWS).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
         out["cap"] = {"usd": _m(cap["usd"]), "status": cap["status"], "chance_over_pct": over}
     return out
@@ -1790,7 +1793,11 @@ def cmd_forecast(args: argparse.Namespace) -> int:
         return opened
     books, month, as_of = opened
     seed = None if not args.ranges else RANGE_SEED if args.seed is None else args.seed
-    result = forecast(books, month, as_of, extra, seed)
+    try:
+        result = forecast(books, month, as_of, extra, seed)
+    except UsageError as e:
+        print(f"books.py: {e}", file=sys.stderr)
+        return 2
     print(json.dumps(result, indent=2) if args.json else render_forecast(result))
     return 0
 

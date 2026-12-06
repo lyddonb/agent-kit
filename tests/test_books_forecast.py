@@ -202,6 +202,11 @@ class RangesTest(BooksCase):
         g = self.tier(self.data("--ranges", "--runs", "1=1.2"), 1)["range"]
         self.assertEqual((g["p50"], g["p90"]), ("50.00", "60.00"), "5.2 runs a month draws 6 runs a fifth of the time")
 
+    def test_draws_sum_exact_amounts_and_round_once(self):
+        self.set_runs(*[{**r, "actual_usd": "0.005"} for r in TIER1])
+        g = self.tier(self.data("--ranges", "--runs", "1=3"), 1)["range"]
+        self.assertEqual((g["p50"], g["p90"]), ("0.07", "0.07"), "13 runs of $0.005 are $0.065, rounded once")
+
     def test_per_run_p90_is_the_nearest_rank(self):
         g = self.tier(self.data("--ranges"), 1)["range"]
         self.assertEqual((g["per_run_p90"], g["per_run_p90_rank"]), ("90.00", 9))
@@ -270,6 +275,10 @@ class RangesTest(BooksCase):
             self.assertEqual({k: v for k, v in r.items() if k != "range"}, p)
         self.assertEqual(plain["cash"], ranged["cash"])
         self.assertEqual(forecast(self.dir)[1], forecast(self.dir, "--ranges")[1].split("\n\nAPI-equivalent ranges")[0] + "\n")
+
+    def test_a_rate_past_the_draw_limit_is_refused(self):
+        self.assertEqual(forecast(self.dir, "--ranges", "--runs", "1=100000")[0], 2)
+        self.assertEqual(forecast(self.dir, "--runs", "1=100000")[0], 0, "without --ranges the point figure still prints")
 
     def test_seed_needs_ranges(self):
         self.assertEqual(forecast(self.dir, "--seed", "1")[0], 2)
