@@ -1,0 +1,7 @@
+$ quality.py audit-ci . --json  (the validate workflow's jobs, at 5ae958c)
+{"id": "validate", "timeout_minutes": 10}
+
+$ cd tests && python -m unittest test_quality_audit  (Python 3.12, at 5ae958c)
+Ran 64 tests in 0.261s
+
+OK
