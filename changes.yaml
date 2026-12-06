@@ -27,6 +27,15 @@
 
 - date: 2026-12-03
   plugin: bstack
+  version: 0.69.10
+  changes:
+    - "`next.py PATH...` prints what waits on you, what is in flight and the open roadmap items in one report: it runs `waiting.py`, `inflight.py` and `roadmap.py` in that order and shows each one's output unchanged. A workspace's agent file can name this one command."
+    - "A `git commit` or `git push` in a public GitHub repo now runs `quality.py leak-check` on what it adds, when you set the path of your private quality books (`BSTACK_LEAK_BOOKS`, or `books:` in `~/.agents/leak.yaml`). A hit is logged to your weekly flags run as a `leak-gate` observation. It never blocks, runs after the commit and push gates have answered, and with no books set it does nothing and says so once."
+    - "`quality.py leak-check --public-name NAME` stops matching a private repo's name, slug and repo link, for a repo you have decided may be named in public; its commits, tests, jobs, steps and run links still match. The leak gate passes the names listed under `public_names:` in `~/.agents/leak.yaml`."
+  try: "Run `python3 plugins/bstack/skills/parallel-next/scripts/next.py <your repos folder>`."
+
+- date: 2026-12-03
+  plugin: bstack
   version: 0.69.9
   changes:
     - "New `role.py ROLE --tool TOOL` in beau-mode prints which model a subagent role uses in your tool, from the project's `.agents/roles.yaml` then `~/.agents/roles.yaml`: one line per entry, or `inherit`. The roles paragraph that beau-mode and every skill with subagents carry shrinks to one command plus the judgment calls (a rejected model, a `cli:` reviewer, saying a review was not independent)."
