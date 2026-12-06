@@ -11,7 +11,7 @@ Usage:
     uv run --python 3.12 quality.py check BOOKS_DIR [--base REF]
     uv run --python 3.12 quality.py summary BOOKS_DIR [--week YYYY-Www] [--json] [--public-only]
     uv run --python 3.12 quality.py audit-ci REPO_DIR [--json]
-    uv run --python 3.12 quality.py leak-check BOOKS_DIR FILE [FILE ...] [--json]
+    uv run --python 3.12 quality.py leak-check BOOKS_DIR FILE [FILE ...] [--public-name NAME ...] [--json]
     uv run --python 3.12 quality.py book-skills BOOKS_DIR [--claude-logs DIR] [--cursor-logs DIR] [--lock FILE]
                                                 [--since YYYY-MM-DD] [--dry-run] [--json]
     uv run --python 3.12 quality.py migrate-skills BOOKS_DIR [--dry-run]
@@ -5725,13 +5725,13 @@ class LeakStrings:
     counts: dict[str, int]  # the strings checked, by links, commits, tests, jobs, steps, names
 
 
-def leak_strings(books: Books) -> LeakStrings:
+def leak_strings(books: Books, public_names: Iterable[str] = ()) -> LeakStrings:
+    """`public_names`: private repos whose name may be public. Their name, slug and repo link are not looked for; the rest is."""
     private = private_repos(books)
     evidence: set[str] = set()
-    slugs: set[str] = set()
+    repo_slugs: dict[str, set[str]] = {}
     shas: set[str] = set()
     tests: set[str] = set()
-    names: set[str] = set()
     jobs: dict[str, set[str]] = {"private": set(), "public": set()}
     steps: dict[str, set[str]] = {"private": set(), "public": set()}
     for rel, table in books.tables.items():
@@ -5746,18 +5746,22 @@ def leak_strings(books: Books) -> LeakStrings:
                 steps[side].add(c["step"])
             if side == "public":
                 continue
-            names.add(c["repo"].lower())
+            own_slugs = repo_slugs.setdefault(c["repo"].lower(), set())
             if "evidence" in c:
                 evidence.add(c["evidence"])
                 found = _LINK_SLUG.match(c["evidence"])
                 if found and _GITHUB.fullmatch(found[1]):
-                    slugs.add(found[1].lower())
+                    own_slugs.add(found[1].lower())
             if "github" in c:
-                slugs.add(c["github"].lower())
+                own_slugs.add(c["github"].lower())
             if "sha" in c:
                 shas.add(c["sha"])
             if "test_id" in c and len(c["test_id"]) >= MIN_LEAK_TEST_ID:
                 tests.add(c["test_id"])
+    public = {n.lower() for n in public_names}
+    named = {r: own for r, own in repo_slugs.items() if r not in public and not any(x.split("/", 1)[1] in public for x in own)}
+    names = set(named)
+    slugs = set().union(*named.values())
     # a name a public repo also has says nothing about a private one; the public side counts jobs and steps together
     shared = jobs["public"] | steps["public"]
     own = lambda names: {n for n in names if len(n) >= MIN_LEAK_NAME and n != UNPRINTABLE and n not in shared}
@@ -5836,7 +5840,7 @@ def cmd_leak_check(args: argparse.Namespace) -> int:
         print(f"quality.py: leak-check needs {REPOS}: visibility is not booked, so no repo can be called public (run fetch and ingest with it)",
               file=sys.stderr)
         return 2
-    leaks = leak_strings(books)
+    leaks = leak_strings(books, args.public_name)
     paths = list(dict.fromkeys(args.files))
     matches: set[tuple[str, int, str, str]] = set()
     unreadable: list[tuple[str, str]] = []
@@ -6567,7 +6571,7 @@ uv run --python 3.12 <skill dir>/scripts/quality.py migrate-skills BOOKS_DIR [--
 
 It writes the full header and adds one empty cell per token column to every row, so the rows booked before keep empty token cells: nothing measured them. `check --base` accepts exactly that change against a base with the earlier header, and calls any other change to an old row a change. A second run finds nothing to do. Run it only once the books' CI checks with this version: a checker from before the columns refuses the new header. Counts are evidence for a proposal: nothing here retires or edits a skill.''',
     "leak-check": r'''```sh
-uv run --python 3.12 <skill dir>/scripts/quality.py leak-check BOOKS_DIR FILE [FILE ...] [--json]
+uv run --python 3.12 <skill dir>/scripts/quality.py leak-check BOOKS_DIR FILE [FILE ...] [--public-name NAME ...] [--json]
 ```
 
 `leak-check` looks in text files for what the books hold about private repos. It is read-only. FILE may be `-` for stdin. Run it on a pull request body, the commit messages and the diff before pushing work that used the books to a public repo, and do not push on exit 1.
@@ -6580,6 +6584,8 @@ It matches, case-sensitive unless said:
 - **job** and **step**: a job or step name of a private repo, 16 characters or longer, that no public repo's rows also have, as an exact substring. `(unprintable name)` never counts.
 
 - **name**: a private repo's own name (the watched name and the name part of its slug), four characters or longer, as a whole word in any case. `verify-NAME`, `NAME-extra`, `NAME.py` and a path part are not matches. This is the kind that catches a sentence about a private repo, and it is also the noisiest: a name that is an ordinary word matches wherever the word is used. Read each match.
+
+**`--public-name NAME`** (repeatable) names a private repo whose name you have decided may appear in public text. NAME is the watched name or the name part of its slug, in any case. That repo's **name** matches and its slug and repo links (the **link** kind from its `OWNER/NAME`) are dropped. Its run links, commits, tests, jobs and steps still match. A NAME the books do not hold changes nothing. The final line counts only what was still looked for.
 
 It does not match numbers (times have one second resolution and would match everywhere), anything the books do not hold (workflow text, `audit-ci` output, file paths in a repo), or the test ids of a repo whose tests are not recorded. **A pass is not proof.** It says only that none of these strings was found. Read the text too.
 
@@ -6727,6 +6733,8 @@ def main(argv: list[str] | None = None) -> int:
     leak = sub.add_parser("leak-check", help="look for what the books know about private repos in files that may go public (read-only)")
     leak.add_argument("books_dir", metavar="BOOKS_DIR")
     leak.add_argument("files", nargs="+", metavar="FILE", help="a text file, or - for stdin")
+    leak.add_argument("--public-name", action="append", default=[], metavar="NAME",
+                      help="a private repo whose name may appear in public text: its name, slug and repo link are not matched (repeatable)")
     leak.add_argument("--json", action="store_true")
     leak.set_defaults(func=cmd_leak_check)
     helper = sub.add_parser("help", help="print the reference for one command or book (quality.py help TOPIC)")

@@ -52,7 +52,7 @@ class CommitGateTest(unittest.TestCase):
         self.ledger_log = self.tmp / "ledger.log"
         self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                     "BSTACK_POLICY": str(self.policy), "BSTACK_FLAGS": str(self.tmp / "flags.yaml"),
-                    "BSTACK_CHECKS_STATE": str(self.tmp / "state"), "FAKE_LEDGER_LOG": str(self.ledger_log)}
+                    "BSTACK_LEAK_CONFIG": str(self.tmp / "no-leak.yaml"), "BSTACK_CHECKS_STATE": str(self.tmp / "state"), "FAKE_LEDGER_LOG": str(self.ledger_log)}
         self.set_policy("observe")
 
     def set_policy(self, mode, human="tester@github"):

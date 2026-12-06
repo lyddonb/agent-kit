@@ -11,6 +11,25 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - `replay.py` has a `v3` scheduler, the queue as it was before this version, to compare with `current`.
 - Try: `Run `python3 <local-ci skill folder>/scripts/replay.py sample > day.json`, then `python3 <local-ci skill folder>/scripts/replay.py replay day.json --scheduler v3 --scheduler current` and compare the PR heads column.`
 
+## bstack 0.69.11 (2026-12-06)
+
+- `next.py PATH...` prints what waits on you, what is in flight and the open roadmap items in one report: it runs `waiting.py`, `inflight.py` and `roadmap.py` in that order and shows each one's output unchanged. A workspace's agent file can name this one command.
+- A `git commit` or `git push` in a public GitHub repo now runs `quality.py leak-check` on what it adds, when you set the path of your private quality books (`BSTACK_LEAK_BOOKS`, or `books:` in `~/.agents/leak.yaml`). A hit is logged to your weekly flags run as a `leak-gate` observation. It never blocks, runs after the commit and push gates have answered, and with no books set it does nothing and says so once.
+- `quality.py leak-check --public-name NAME` stops matching a private repo's name, slug and repo link, for a repo you have decided may be named in public; its commits, tests, jobs, steps and run links still match. The leak gate passes the names listed under `public_names:` in `~/.agents/leak.yaml`.
+- Try: `Run `python3 plugins/bstack/skills/parallel-next/scripts/next.py <your repos folder>`.`
+
+## architecture 0.7.0 (2026-12-06)
+
+- New `pins` sensor, off until you name it in `--sensors`: two rows per project. `PROJECT:actions` is `floating` when a workflow uses a third-party action at a tag or branch, `sha` when every one is at a 40-character commit or a docker digest, `none` or `unread`. An action owned by `actions` or `github` at a tag is counted and does not make the row `floating`. `PROJECT:deps` is `unlocked` when a `package.json` or `pyproject.toml` declares dependencies with no lockfile beside it or above it, or a `requirements` line has no `==`; otherwise `locked`, `none` or `unread`.
+- `floating` opens one `floating-action` risk per project and `unlocked` one `unlocked-deps` risk, only when the books' rubric has a row for that failure mode.
+- It reads each owned clone's working tree only while the clone is on its default branch, opens only workflow files and the three manifest kinds, follows no symlink, and keeps to three folders deep, 200 files and 5,000 folder entries per clone. A row holds counts and a fact, never text from a file.
+- The daily job takes `pins` in `--sensors` with no other change. Move the books' pinned kit commit to this release before you turn it on: an older `arch.py check` rejects `pins` rows.
+- Try: `Run `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,pins --dry-run` and read the `pins by fact:` lines.`
+
+## bstack 0.69.12 (2026-12-06)
+
+- beau-help lists architecture 0.7.0, whose survey can say when a project uses a floating action or has unlocked dependencies.
+
 ## architecture 0.6.0 (2026-12-06)
 
 - `arch.py survey --sensors LIST` picks which sensors run. The default is still `schedule,activity`, and a default survey writes the same bytes as before.
