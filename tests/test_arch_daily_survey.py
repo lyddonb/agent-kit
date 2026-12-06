@@ -733,6 +733,13 @@ class DailySurvey(unittest.TestCase):
                                 "--sensors", bad, "--print-plist"], env=self.env, capture_output=True, text=True)
             self.assertEqual((r.returncode, r.stdout), (2, ""), f"--sensors {bad!r} is refused before any plist text: {r.stderr}")
 
+    def test_print_plist_accepts_the_pins_sensor_in_a_list(self):
+        r = subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
+                            "--sensors", "schedule,activity,liveness,pins", "--print-plist"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(plistlib.loads(r.stdout.encode())["ProgramArguments"][-3:],
+                         ["--sensors", "schedule,activity,liveness,pins", "--scheduled"], "arch.py's own list check lets pins through")
+
     def test_install_stores_the_sensors_in_the_agent(self):
         install = subprocess.run([BASH, str(SCRIPT), "--install", "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER,
                                   "--sensors", "schedule,liveness"], env=self.env, capture_output=True, text=True)

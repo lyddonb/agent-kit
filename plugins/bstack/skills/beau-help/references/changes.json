@@ -13,6 +13,28 @@
       "try": "Run `python3 plugins/bstack/skills/parallel-next/scripts/next.py <your repos folder>`."
     },
     {
+      "id": "architecture@0.7.0",
+      "date": "2026-12-06",
+      "plugin": "architecture",
+      "version": "0.7.0",
+      "changes": [
+        "New `pins` sensor, off until you name it in `--sensors`: two rows per project. `PROJECT:actions` is `floating` when a workflow uses a third-party action at a tag or branch, `sha` when every one is at a 40-character commit or a docker digest, `none` or `unread`. An action owned by `actions` or `github` at a tag is counted and does not make the row `floating`. `PROJECT:deps` is `unlocked` when a `package.json` or `pyproject.toml` declares dependencies with no lockfile beside it or above it, or a `requirements` line has no `==`; otherwise `locked`, `none` or `unread`.",
+        "`floating` opens one `floating-action` risk per project and `unlocked` one `unlocked-deps` risk, only when the books' rubric has a row for that failure mode.",
+        "It reads each owned clone's working tree only while the clone is on its default branch, opens only workflow files and the three manifest kinds, follows no symlink, and keeps to three folders deep, 200 files and 5,000 folder entries per clone. A row holds counts and a fact, never text from a file.",
+        "The daily job takes `pins` in `--sensors` with no other change. Move the books' pinned kit commit to this release before you turn it on: an older `arch.py check` rejects `pins` rows."
+      ],
+      "try": "Run `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,pins --dry-run` and read the `pins by fact:` lines."
+    },
+    {
+      "id": "bstack@0.69.12",
+      "date": "2026-12-06",
+      "plugin": "bstack",
+      "version": "0.69.12",
+      "changes": [
+        "beau-help lists architecture 0.7.0, whose survey can say when a project uses a floating action or has unlocked dependencies."
+      ]
+    },
+    {
       "id": "architecture@0.6.0",
       "date": "2026-12-06",
       "plugin": "architecture",
