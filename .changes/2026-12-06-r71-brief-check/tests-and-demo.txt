@@ -1,0 +1,44 @@
+# python -m unittest tests.test_brief_check -v (Python 3.12)
+test_a_brief_whose_numbers_are_all_in_its_summary_passes (tests.test_brief_check.BriefCheckTests.test_a_brief_whose_numbers_are_all_in_its_summary_passes) ... ok
+test_a_cfo_brief_with_six_decisions_fails_only_the_cap_and_its_one_new_number (tests.test_brief_check.BriefCheckTests.test_a_cfo_brief_with_six_decisions_fails_only_the_cap_and_its_one_new_number) ... ok
+test_a_number_in_a_code_span_is_still_a_number (tests.test_brief_check.BriefCheckTests.test_a_number_in_a_code_span_is_still_a_number) ... ok
+test_a_summary_file_replaces_the_embedded_one (tests.test_brief_check.BriefCheckTests.test_a_summary_file_replaces_the_embedded_one) ... ok
+test_an_architecture_brief_has_no_cap_but_its_numbers_are_checked (tests.test_brief_check.BriefCheckTests.test_an_architecture_brief_has_no_cap_but_its_numbers_are_checked) ... ok
+test_an_unreadable_brief_exits_2 (tests.test_brief_check.BriefCheckTests.test_an_unreadable_brief_exits_2) ... ok
+test_hand_arithmetic_in_a_quality_brief_is_named_and_the_fourth_proposal_is_refused (tests.test_brief_check.BriefCheckTests.test_hand_arithmetic_in_a_quality_brief_is_named_and_the_fourth_proposal_is_refused) ... ok
+test_ids_dates_times_fences_and_list_numbers_are_not_numbers (tests.test_brief_check.BriefCheckTests.test_ids_dates_times_fences_and_list_numbers_are_not_numbers) ... ok
+test_the_ladder_fixture_matches_the_instruction_removed_in_7b9617f (tests.test_brief_check.BriefCheckTests.test_the_ladder_fixture_matches_the_instruction_removed_in_7b9617f) ... ok
+test_the_three_copies_of_the_shared_code_are_identical (tests.test_brief_check.BriefCheckTests.test_the_three_copies_of_the_shared_code_are_identical) ... ok
+test_a_date_that_is_not_a_monday_exits_2 (tests.test_brief_check.VercelWeekTests.test_a_date_that_is_not_a_monday_exits_2) ... ok
+test_a_summer_week_starts_at_0700z (tests.test_brief_check.VercelWeekTests.test_a_summer_week_starts_at_0700z) ... ok
+test_a_winter_week_starts_at_0800z (tests.test_brief_check.VercelWeekTests.test_a_winter_week_starts_at_0800z) ... ok
+test_the_week_that_ends_standard_time_changes_offset_inside_it (tests.test_brief_check.VercelWeekTests.test_the_week_that_ends_standard_time_changes_offset_inside_it) ... ok
+test_vercel_without_week_still_needs_its_two_arguments (tests.test_brief_check.VercelWeekTests.test_vercel_without_week_still_needs_its_two_arguments) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.793s
+
+OK
+
+# quality.py brief-check on the hand-arithmetic fixture
+line 5: 3 is not in the summary
+line 9: 21 is not in the summary
+line 10: 43% is not in the summary
+Proposals: 4 items, at most 3 allowed
+4 problems
+exit 1
+# good fixture
+ok, 7 numbers, all in the summary
+exit 0
+# books.py vercel --week 2026-07-06
+week 2026-W28
+start 2026-07-06T07:00:00.000Z (UTC-07:00)
+end 2026-07-13T07:00:00.000Z (UTC-07:00)
+# books.py vercel --week 2026-10-26
+week 2026-W44
+start 2026-10-26T07:00:00.000Z (UTC-07:00)
+end 2026-11-02T08:00:00.000Z (UTC-08:00)
+# books.py vercel --week 2026-12-07
+week 2026-W50
+start 2026-12-07T08:00:00.000Z (UTC-08:00)
+end 2026-12-14T08:00:00.000Z (UTC-08:00)
