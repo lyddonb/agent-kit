@@ -16,7 +16,7 @@ SCRIPTS = {
     "books": ROOT / "plugins/cfo/skills/cfo-books/scripts/books.py",
     "arch": ROOT / "plugins/architecture/skills/arch-books/scripts/arch.py",
 }
-SHARED = ("BRIEF_NUMBER", "BRIEF_FENCE", "brief_blank", "brief_prose", "brief_numbers", "brief_summary_values",
+SHARED = ("BRIEF_NUMBER", "BRIEF_FENCE", "BRIEF_MONTH", "BRIEF_DAY", "BRIEF_YEAR", "BRIEF_SKIP", "brief_blank", "brief_prose", "brief_numbers", "brief_summary_values",
           "brief_embedded_summary", "brief_item_count", "brief_problems", "brief_check_run")
 
 
@@ -40,6 +40,25 @@ def run(name, *argv):
 
 def check(name, fixture, *extra):
     return run(name, "brief-check", str(FIXTURES / fixture), *extra)
+
+
+def numbers(text):
+    module = MODULES["quality"]
+    return [token for _, token, _ in module.brief_numbers(module.brief_prose(text))]
+
+
+def problems(text, summary, noun="Proposal", cap=None):
+    return MODULES["quality"].brief_problems(text, summary, noun, cap)
+
+
+def written(directory, name, text):
+    path = Path(directory) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+QUALITY_SHAPE = '{"week": "2026-11-23", "repos": {}, "cost": 41200}'
 
 
 class BriefCheckTests(unittest.TestCase):
@@ -75,50 +94,95 @@ class BriefCheckTests(unittest.TestCase):
         self.assertIn("3 is not in the summary", out)
         self.assertNotIn("items, at most", out)
 
-    def test_ids_dates_times_fences_and_list_numbers_are_not_numbers(self):
-        text = "# Brief\n\n1. Asks Q12 about `test_case_77` on 2026-11-23 at 07:00 for `A7` (P0, p95).\n\n```\n999\n```\n[link](https://x/1234)\n"
-        self.assertEqual(MODULES["quality"].brief_numbers(MODULES["quality"].brief_prose(text)), [])
-
-    def test_a_number_in_a_code_span_is_still_a_number(self):
-        found = MODULES["quality"].brief_numbers(MODULES["quality"].brief_prose("`mean_ms` `8485` ms, `timeout-minutes: 21`, 1,234 and 5, 6."))
-        self.assertEqual([token for _, token, _ in found], ["8485", "21", "1,234", "5", "6"])
-
-    def test_every_embedded_json_block_counts_as_the_summary(self):
-        brief = 'Median 41200 ms, 7 skill uses.\n\n```json\n{"suite_ms": 41200}\n```\n\n```json\n{"uses": 7}\n```\n'
+    def test_only_a_block_with_the_summarys_keys_counts_as_the_summary(self):
         with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / "brief.md"
-            path.write_text(brief, encoding="utf-8")
-            self.assertEqual(run("quality", "brief-check", str(path))[0], 0)
+            brief = written(d, "b.md", 'cost 999 and 41200.\n\n```json\n{"x": 999}\n```\n\n```json\n' + QUALITY_SHAPE + '\n```\n\n## Proposals\n\nNone.\n')
+            code, out, _ = run("quality", "brief-check", brief)
+            self.assertEqual(code, 1)
+            self.assertIn("999 is not in the summary", out)
+            self.assertNotIn("41200 is not", out)
+            alone = written(d, "c.md", 'cost 999.\n\n```json\n{"x": 999}\n```\n\n## Proposals\n')
+            self.assertEqual(run("quality", "brief-check", alone)[0], 2, "a brief with no summary-shaped block embeds no summary")
 
-    def test_zero_dates_month_days_ranges_week_ids_and_long_ids_are_not_numbers(self):
-        text = ("Spent 0.00 and 0 of it. Renewal Nov 8 to Dec 7, billed Oct 1-31, since July 2026 in 2026-W44 "
-                "(PR #25, receipt #2493-5252-1673, invoice 2930684477, \"Sept 30, 2026\").")
-        self.assertEqual(MODULES["quality"].brief_numbers(MODULES["quality"].brief_prose(text)), [])
+    def test_a_unit_or_suffix_after_a_number_does_not_hide_it(self):
+        self.assertEqual(numbers("cost $999k, 77ms, 5x, 12GB and $1.2k"), ["999", "77", "5", "12", "1.2"])
+
+    def test_a_word_that_starts_like_a_month_does_not_hide_its_number(self):
+        self.assertEqual(numbers("Decreased 555, Market 444, Maybe 333, Novel 222"), ["555", "444", "333", "222"])
+
+    def test_ranges_fractions_and_ratios_check_each_side(self):
+        self.assertEqual(numbers("fell 55-66%, 3/7 passed, ratio 8:9"), ["55", "66%", "3", "7", "8", "9"])
+
+    def test_only_a_real_ordered_list_marker_is_skipped(self):
+        self.assertEqual(numbers("777. Runs were slow."), ["777"])
+        self.assertEqual(numbers("1. First\n2. Second\n3. Third"), [])
+        self.assertEqual(numbers("1. First\n7. Seventh"), ["7"])
+
+    def test_dates_day_first_dates_quarters_times_week_ids_and_urls_are_skipped(self):
+        text = ("On 29 November 2026 and Nov 8 to Dec 7, billed Oct 1-31 in Q4 2026, 2026-11-23T07:00:00Z, 07:00, "
+                "2026-W44, July 2026, 3rd May 2026, https://example.test/a/1234 (PR #25, invoice 2930684477).")
+        self.assertEqual(numbers(text), [])
+
+    def test_zero_is_checked_like_any_number(self):
+        self.assertEqual(problems("Spent 0 dollars.", {"spent": 7}), ["line 1: 0 is not in the summary"])
+        self.assertEqual(problems("Spent 0 dollars.", {"spent": 0}), [])
+
+    def test_a_sign_flip_is_a_different_number_but_a_direction_word_carries_the_sign(self):
+        self.assertEqual(problems("Moved -120 ms.", {"d": 120}), ["line 1: -120 is not in the summary"])
+        self.assertEqual(problems("Moved 120 ms.", {"d": -120}), ["line 1: 120 is not in the summary"])
+        self.assertEqual(problems("The median is 120 ms lower.", {"d": -120}), [])
+
+    def test_version_labels_after_a_tool_name_or_v_are_skipped_but_other_decimals_are_not(self):
+        self.assertEqual(numbers("The runner uses Python 3.12 and v1.4.2, with 3.5 s."), ["3.5"])
+
+    def test_code_is_not_read(self):
+        text = "Run `make 123` now.\n\n~~~\n456\n~~~\n\n  ```\n  789\n  ```\n"
+        self.assertEqual(numbers(text), [])
 
     def test_a_thousands_comma_and_trailing_zeros_still_match_the_plain_value(self):
-        self.assertEqual(MODULES["quality"].brief_problems("3,000 and 90.50 and 12%", {"a": 3000, "b": "90.5", "c": -12}, "Proposals", None), [])
+        self.assertEqual(problems("3,000 and 90.50 and -12%", {"a": 3000, "b": "90.5", "c": -12}), [])
 
-    def test_books_accepts_ledger_numbers_and_other_briefs_summaries_only_with_a_books_folder(self):
+    def test_a_bold_proposals_line_is_not_a_section(self):
+        text = "**Proposals**\n\n- a\n- b\n- c\n- d\n"
+        self.assertEqual(problems(text, {}, "Proposal", 3), ["no Proposals section found; the brief template requires one"])
+
+    def test_proposal_headings_count_and_background_bullets_do_not(self):
+        headed = "## Proposals\n\n### Proposal A\nx\n### Proposal B\nx\n### Proposal C\nx\n### Proposal D\nx\n"
+        self.assertEqual(problems(headed, {}, "Proposal", 3), ["Proposals: 4 items, at most 3 allowed"])
+        background = "## Proposals\n\n### Background\n\n- a\n- b\n- c\n- d\n\n1. one\n"
+        self.assertEqual(problems(background, {}, "Proposal", 3), [])
+        nested = "## Proposals\n\n1. one\n   - detail\n   - detail\n2. two\n"
+        self.assertEqual(problems(nested, {}, "Proposal", 3), [])
+
+    def test_every_proposals_section_counts_and_a_commented_one_does_not(self):
+        two = "## Proposals\n\n1. a\n2. b\n3. c\n\n## Proposals\n\n1. d\n"
+        self.assertEqual(problems(two, {}, "Proposal", 3), ["Proposals: 4 items, at most 3 allowed"])
+        hidden = "## Proposals\n\n1. a\n2. b\n3. c\n<!--\n- hidden draft\n-->\n"
+        self.assertEqual(problems(hidden, {}, "Proposal", 3), [])
+        self.assertEqual(numbers("<!-- 999 -->visible 5"), ["5"])
+
+    def test_books_takes_ledger_amounts_and_the_latest_earlier_summary_only(self):
+        shape = '"month": "2026-11", "cash": {}, "envelope": {}'
         with tempfile.TemporaryDirectory() as d:
-            books = Path(d)
-            (books / "ledger").mkdir()
-            (books / "ledger/charges.csv").write_text("date,amount\n2026-11-02,17.25\n", encoding="utf-8")
-            (books / "briefs").mkdir()
-            (books / "briefs/2026-11-01.md").write_text('```json\n{"run_rate": 123.45}\n```\n', encoding="utf-8")
-            brief = books / "briefs/2026-11-08.md"
-            brief.write_text('Row 17.25; run-rate was 123.45 and is 200.\n\n```json\n{"run_rate": 200}\n```\n', encoding="utf-8")
-            code, out, _ = run("books", "brief-check", str(brief))
-            self.assertEqual((code, out.count("is not in the summary")), (1, 2))
-            self.assertEqual(run("books", "brief-check", str(brief), "--books", str(books))[0], 0)
+            written(d, "ledger/charges.csv", "charge_date,billed_cost,api_equivalent_cost,evidence\n2026-11-02,17.25,,receipt 4242\n")
+            written(d, "briefs/2026-10-25.md", '```json\n{' + shape + ', "old": 55.5}\n```\n')
+            written(d, "briefs/2026-11-01.md", '```json\n{' + shape + ', "run_rate": 123.45}\n```\n')
+            brief = written(d, "briefs/2026-11-08.md", "## Decisions\n\nNone.\n\nRow 17.25; run-rate was 123.45, then 55.5, receipt 4242, now 200.\n\n```json\n{" + shape + ', "run_rate": 200}\n```\n')
+            code, out, _ = run("books", "brief-check", brief)
+            self.assertEqual((code, out.count("is not in the summary")), (1, 4))
+            code, out, _ = run("books", "brief-check", brief, "--books", d)
+            self.assertEqual(code, 1)
+            self.assertIn("55.5 is not in the summary", out, "only the latest earlier brief's summary counts")
+            self.assertIn("4242 is not in the summary", out, "only the amount columns of the ledger count")
+            self.assertEqual(out.count("is not in the summary"), 2)
 
     def test_a_summary_file_replaces_the_embedded_one(self):
         with tempfile.TemporaryDirectory() as d:
-            brief = Path(d) / "brief.md"
-            brief.write_text("## Headline\n\nMedian 41200 ms.\n", encoding="utf-8")
-            code, _, err = run("quality", "brief-check", str(brief))
+            brief = written(d, "brief.md", "## Headline\n\nMedian 41200 ms.\n\n## Proposals\n\nNone.\n")
+            code, _, err = run("quality", "brief-check", brief)
             self.assertEqual(code, 2, "a brief that embeds no summary and names none is a setup error")
             self.assertIn("embeds no summary", err)
-            code, out, _ = run("quality", "brief-check", str(brief), "--summary", str(FIXTURES / "quality-summary.json"))
+            code, out, _ = run("quality", "brief-check", brief, "--summary", str(FIXTURES / "quality-summary.json"))
             self.assertEqual(code, 0, out)
 
     def test_an_unreadable_brief_exits_2(self):

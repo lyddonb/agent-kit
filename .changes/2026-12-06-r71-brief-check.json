@@ -2,7 +2,7 @@
   "version": 1,
   "goal": "Every number in a role's weekly brief comes from the summary it embeds, and a script says so, instead of the brief prompt asking the agent to check by hand (roadmap R71).",
   "changed": [
-    "quality.py, books.py and arch.py each gain `brief-check BRIEF [--summary FILE]`: it reads every fenced JSON block as the summary, skips zero, dates, week ids, ids and long digit strings, and exits 1 on a number in the prose that is not in the summary JSON the brief embeds, and (Quality: more than three Proposals; CFO: more than five Decisions) on a section over its cap. The three copies of the matcher are checked for drift by a test.",
+    "quality.py, books.py and arch.py each gain `brief-check BRIEF [--summary FILE]`: it exits 1 on a number in the prose that is not in the summary (the fenced JSON blocks with the summary's top-level keys), and, for Quality's Proposals (three) and the CFO's Decisions (five), on a section over its cap or missing. Dates, times, week ids, `#` ids, URLs, code, version labels and ten-digit numbers are skipped; signs and zeros are checked. The three copies of the matcher are checked for drift by a test.",
     "books.py gains `vercel --week MONDAY [--json]`, which prints the Pacific week's UTC start, end and the offset at each end. The cfo-books prose that explained 07:00Z and 08:00Z is replaced by a pointer to it.",
     "The quality and architecture weekly-brief references and cfo-brief run `brief-check` where they told the agent to audit numbers by hand.",
     "tests/test_brief_check.py and tests/fixtures/briefs/ hold invented briefs and summaries."

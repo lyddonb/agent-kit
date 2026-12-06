@@ -6641,7 +6641,7 @@ Without uv, use any Python 3.10 or later. The script uses only the standard libr
 uv run --python 3.12 <skill dir>/scripts/quality.py brief-check BRIEF [--summary FILE]
 ```
 
-Exit 1 for each number in the prose that is not in a JSON block the brief embeds (or `--summary`), and for more than three proposals. Exit 2: unreadable, or no summary.''',
+Exit 1 for each number in the prose that is not in the summary: the fenced JSON blocks of the brief with the summary's top-level keys (`week` and `repos`, or `uses` and `by_skill`), or `--summary FILE`. Signs count. Skipped: dates, times, week ids, `#` ids, URLs, code, version labels such as `Python 3.12`, and numbers of ten digits or more. Exit 1 also for more than three items in the Proposals sections, or no such heading. Exit 2: unreadable, or no summary.''',
 }
 
 COMMAND_TOPICS = {
@@ -6672,9 +6672,24 @@ def cmd_help(args: argparse.Namespace) -> int:
     return 0
 
 
-BRIEF_NUMBER = re.compile(r"(?<![\w.:/#-])-?\d+(?:,\d{3})*(?:\.\d+)?%?(?![\w/]|:\d|-\d|-[A-Z]\d|\.\d)")
-BRIEF_MONTH_DATE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,4}(?:[-–]\d{1,2})?(?:,? \d{4})?\b")
-BRIEF_FENCE = re.compile(r"^```[^\n]*\n(.*?)^```[ \t]*$", re.S | re.M)
+BRIEF_FENCE = re.compile(r"^[ \t]*(?P<mark>```|~~~)[^\n]*\n(?P<body>.*?)^[ \t]*(?P=mark)[ \t]*$", re.S | re.M)
+BRIEF_MONTH = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+BRIEF_DAY = r"(?:[0-2]?\d|3[01])(?:st|nd|rd|th)?"
+BRIEF_YEAR = r"(?:19|20)\d{2}"
+BRIEF_SKIP = re.compile("|".join([
+    r"https?://\S+",
+    r"\bv\d+(?:\.\d+)+\b",
+    r"\b(?:Python|Node|Go|Ruby|Rust|Java|uv|pytest|ruff|pip|npm) \d+(?:\.\d+)+\b",
+    r"#\S+",
+    r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?)?\b",
+    r"\b\d{4}-W\d{2}\b",
+    r"\b\d{1,2}:\d{2}(?::\d{2})?\b",
+    rf"\bQ[1-4] {BRIEF_YEAR}\b",
+    rf"\b{BRIEF_MONTH}\.? {BRIEF_DAY}(?:[-–]{BRIEF_DAY})?(?:,? {BRIEF_YEAR})?\b",
+    rf"\b{BRIEF_MONTH}\.? {BRIEF_YEAR}\b",
+    rf"\b{BRIEF_DAY} {BRIEF_MONTH}\b(?:,? {BRIEF_YEAR})?",
+]))
+BRIEF_NUMBER = re.compile(r"(?<![\w.])(?<![A-Za-z]-)-?\d+(?:,\d{3})*(?:\.\d+)?%?(?!\.\d)(?!(?:st|nd|rd|th)\b)")
 
 
 def brief_blank(match: "re.Match[str]") -> str:
@@ -6684,20 +6699,28 @@ def brief_blank(match: "re.Match[str]") -> str:
 def brief_prose(text: str) -> str:
     text = BRIEF_FENCE.sub(brief_blank, text)
     text = re.sub(r"<!--.*?-->", brief_blank, text, flags=re.S)
+    text = re.sub(r"`[^`\n]*`", " ", text)
     return re.sub(r"\]\([^)\n]*\)", "]", text)
 
 
 def brief_numbers(text: str) -> list[tuple[int, str, Decimal]]:
     found = []
+    last = 0
     for n, line in enumerate(text.splitlines(), 1):
-        line = BRIEF_MONTH_DATE.sub(" ", re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s", "", line))
+        marker = re.match(r"^\s*(?:#+\s*)?(\d+)[.)]\s", line)
+        if marker and int(marker.group(1)) in (1, last + 1):
+            last = int(marker.group(1))
+            line = line[marker.end():]
+        line = re.sub(r"(?<=\d)-(?=\d)", " to ", BRIEF_SKIP.sub(" ", line))
         for m in BRIEF_NUMBER.finditer(line):
             digits = m.group(0).replace(",", "").rstrip("%")
             try:
-                value = abs(Decimal(digits))
+                value = Decimal(digits)
             except InvalidOperation:
                 continue
-            if value != 0 and len(digits.lstrip("-")) < 10:
+            if re.match(r"\s*(?:ms|s|%)?\s*(?:\w+\s+)?(?:lower|less|faster|shorter|smaller|fewer)\b", line[m.end():]):
+                value = -abs(value)
+            if len(digits.lstrip("-").replace(".", "")) < 10:
                 found.append((n, m.group(0), value))
     return found
 
@@ -6713,52 +6736,62 @@ def brief_summary_values(node: object, out: set | None = None) -> set:
     elif isinstance(node, bool) or node is None:
         pass
     elif isinstance(node, (int, float)):
-        out.add(abs(Decimal(str(node))))
+        out.add(Decimal(str(node)))
     elif isinstance(node, str):
         out.update(value for _, _, value in brief_numbers(node))
     return out
 
 
-def brief_embedded_summary(text: str) -> object:
+def brief_embedded_summary(text: str, shapes: tuple) -> object:
     found = []
     for match in BRIEF_FENCE.finditer(text):
         try:
-            value = json.loads(match.group(1))
+            value = json.loads(match.group("body"))
         except ValueError:
             continue
-        if isinstance(value, dict):
+        if isinstance(value, dict) and any(shape.issubset(value) for shape in shapes):
             found.append(value)
     return found or None
 
 
-def brief_item_count(text: str, section: str) -> int:
-    lines = BRIEF_FENCE.sub(brief_blank, text).splitlines()
-    heading = re.compile(rf"^(#{{1,6}})\s*(?:\*\*)?{re.escape(section)}\b", re.I)
-    start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
-    if start is None:
-        return 0
-    level = len(heading.match(lines[start]).group(1))
-    items = []
-    for line in lines[start + 1:]:
-        h = re.match(r"^(#{1,6})\s", line)
-        if h and len(h.group(1)) <= level:
-            break
-        m = re.match(r"^(\s*)(?:[-*+]|\d+[.)])\s+\S", line)
-        if m:
-            items.append(len(m.group(1)))
-    return items.count(min(items)) if items else 0
+def brief_item_count(text: str, noun: str) -> int | None:
+    lines = re.sub(r"<!--.*?-->", brief_blank, BRIEF_FENCE.sub(brief_blank, text), flags=re.S).splitlines()
+    heading = re.compile(rf"^(#{{1,6}})\s*{noun}s?\b", re.I)
+    total, found = 0, False
+    for start, first in enumerate(lines):
+        if not heading.match(first):
+            continue
+        found = True
+        level = len(heading.match(first).group(1))
+        items, headed, below = [], 0, False
+        for line in lines[start + 1:]:
+            sub = re.match(r"^(#{1,6})\s+(.*)", line)
+            if sub:
+                if len(sub.group(1)) <= level:
+                    break
+                below = True
+                headed += bool(re.match(rf"\W*{noun}\b", sub.group(2), re.I))
+            elif not below:
+                item = re.match(r"^(\s*)(?:[-*+]|\d+[.)])\s+\S", line)
+                if item:
+                    items.append(len(item.group(1)))
+        total += (items.count(min(items)) if items else 0) + headed
+    return total if found else None
 
 
-def brief_problems(text: str, summary: object, section: str, cap: int | None) -> list[str]:
+def brief_problems(text: str, summary: object, noun: str, cap: int | None) -> list[str]:
     allowed = brief_summary_values(summary)
     problems = [f"line {n}: {token} is not in the summary" for n, token, value in brief_numbers(brief_prose(text)) if value not in allowed]
-    count = brief_item_count(text, section) if cap is not None else 0
-    if cap is not None and count > cap:
-        problems.append(f"{section}: {count} items, at most {cap} allowed")
+    if cap is not None:
+        count = brief_item_count(text, noun)
+        if count is None:
+            problems.append(f"no {noun}s section found; the brief template requires one")
+        elif count > cap:
+            problems.append(f"{noun}s: {count} items, at most {cap} allowed")
     return problems
 
 
-def brief_check_run(prog: str, brief: str, summary_file: str | None, section: str, cap: int | None, extra: object = None) -> int:
+def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, cap: int | None, shapes: tuple, extra: object = None) -> int:
     try:
         with open(brief, encoding="utf-8") as handle:
             text = handle.read()
@@ -6766,14 +6799,14 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, section: st
             with open(summary_file, encoding="utf-8") as handle:
                 summary = json.load(handle)
         else:
-            summary = brief_embedded_summary(text)
+            summary = brief_embedded_summary(text, shapes)
     except (OSError, ValueError) as error:
         print(f"{prog}: {error}", file=sys.stderr)
         return 2
     if summary is None:
-        print(f"{prog}: {brief} embeds no summary JSON in a fenced block; give --summary FILE", file=sys.stderr)
+        print(f"{prog}: {brief} embeds no summary JSON block with the summary's top-level keys; give --summary FILE", file=sys.stderr)
         return 2
-    problems = brief_problems(text, [summary, extra], section, cap)
+    problems = brief_problems(text, [summary, extra], noun, cap)
     for problem in problems:
         print(problem)
     if problems:
@@ -6784,7 +6817,7 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, section: st
 
 
 def cmd_brief_check(args: argparse.Namespace) -> int:
-    return brief_check_run("quality.py", args.brief, args.summary, "Proposals", 3)
+    return brief_check_run("quality.py", args.brief, args.summary, "Proposal", 3, (frozenset({"week", "repos"}), frozenset({"uses", "by_skill"})))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -6861,7 +6894,7 @@ def main(argv: list[str] | None = None) -> int:
     leak.set_defaults(func=cmd_leak_check)
     bc = sub.add_parser("brief-check", help="fail when a number in a brief is not in the summary JSON it embeds, or its proposals pass 3")
     bc.add_argument("brief", metavar="BRIEF")
-    bc.add_argument("--summary", metavar="FILE", help="the summary JSON to check against; the last fenced JSON block of the brief by default")
+    bc.add_argument("--summary", metavar="FILE", help="the summary JSON to check against; by default every fenced JSON block of the brief that has the summary's top-level keys. Skipped: dates, times, week ids, #ids, URLs, code, version labels, numbers of ten digits or more")
     bc.set_defaults(func=cmd_brief_check)
     helper = sub.add_parser("help", help="print the reference for one command or book (quality.py help TOPIC)")
     helper.add_argument("topic", nargs="?", metavar="TOPIC", help="one of: " + ", ".join(HELP_TOPICS))

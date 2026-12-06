@@ -158,7 +158,7 @@ Run `--dry-run` first. Standard library only; Python 3.10 or later, through uv.
 
 ## Check a brief
 
-`books.py brief-check BRIEF [--books BOOKS_DIR]` fails on a number not in the brief's embedded summary (or the ledger and the other briefs' summaries) and on more than five decisions.
+`books.py brief-check BRIEF [--books BOOKS_DIR]` fails on a number not in the brief's embedded summary (with `--books`, also the ledger's cost columns and the latest earlier brief's summary) and on more than five decisions.
 
 ## Book agent runs
 
