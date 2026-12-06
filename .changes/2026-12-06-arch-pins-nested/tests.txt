@@ -1,0 +1,5 @@
+tests.test_arch_survey -k nested_repo_or_worktree before the fix: FAILED (failures=1), 'another repo's manifests are not this clone's'
+
+After the fix, tests.test_arch_survey tests.test_arch_risk tests.test_arch_register tests.test_context_audit on Python 3.12:
+Ran 264 tests
+OK
