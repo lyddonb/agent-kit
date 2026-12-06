@@ -1,0 +1,39 @@
+# Made-up books: tests/fixtures/books plus the made-up runs in tests/test_books_forecast.py
+# (tier 1: ten runs of $10 to $100, four in the window). No real books or figures. Commit dd30f60.
+
+$ books.py forecast tests/fixtures/books --as-of 2026-02-28 --ranges   (exit 0)
+Cash for 2026-02 (stage 1, from the ledger; agent runs add to it only through billed spend entries):
+  monthly equivalent (run-rate): $20.00 a month
+  renewals in the next 30 days (as of 2026-02-28):
+    none
+  billed agent-run spend entries sealed in 2026-02: 5 (from 7 runs)
+
+API-equivalent (stage 2, not cash, never added to the cash line):
+  tier 1: observed 1 a week (4 runs in the 28 days to 2026-02-28), asked 1 a week (no --runs); median actual $55.00 a run over 10 runs; $238.33 a month
+  tier 2: observed 0.25 a week (1 run in the 28 days to 2026-02-28), asked 0.25 a week (no --runs); median actual $25.00 a run over 1 run; $27.08 a month
+  tier 3: observed 0.5 a week (2 runs in the 28 days to 2026-02-28), asked 0.5 a week (no --runs); median actual $60.00 a run over 4 runs; $130.00 a month
+
+API-equivalent ranges (resampled from each tier's priced runs; a tier needs 10):
+  tier 1: P50 $240.00, P90 $320.00 per month (10,000 draws, seed 0); one run's P90 $90.00 (9th of 10 runs)
+  tier 2: no range, 1 run priced of the 10 needed; point figure $27.08 a month
+  tier 3: no range, 4 runs priced of the 10 needed; point figure $130.00 a month
+  chance over the cap: no api_equivalent_cap in budgets.yaml, so none computed
+
+$ books.py forecast tests/fixtures/books --as-of 2026-02-28 --ranges --seed 1   (exit 0)
+Cash for 2026-02 (stage 1, from the ledger; agent runs add to it only through billed spend entries):
+  monthly equivalent (run-rate): $20.00 a month
+  renewals in the next 30 days (as of 2026-02-28):
+    none
+  billed agent-run spend entries sealed in 2026-02: 5 (from 7 runs)
+
+API-equivalent (stage 2, not cash, never added to the cash line):
+  tier 1: observed 1 a week (4 runs in the 28 days to 2026-02-28), asked 1 a week (no --runs); median actual $55.00 a run over 10 runs; $238.33 a month
+  tier 2: observed 0.25 a week (1 run in the 28 days to 2026-02-28), asked 0.25 a week (no --runs); median actual $25.00 a run over 1 run; $27.08 a month
+  tier 3: observed 0.5 a week (2 runs in the 28 days to 2026-02-28), asked 0.5 a week (no --runs); median actual $60.00 a run over 4 runs; $130.00 a month
+
+API-equivalent ranges (resampled from each tier's priced runs; a tier needs 10):
+  tier 1: P50 $240.00, P90 $320.00 per month (10,000 draws, seed 1); one run's P90 $90.00 (9th of 10 runs)
+  tier 2: no range, 1 run priced of the 10 needed; point figure $27.08 a month
+  tier 3: no range, 4 runs priced of the 10 needed; point figure $130.00 a month
+  chance over the $400.00 API-equivalent cap (proposed): 44.7% (tiers without a range add their point figures, $157.08, to every draw)
+
