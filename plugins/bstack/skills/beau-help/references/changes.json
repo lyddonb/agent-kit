@@ -16,13 +16,23 @@
       "try": "Run `launchctl list > /tmp/launchd.txt`, then `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,liveness --launchd-list /tmp/launchd.txt --dry-run` and read the `liveness by fact:` lines."
     },
     {
-      "id": "bstack@0.69.9",
+      "id": "bstack@0.69.10",
       "date": "2026-12-06",
       "plugin": "bstack",
-      "version": "0.69.9",
+      "version": "0.69.10",
       "changes": [
         "beau-help lists architecture 0.6.0, whose survey can say when a claimed scheduled job is failing, not loaded or quiet."
       ]
+    },
+    {
+      "id": "bstack@0.69.9",
+      "date": "2026-12-03",
+      "plugin": "bstack",
+      "version": "0.69.9",
+      "changes": [
+        "New `role.py ROLE --tool TOOL` in beau-mode prints which model a subagent role uses in your tool, from the project's `.agents/roles.yaml` then `~/.agents/roles.yaml`: one line per entry, or `inherit`. The roles paragraph that beau-mode and every skill with subagents carry shrinks to one command plus the judgment calls (a rejected model, a `cli:` reviewer, saying a review was not independent)."
+      ],
+      "try": "Run `python3 plugins/bstack/skills/beau-mode/scripts/role.py reviewers --tool claude-code`."
     },
     {
       "id": "bstack@0.69.8",
