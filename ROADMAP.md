@@ -831,6 +831,7 @@ The first harness-wide audit's results and plans live outside this repo; the cut
 this repo arrive as their own entries.
 
 ### R64. Fix the wrong facts and generate the hand-kept lists
+**Done 2026-12-03** in bstack 0.69.4. `kitgen` fills the skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md`, so `make check` fails when either changes without `make gen`; replayed on the four commits that added local-ci, waiting-on-me, parallel-next and state-machines it fails on each. The ledger fact and the observe-mode comment are fixed. CI runs `validate.py --strict`.
 **What:** `large-work-item.md` says the ledger refuses a second approval; `ledger charter approve` returns the earlier one as a no-op. Text that implies commit-gate or the stop checks block when their mode is `observe` says what they actually do. `docs/BSTACK-SKILLS.md` misses six skills and "13 playbooks" appears in five places where there are 15: kitgen generates the skill list and the playbook count from `kit.yaml` and the playbook files, or the hand-kept copies go. CI runs `validate.py --strict` (0 warnings today, so the flip costs nothing).
 **Where:** `plugins/bstack/skills/beau-mode/playbooks/large-work-item.md`, `docs/BSTACK*.md`, `tools/kitgen.py`, `.github/workflows/validate.yml`.
 **Depends on:** R62 (done).
@@ -853,6 +854,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** a test per roles-file shape (missing file, missing role, list, `inherit`, `cli:`) and every generated block regenerated.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+**Status (2026-12-03):** done in bstack 0.69.3: `role.py`, `tests/test_role.py`, and the roles snippet cut to the judgment calls.
 
 ### R67. qualitydirector's command reference moves into `--help`
 **What:** The 74.5 KB `SKILL.md` keeps when to use each command and the judgment calls; flags, columns and validation rules move into each subcommand's `--help` (or `quality.py help TOPIC`), built from the script's own definitions. A test fails when `SKILL.md` passes a size budget or names a flag argparse lacks.
@@ -1207,8 +1209,10 @@ and dependency-pin sensors. Staging the other roles' summaries for a cloud brief
 the first entry that reads them. Two gaps closed in 0.4.1: the job's commit subject and log
 line now carry the survey's UTC date, the same as the rows, and `references/weekly-brief.md`
 step 3 says an old newest survey row means either that nothing changed or that the job did
-not run or failed, since the survey writes a row only on a change. A brief still cannot tell
-those apart: the third charter's liveness sensor adds a heartbeat row for that.
+not run or failed, since the survey writes a row only on a change. Third of the four sensors
+in 0.6.0: `liveness`, the quiet-job sensor, with a daily heartbeat row so a brief can tell a
+quiet week from a job that stopped. It is off by default; the books turn it on after their
+pinned kit commit moves. The dependency-pin sensor is the one left.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
 **What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone

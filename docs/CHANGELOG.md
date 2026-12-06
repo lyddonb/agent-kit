@@ -3,13 +3,37 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## bstack 0.70.0 (2026-12-03)
+## bstack 0.70.0 (2026-12-06)
 
 - local-ci's tick now runs open pull request heads before default branch heads, so a pull request someone waits on no longer sits behind a run on the default branch. Pull requests keep their order (oldest first, repo by repo), and no run is stopped to let another in. The price: a default branch head waits for every pull request in line, and one that the next merge replaces before its turn gets no verdict of its own. `run --branch NAME` checks one now.
 - A local-ci run that reaches the time limit is no longer a red status. The status stays `pending` with a description that starts `stopped for time` and gives the machine's load, and the next tick runs that head again. A second stop in a row is the `failure` `timed out ... in 2 runs in a row; not run again`, with the log on the pull request.
 - A repo's `scripts/ci` can tell local-ci that a run covered less than the whole suite: it writes what it ran to the file `$LOCAL_CI_PARTIAL`. The status then ends in `partial run (...)`, and that pass is not reused for a default branch head with the same files, so the merge commit runs. Adding the line `same-files: safe` lets the pass be reused. A `scripts/ci` that writes nothing behaves as before. Passes noted before this version are not reused, which costs one extra default branch run per repo at most.
 - `replay.py` has a `v3` scheduler, the queue as it was before this version, to compare with `current`.
 - Try: `Run `python3 <local-ci skill folder>/scripts/replay.py sample > day.json`, then `python3 <local-ci skill folder>/scripts/replay.py replay day.json --scheduler v3 --scheduler current` and compare the PR heads column.`
+
+## architecture 0.6.0 (2026-12-06)
+
+- `arch.py survey --sensors LIST` picks which sensors run. The default is still `schedule,activity`, and a default survey writes the same bytes as before.
+- New `liveness` sensor, off until you name it: one row per launchd or runner job a component claims, as `ok`, `failing` (stopped with a positive exit status), `not-loaded` (its plist is there and launchd does not list it), `quiet` (its log is older than the component's new `quiet_after_days`) or `unread`. `--launchd-list FILE` gives it the saved text of `launchctl list`; `arch.py` never runs `launchctl`.
+- `failing` opens one `job-failing` risk per component and `not-loaded` or `quiet` one `job-stopped` risk, only when the books' rubric has a row for that failure mode.
+- `--heartbeat` adds one `liveness` row for subject `survey` per UTC day, and `summary --json` reports its date as `observations.heartbeat`, so a brief can tell a week with no change from a job that stopped.
+- `daily-survey.sh --sensors LIST` stores the list in the agent at `--install`. With `liveness` in it the job runs `launchctl list` once, read-only, and ends `failed` when that list does not show its own agent. A list `arch.py` would reject exits 2 before anything is stored. Without `--sensors` the installed job runs as before.
+- Move the books' pinned kit commit to this release before you turn `liveness` on: an older `arch.py check` rejects its rows and `quiet_after_days`.
+- Try: `Run `launchctl list > /tmp/launchd.txt`, then `arch.py survey BOOKS --projects FILE --owner LOGIN --sensors schedule,activity,liveness --launchd-list /tmp/launchd.txt --dry-run` and read the `liveness by fact:` lines.`
+
+## bstack 0.69.10 (2026-12-06)
+
+- beau-help lists architecture 0.6.0, whose survey can say when a claimed scheduled job is failing, not loaded or quiet.
+
+## bstack 0.69.9 (2026-12-03)
+
+- New `role.py ROLE --tool TOOL` in beau-mode prints which model a subagent role uses in your tool, from the project's `.agents/roles.yaml` then `~/.agents/roles.yaml`: one line per entry, or `inherit`. The roles paragraph that beau-mode and every skill with subagents carry shrinks to one command plus the judgment calls (a rejected model, a `cli:` reviewer, saying a review was not independent).
+- Try: `Run `python3 plugins/bstack/skills/beau-mode/scripts/role.py reviewers --tool claude-code`.`
+
+## bstack 0.69.8 (2026-12-03)
+
+- The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed.
+- The Large work item playbook says what `ledger charter approve` does when the charter is already approved: it returns the earlier approval and records nothing, so a wrong actor stays.
 
 ## cfo 0.7.0 (2026-12-03)
 

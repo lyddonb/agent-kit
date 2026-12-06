@@ -533,7 +533,7 @@ class Command(TempRepo):
         self.assertEqual(len(wf["jobs"]), 1)
         job = wf["jobs"][0]
         self.assertEqual({k: job[k] for k in ("id", "reusable_workflow", "timeout_minutes", "concurrency", "matrix", "caching")},
-                         {"id": "validate", "reusable_workflow": False, "timeout_minutes": None, "concurrency": none, "matrix": None, "caching": []})
+                         {"id": "validate", "reusable_workflow": False, "timeout_minutes": 10, "concurrency": none, "matrix": None, "caching": []})
         self.assertGreater(job["steps"], 5)
 
 

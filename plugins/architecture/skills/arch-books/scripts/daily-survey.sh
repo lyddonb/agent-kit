@@ -20,9 +20,15 @@
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN [--dry-run]   # one run
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN --scheduled   # what launchd runs
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN --print-plist
+#   add --sensors LIST to any of the three above
 # --install takes the same --repo, --projects and --owner and stores them in the agent. --projects is
 # the projects file arch.py reads and --owner the GitHub login whose clones the activity sensor may
-# read. Optional, for tests: --launch-agents DIR, --tasks-dir DIR, --home DIR, passed to arch.py.
+# read. Optional: --sensors LIST (like schedule,activity,liveness; stored in the agent and passed to
+# arch.py; a list arch.py would reject exits 2). With liveness in the list the job runs launchctl list
+# once and gives arch.py the saved text, and the run fails unless that list shows this job's own
+# agent; it never loads, unloads, starts, stops or signals a job outside --install, --uninstall,
+# --run-now and --status. Optional, for tests: --launch-agents DIR, --tasks-dir DIR, --home DIR,
+# passed to arch.py.
 # --scheduled skips a dark wake, when the Mac is briefly awake with no display and the network may
 # drop, and the next hour tries again. Outside its window or once done today it prints nothing.
 # End of usage.
@@ -43,9 +49,11 @@ TZNAME=${ARCH_TZ:-America/Denver}
 BRANCH_RE='^arch/brief-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 REPO_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 OWNER_RE='^[A-Za-z0-9][A-Za-z0-9-]*$'
+SENSORS_RE='^[a-z]+(,[a-z]+)*$'
 SAFE_PATH_RE='^[A-Za-z0-9_./~+@: -]+$'
 GIT_NAME="agent-kit architecture survey"
 GIT_EMAIL="agent-kit-survey@users.noreply.github.com"
+NOT_LISTED="launchctl list does not show this job's agent"
 CLOSED_REASON="this week's branch has a closed pull request; reopen it or delete the branch"
 
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
@@ -54,7 +62,7 @@ JOB_PATH=${ARCH_JOB_PATH:-/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/usr
 DOMAIN="gui/$(id -u)"
 STAMP="${ARCH_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/arch-survey.done"
 
-REPO=""; PROJECTS=""; OWNER=""; LAUNCH_AGENTS=""; TASKS_DIR=""; HOME_DIR=""
+REPO=""; PROJECTS=""; OWNER=""; LAUNCH_AGENTS=""; TASKS_DIR=""; HOME_DIR=""; SENSORS=""; LIVENESS=0
 DRY_RUN=0; PRINT_PLIST=0; SCHEDULED=0; ACTION=run
 W=""; B=""; CHILD=""; PR_STATE=""; TODAY=""; HOUR=""; SUNDAY=""; BRANCH=""; NEED_PR=0
 OBS=0; RISKS=0; QS=0; SURVEY_DATE=""
@@ -70,6 +78,8 @@ parse_args() {
       --launch-agents) [ $# -ge 2 ] || usage; LAUNCH_AGENTS=$2; shift 2 ;;
       --tasks-dir) [ $# -ge 2 ] || usage; TASKS_DIR=$2; shift 2 ;;
       --home) [ $# -ge 2 ] || usage; HOME_DIR=$2; shift 2 ;;
+      --sensors) [ $# -ge 2 ] || usage; SENSORS=$2; shift 2
+        [[ $SENSORS =~ $SENSORS_RE ]] || { echo "Pass --sensors as lowercase names separated by commas." >&2; usage; } ;;
       --dry-run) DRY_RUN=1; shift ;;
       --print-plist) PRINT_PLIST=1; shift ;;
       --scheduled) SCHEDULED=1; shift ;;
@@ -81,6 +91,7 @@ parse_args() {
     esac
   done
   case "$ACTION" in uninstall|status|run-now) return ;; esac
+  case ",$SENSORS," in *,liveness,*) LIVENESS=1 ;; esac
   [[ $REPO =~ $REPO_RE ]] || { echo "Pass --repo OWNER/NAME." >&2; usage; }
   [ -n "$PROJECTS" ] || { echo "Pass --projects FILE." >&2; usage; }
   [[ $OWNER =~ $OWNER_RE ]] || { echo "Pass --owner LOGIN." >&2; usage; }
@@ -104,6 +115,7 @@ manage_agent() {
       mkdir -p "$(dirname "$PLIST")" "$(dirname "$LOGFILE")"
       /bin/bash "$SELF" --repo "$REPO" --projects "$PROJECTS" --owner "$OWNER" \
         ${LAUNCH_AGENTS:+--launch-agents "$LAUNCH_AGENTS"} ${TASKS_DIR:+--tasks-dir "$TASKS_DIR"} ${HOME_DIR:+--home "$HOME_DIR"} \
+        ${SENSORS:+--sensors "$SENSORS"} \
         --print-plist > "$PLIST.tmp" || { rm -f "$PLIST.tmp"; exit 2; }
       if command -v plutil >/dev/null; then plutil -lint -s "$PLIST.tmp"; fi
       mv "$PLIST.tmp" "$PLIST"
@@ -133,7 +145,8 @@ manage_agent() {
   esac
 }
 
-# Every value that goes into the plist passes this one check before anything is printed.
+# Every value that goes into the plist passes this one check before anything is printed. The sensor
+# list is only lowercase letters and commas, which parse_args has already checked.
 print_plist() {
   local value extra=""
   [ -f "$CONTEXT_AUDIT" ] || { echo "context_audit.py is not beside this script in the kit (plugins/bstack/skills/context-audit/scripts/); install from an agent-kit checkout." >&2; exit 2; }
@@ -143,6 +156,7 @@ print_plist() {
   [ -z "$LAUNCH_AGENTS" ] || extra="$extra<string>--launch-agents</string><string>$LAUNCH_AGENTS</string>"
   [ -z "$TASKS_DIR" ] || extra="$extra<string>--tasks-dir</string><string>$TASKS_DIR</string>"
   [ -z "$HOME_DIR" ] || extra="$extra<string>--home</string><string>$HOME_DIR</string>"
+  [ -z "$SENSORS" ] || extra="$extra<string>--sensors</string><string>$SENSORS</string>"
   cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -164,6 +178,28 @@ EOF
 }
 
 py() { "${PY[@]}" -c "$@"; }
+
+set_python() {
+  if [ -n "${ARCH_PYTHON:-}" ]; then PY=("$ARCH_PYTHON" -I); else PY=(uv run --no-config --no-project --quiet --python 3.12 python -I); fi
+}
+
+# arch.py's own parse_sensors judges the list, so a name the survey would reject is refused here, before
+# the agent stores it, and the shell holds no copy of the names.
+check_sensors() {
+  [ -z "$SENSORS" ] && return 0
+  local why
+  why=$(py '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("arch_for_sensors", sys.argv[1])
+arch = importlib.util.module_from_spec(spec)
+sys.modules["arch_for_sensors"] = arch
+spec.loader.exec_module(arch)
+try:
+    arch.parse_sensors(sys.argv[2])
+except arch.Unusable as error:
+    print(error)
+    sys.exit(1)' "$ARCH_PY" "$SENSORS" 2>&1) || { echo "${why:-could not check --sensors with arch.py}" >&2; exit 2; }
+}
 
 # Runs a command so that a signal reaches the trap at once (bash holds a trap until a foreground
 # command ends), and so that the trap can stop it.
@@ -371,6 +407,18 @@ survey_args() {
   [ -z "$LAUNCH_AGENTS" ] || SURVEY+=(--launch-agents "$LAUNCH_AGENTS")
   [ -z "$TASKS_DIR" ] || SURVEY+=(--tasks-dir "$TASKS_DIR")
   [ -z "$HOME_DIR" ] || SURVEY+=(--home "$HOME_DIR")
+  [ -z "$SENSORS" ] || SURVEY+=(--sensors "$SENSORS")
+  [ "$LIVENESS" = 0 ] || SURVEY+=(--launchd-list "$W/launchd.list" --heartbeat)
+}
+
+# The one place the job asks launchd anything. It only reads the list into a file in the temp folder,
+# with stderr beside it, and nothing from either file is printed or logged.
+# The installed job runs under launchd, so a true list always holds its own agent. A list without it
+# (a header only, a cut-off file, another launchd domain) would read every job as not loaded.
+read_launchd_list() {
+  [ "$LIVENESS" = 1 ] || return 0
+  bg launchctl list >"$W/launchd.list" 2>"$W/launchd.err" || finish failed "launchctl list"
+  LC_ALL=C awk -F '\t' -v own="$LABEL" '$3 == own { found = 1 } END { exit !found }' "$W/launchd.list" || finish failed "$NOT_LISTED"
 }
 
 run_check() {
@@ -393,7 +441,6 @@ ensure_pr() {
 
 run_job() {
   exec 3>&1
-  if [ -n "${ARCH_PYTHON:-}" ]; then PY=("$ARCH_PYTHON" -I); else PY=(uv run --no-config --no-project --quiet --python 3.12 python -I); fi
   trap 'if [ -n "$W" ]; then rm -rf "$W"; fi' EXIT
   trap interrupted INT TERM HUP
   W=$(mktemp -d)
@@ -407,6 +454,8 @@ run_job() {
   [ -f "$PROJECTS" ] && [ -r "$PROJECTS" ] || finish failed "the --projects file is missing or unreadable"
   [ -f "$ARCH_PY" ] || finish failed "arch.py not found"
   [ -f "$CONTEXT_AUDIT" ] || finish failed "context_audit.py not found"
+
+  read_launchd_list
 
   git_safe clone -q "${ARCH_CLONE_URL:-https://github.com/$REPO.git}" "$B" >/dev/null 2>&1 || finish failed "clone"
   pick_branch
@@ -462,6 +511,8 @@ run_job() {
 
 main() {
   parse_args "$@"
+  set_python
+  case "$ACTION" in install) check_sensors ;; run) [ "$PRINT_PLIST" = 0 ] || check_sensors ;; esac
   manage_agent
   if [ "$PRINT_PLIST" = 1 ]; then print_plist; exit 0; fi
   run_job

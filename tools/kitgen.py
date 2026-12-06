@@ -484,6 +484,25 @@ UPSTREAM_RE = re.compile(r"(?:^source|^[ \t]+upstream): [\"']?(?P<a>[^\"'\n]+)|A
 ATTRIBUTION_RE = re.compile(r"\s*\([^()]*\)\s*$")
 
 
+def gen_playbooks_table(skill_dir: Path) -> str:
+    rows = []
+    for f in sorted((skill_dir / "playbooks").glob("*.md")):
+        fm, _ = _frontmatter(f)
+        rows.append(f"| {fm['title']} | {_cell(fm['when'])} |")
+    return "\n".join(["| Playbook | For |", "|---|---|", *rows]) + "\n"
+
+
+def gen_bstack_skills_index() -> str:
+    rows, playbooks = [], len(list((ROOT / "plugins/bstack/skills/beau-mode/playbooks").glob("*.md")))
+    for plugin in ("bstack", "principles"):
+        pdir = ROOT / "plugins" / plugin
+        for skill in plugin_skills(pdir):
+            first = re.split(r"(?<=[.!?])\s", skill_description(pdir, skill), maxsplit=1)[0]
+            rows.append(f"| `{skill}` | {plugin} | {_cell(first)} |")
+    head = f"{len(rows)} skills in `bstack` and `principles`. `beau-mode` picks among {playbooks} playbooks."
+    return "\n".join([head, "", "| Skill | Plugin | What it is for |", "|---|---|---|", *rows]) + "\n"
+
+
 def gen_upstream_files() -> str:
     rows = []
     for f in sorted(ROOT.glob("plugins/**/*")):
@@ -518,6 +537,10 @@ def fill_blocks(principles: list[dict]) -> dict[str, str]:
                 body = gen_principles_compact(principles)
             elif name == "playbooks-index":
                 body = gen_playbooks_index(f.parent)
+            elif name == "playbooks-table":
+                body = gen_playbooks_table(ROOT / "plugins/bstack/skills/beau-mode")
+            elif name == "bstack-skills-index":
+                body = gen_bstack_skills_index()
             elif name == "upstream-files":
                 body = gen_upstream_files()
             elif name.startswith("snippet:"):
