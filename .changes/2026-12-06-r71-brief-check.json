@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "goal": "Every number in a role's weekly brief comes from the summary it embeds, and a script says so, instead of the brief prompt asking the agent to check by hand (roadmap R71).",
+  "changed": [
+    "quality.py, books.py and arch.py each gain `brief-check BRIEF [--summary FILE]`: it exits 1 on a number in the prose that is not in the summary (the fenced JSON blocks with the summary's top-level keys), and, for Quality's Proposals (three) and the CFO's Decisions (five), on a section over its cap or missing. Dates, times, week ids, `#` ids, URLs, code, version labels and ten-digit numbers are skipped; signs and zeros are checked. The three copies of the matcher are checked for drift by a test.",
+    "books.py gains `vercel --week MONDAY [--json]`, which prints the Pacific week's UTC start, end and the offset at each end. The cfo-books prose that explained 07:00Z and 08:00Z is replaced by a pointer to it.",
+    "The quality and architecture weekly-brief references and cfo-brief run `brief-check` where they told the agent to audit numbers by hand.",
+    "tests/test_brief_check.py and tests/fixtures/briefs/ hold invented briefs and summaries."
+  ],
+  "claims": [
+    {
+      "claim": "brief-check rejects a brief of the shape 7b9617f removed instructions for: a hand-doubled timeout, an audit count and a hand-worked share, with four proposals.",
+      "verdict": "VERIFIED",
+      "check": "python -m unittest tests.test_brief_check on Python 3.12: the quality-hand-arithmetic fixture exits 1, names 21, 3 and 43%, and reports 4 proposals over the cap of 3; the good fixture exits 0.",
+      "commit": "257b346",
+      "record": ".changes/2026-12-06-r71-brief-check/tests-and-demo.txt",
+      "remaining": "7b9617f's parent holds no brief, only the speed-ladder text that told agents to double a p95 and quote audit counts. The fixture is invented from that text, not a real brief, which lives in a private repo."
+    },
+    {
+      "claim": "books.py vercel --week gives the bounds the weekly Mac job computes inline, including a week that spans the November change to standard time.",
+      "verdict": "VERIFIED",
+      "check": "Ran it for 2026-07-06, 2026-10-26 and 2026-12-07 and compared with the tests' expected values (07:00Z, 07:00Z to 08:00Z, 08:00Z).",
+      "commit": "257b346",
+      "record": ".changes/2026-12-06-r71-brief-check/tests-and-demo.txt",
+      "remaining": "weekly-claude-code.sh still computes the bounds itself; it was left alone."
+    },
+    {
+      "claim": "After the matcher fixes, every quality and architecture brief written once its summary was embedded passes; the CFO briefs still fail on numbers that come from outside the summary.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "Replayed over the books repos locally; the briefs are private so no output is kept here. The CFO failures are counts and amounts read from email, screenshots and connectors, and day counts worked out by hand."
+    }
+  ],
+  "next": [
+    {
+      "item": "Call brief-check from each books repo's own check workflow and agent file",
+      "source": "R71: the books repos' workflows call the check (their own pull requests)",
+      "why_now": "The command is manual until a books repo adopts it, so nothing is enforced yet.",
+      "impact": "A brief with a hand-written number then fails CI before Beau reads it."
+    }
+  ],
+  "release": {
+    "note": "bstack 0.71.0, cfo 0.8.0 and architecture 0.8.0 add `brief-check` to the Quality Director, CFO and architect scripts, and cfo adds `books.py vercel --week MONDAY`. Nothing blocks yet: the books repos adopt the check in their own pull requests."
+  }
+}

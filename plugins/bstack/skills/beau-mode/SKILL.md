@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.4.0"
   upstream: "pstack poteto-mode @ ccb5507, playbooks updated from 11713c6, goal handoff from 246bc50 (MIT, Lauren Tan)"
+short: "Route an engineering task to a playbook and principles, verify, keep a decision trail; any non-trivial task."
 ---
 
 # Beau mode

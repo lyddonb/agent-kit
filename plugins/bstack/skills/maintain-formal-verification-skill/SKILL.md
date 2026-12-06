@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack maintain-formal-verification-skill @ 246bc50 (MIT, Lauren Tan)"
+short: "Re-sync a project's formal verification with the code after changes; says drift in the model or bug in the code."
 ---
 
 # Maintain a formal verification skill

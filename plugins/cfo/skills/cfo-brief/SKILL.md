@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Weekly CFO routine: collect receipts, check spend against budget, find waste and renewals, write a brief."
 ---
 
 # CFO brief
@@ -39,10 +40,10 @@ Do the bookkeeping so the user only makes decisions. Be proactive: anything you 
    - **Waste**.
    - **Questions**: the open ones, each with a best guess.
 
-   Every number in the brief comes from summary output, quoted exactly.
+   Paste the summary JSON in a fenced block at the foot, then run `books.py brief-check BRIEF --books BOOKS_DIR`; it must print `ok`.
 5. **Update `questions.md`.** Ids are stable: `Q7` is always Q7, and a new question takes the next unused number across Open and Answered. A question is `- **Q<n> (YYYY-MM-DD) Title.** question text with a best guess`. When the user has answered (an `Answer:` line under it, or a reply in chat), move it from `## Open` to `## Answered` in this form: `- **Q6 (2026-10-31) Title.** question text **Answered 2026-11-02:** the answer.` Never renumber and never delete a question.
 6. **Check and commit.** Run `books.py check BOOKS_DIR --base origin/main` and fix every problem it prints. Then commit the books on a branch or directly, as the books' README says, with the brief's headline as the message.
-7. **Send** the user a short message: the headline, up to five decisions (each a yes or no with the saving or cost), and the open questions with best guesses. Take every number from summary. Link the brief.
+7. **Send** the user a short message: the headline, up to five decisions (each a yes or no with the saving or cost), and the open questions with best guesses. Link the brief.
 
 If the books aren't reachable in this run, still collect and check, and put the rows you would have added at the end of the message so nothing is lost.
 

@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack correct @ ccb5507, test step updated from 246bc50 (MIT, Lauren Tan)"
+short: "Make mistakes agents keep repeating impossible (architecture, types, lint, tests); \"agents keep doing X\"."
 ---
 
 # Correct

@@ -9,7 +9,16 @@
  
  A proposal to make a repo's CI faster follows [references/speed-ladder.md](references/speed-ladder.md): seven rungs in order (delete, budget, stage, cache, parallelize, select, shard), each with the printed values that open it, the proof the proposal must show and the question to ask. Propose from the first open rung only.
  
-@@ -54,7 +54,7 @@
+@@ -45,7 +45,7 @@
+ | `book-skills BOOKS` | book skill use from this machine's agent transcripts | `Q help book-skills` |
+ | `migrate-skills BOOKS` | add the token columns to an older `skill-uses.csv` | `Q help book-skills` |
+ | `leak-check BOOKS FILE...` | check text for private repo details before it goes public | `Q help leak-check` |
+-| `brief-check BRIEF` | fail a brief with a number not in its summary, or more than three proposals | `Q help brief-check` |
++| `brief-check BRIEF` | check a brief | `Q help brief-check` |
+ 
+ ## Order of a run
+ 
+@@ -55,7 +55,7 @@
  
  - **Who a run is comes from GitHub's API, never from a recorder file.** CI runs pull-request code, so any record file may be forged. `ingest` takes identity from the manifest `fetch` wrote.
  - **A rejection or a nonzero exit is a finding.** Report it in the brief. Never edit a fetched file, a manifest or a books file by hand to get past it.
@@ -63,14 +72,14 @@
  
  It must print `ok, N rows, 0 problems`. CI runs the same check. If it names a problem in a books file, do not edit the file: tell Beau what `ingest` wrote and why the check refused it, and stop without opening a PR.
  
--Then audit the brief once: every number in it must appear in `summary.json` exactly.
+-Then run `Q brief-check BOOKS/briefs/YYYY-MM-DD.md`. It must print `ok`; fix the brief, never the summary, until it does.
 -
  ## 6. Open one pull request
  
  Never write to `main`. Commit the brief, `questions.md` and the books files together on the branch from step 0, and push by explicit name: `git push origin HEAD:refs/heads/BRANCH`. If the push is refused because of a branch-name restriction, push the same commit as `claude/quality-brief-YYYY-MM-DD`.
 --- kit/plugins/bstack/skills/qualitydirector/scripts/quality.py
 +++ kit-norule/plugins/bstack/skills/qualitydirector/scripts/quality.py
-@@ -6531,10 +6531,8 @@
+@@ -6536,10 +6536,8 @@
  - `failed_steps` (each `step`, `count`): for the week's jobs with a `failed_step_number`, whatever their timing, the name of that step, counted. Ordered by count (largest first), then name.
  
  A suite's time is a run's `wall_ms`. A median of an even count is the lower of the two middle values, so it is always a time one run had. `suite_ms_prior4` pools the runs of the four calendar ISO weeks before the week (only those that have runs; `weeks` says how many) and is `null` with none. `over_threshold` is true when the suite median is above 300000 ms (300 seconds): exactly 300000 is not over. `tests_added` and `tests_removed` compare this week's tests with the previous week that has rows for the repo, and are empty with no such week. `failed_on_main` lists this week's failures in runs whose `event` is `push`; `fetch` books only pushes to the default branch, so these are failures on main, at most 200 per run record (`red_runs` counts runs by `exit_code`, never by failure rows). `caught_on_pr` is the same listing for runs whose `event` is `pull_request`: `failures` holds the rows (same keys as `failed_on_main`, so each carries its `evidence` link) and `count` is the number of distinct tests among them, so a test that fails in two Python versions or two runs counts once. A test that failed on a pull request and on main is in both lists. `by_kind` always has all four kinds (`unit`, `e2e`, `property`, `differential`), each with integers only: `tests` (this week's tests of that kind, from `tests-weekly.csv`), `total_ms` (their `total_ms` this week, the figure `slowest_tests` ranks by), `caught_on_pr` and `failed_on_main` (distinct tests of that kind with a failure row this week in a `pull_request` or a `push` run). The four kinds' `tests` and `total_ms` add up to the repo's weekly rows. Kinds come from `books/kinds.csv`; without it everything is `unit`. The kinds describe tests; they do not say what to propose.

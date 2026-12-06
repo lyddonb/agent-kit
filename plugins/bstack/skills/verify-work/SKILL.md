@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
+short: "Prove a change works on the real artifact: VERIFIED, NOT VERIFIED or INCONCLUSIVE; before saying done."
 ---
 
 # Verify work

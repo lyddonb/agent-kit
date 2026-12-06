@@ -1,0 +1,27 @@
+{
+  "week": "2026-11-23",
+  "repos": {
+    "alpha": {
+      "suite_ms": {
+        "median": 41200,
+        "p95": 58000
+      },
+      "lifecycle": {
+        "runs": 14,
+        "billed_ms": 9120000,
+        "job_ms": {
+          "p95": 612000
+        }
+      },
+      "over_threshold": false,
+      "flaky": []
+    }
+  },
+  "slowest_tests": [
+    {
+      "id": "tests.test_sync.SyncTest.test_big",
+      "mean_ms": 8484
+    }
+  ],
+  "suite_ms_change": -12
+}

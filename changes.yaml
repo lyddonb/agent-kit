@@ -9,18 +9,49 @@
 
 - date: 2026-12-06
   plugin: bstack
-  version: 0.70.3
+  version: 0.71.1
   changes:
-    - "beau-help lists cfo 0.8.0."
+    - "beau-help lists cfo 0.9.0."
 
 - date: 2026-12-06
   plugin: cfo
-  version: 0.8.0
+  version: 0.9.0
   changes:
     - "`books.py forecast --ranges` gives each tier with ten or more priced runs a P50 and a P90 per month, from 10,000 draws that resample the tier's past run costs at its runs-a-week rate. `--seed N` fixes the draws, so the same books give the same figures. A tier with fewer runs keeps its point figure and says how many it has."
     - "With an `api_equivalent_cap` in `budgets.yaml`, `--ranges` also prints the chance a month's API-equivalent total passes the cap. `books.py check` accepts the key when it has `usd`, `status`, `proposed_on` and `basis`, like `monthly_envelope`, and names the fix when it does not."
     - "`--ranges` prints one run's P90 for each tier, and estimate-run proposes a charter's `budget.usd` at it when the run is priced like the tier's past runs."
   try: "Run `books.py forecast <your books> --ranges` and read the `P50` and `P90` lines."
+
+- date: 2026-12-06
+  plugin: bstack
+  version: 0.71.0
+  changes:
+    - "`quality.py brief-check BRIEF` fails a weekly brief that has a number its embedded `summary.json` does not hold, or more than three proposals. The weekly-brief reference runs it in place of the hand audit it had."
+
+- date: 2026-12-06
+  plugin: cfo
+  version: 0.8.0
+  changes:
+    - "`books.py brief-check BRIEF` fails a CFO brief that has a number its pasted summary does not hold (with `--books`, also the ledger's cost columns and the latest earlier brief's summary), or more than five decisions. cfo-brief tells the agent to paste the summary and run it."
+    - "`books.py vercel --week MONDAY` prints that Pacific week's UTC start and end and the offset at each end, so the cfo-books skill no longer explains daylight saving time in prose."
+
+- date: 2026-12-06
+  plugin: architecture
+  version: 0.8.0
+  changes:
+    - "`arch.py brief-check BRIEF` fails an architecture brief that has a number its pasted `summary.json` does not hold. The weekly-brief reference runs it beside `check`."
+
+- date: 2026-12-06
+  plugin: cfo
+  version: 0.7.2
+  changes:
+    - "cfo-brief has a one-line `short:` that says what the weekly routine does, so beau-help's catalog can match it to a request."
+
+- date: 2026-12-06
+  plugin: bstack
+  version: 0.70.3
+  changes:
+    - "beau-help loads a catalog with one short line per skill (a skill's `short:` field, at most 160 characters, else its description's first sentence), so asking what the kit can do reads under a third of the text it did. Playbooks are listed by title and path; to pick one, beau-help reads beau-mode's playbook index. Each skill's SKILL.md keeps its full description."
 
 - date: 2026-12-06
   plugin: architecture

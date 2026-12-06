@@ -5,6 +5,7 @@ license: MIT
 metadata:
   author: lyddonb
   version: "0.4.1"
+short: "Close out work: what changed, what is proven, what's next and why, the release note; keeps a change record."
 ---
 
 # Debrief

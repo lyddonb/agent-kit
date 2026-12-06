@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack reflect @ ccb5507, plugin-cache rule from 246bc50 (MIT, Lauren Tan)"
+short: "Turn lessons from this session into approved edits to skills, playbooks or principles."
 ---
 
 # Reflect

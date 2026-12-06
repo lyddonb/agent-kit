@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack swarm @ 11713c6 (MIT, Lauren Tan)"
+short: "Fan out N parallel workers for one consolidated report: coverage, fuzzing, perf samples, races of attempts."
 ---
 
 # Swarm

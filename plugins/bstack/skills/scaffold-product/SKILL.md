@@ -2,6 +2,7 @@
 name: scaffold-product
 description: Set up a repo for product work with agents, either a new product or an existing repo that predates this workflow. Writes the vision, decision log, phase specs, roadmap and agent instructions, then creates its verification skill, and checks the result with check-product.py. Use for "start a new product", "scaffold this repo", "adopt this repo into beau-mode", or when beau-mode's Product phase playbook finds no docs/VISION.md.
 license: MIT
+short: "Set up or adopt a repo for product work: vision, phase specs, roadmap, agent instructions, verification skill."
 ---
 
 # Scaffold a product repo

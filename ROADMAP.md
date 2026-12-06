@@ -893,6 +893,7 @@ this repo arrive as their own entries.
 ### R71. Every number in a brief comes from the summary
 **What:** A `brief-check` in `quality.py`, `books.py` and `arch.py`: each number in a brief appears in the `summary --json` it embeds, and proposals are capped as the role's rules say. `books.py vercel --week MONDAY` computes the Pacific week's bounds and DST offset that a brief prompt now explains in prose. The books repos' agent files then point at the checks.
 **Where:** the three scripts, tests; the books repos' workflows call the check (their own PRs).
+**Status:** built in pull request 203 (bstack 0.71.0, cfo 0.8.0, architecture 0.8.0), draft until merged. The check is manual until the books repos call it in their own pull requests.
 **Depends on:** R62 (done).
 **Playbook:** Feature.
 **Done when:** the check fails on 7b9617f's parent, the brief before hand arithmetic was removed.
@@ -1214,7 +1215,10 @@ not run or failed, since the survey writes a row only on a change. Third of the 
 in 0.6.0: `liveness`, the quiet-job sensor, with a daily heartbeat row so a brief can tell a
 quiet week from a job that stopped. It is off by default; the books turn it on after their
 pinned kit commit moves. The fourth, `pins`, the dependency-pin sensor, is in 0.7.0, also off by
-default. Left: the books turn both on.
+default. 0.7.2 keeps a nested repo or worktree out of a project's pins and opens a pins risk
+only for an active project. The books turned both on 2026-12-06: the daily job was installed
+again with `--sensors`, and a run by hand with the same arguments pushed the first rows.
+All four sensors are built. Not yet seen: a run the schedule started under the new arguments.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
 **What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone

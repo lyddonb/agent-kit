@@ -6,6 +6,7 @@ metadata:
   author: lyddonb
   version: "0.1.0"
   upstream: "pstack unslop @ ccb5507 (MIT, Lauren Tan)"
+short: "Cut AI writing tells (filler, em dashes, inflated words) from prose, docs and PR text; \"de-AI this\"."
 ---
 
 # Unslop
