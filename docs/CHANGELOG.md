@@ -3,6 +3,11 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.69.9 (2026-12-03)
+
+- New `role.py ROLE --tool TOOL` in beau-mode prints which model a subagent role uses in your tool, from the project's `.agents/roles.yaml` then `~/.agents/roles.yaml`: one line per entry, or `inherit`. The roles paragraph that beau-mode and every skill with subagents carry shrinks to one command plus the judgment calls (a rejected model, a `cli:` reviewer, saying a review was not independent).
+- Try: `Run `python3 plugins/bstack/skills/beau-mode/scripts/role.py reviewers --tool claude-code`.`
+
 ## bstack 0.69.8 (2026-12-03)
 
 - The skill list in `docs/BSTACK-SKILLS.md` and the playbook table in `docs/BSTACK.md` are generated from the skill and playbook files, so `make check` fails when a skill or playbook is added without them. The list gains the seven skills it missed and the table the two playbooks it missed.
