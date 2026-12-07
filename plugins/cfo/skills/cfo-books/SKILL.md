@@ -167,7 +167,7 @@ Run `--dry-run` first. Standard library only; Python 3.10 or later, through uv.
 
 ## Check a brief
 
-`books.py brief-check BRIEF [--books BOOKS_DIR]` fails on a number not in the brief's embedded summary (with `--books`, also the ledger's cost columns and the latest earlier brief's summary) and on more than five decisions.
+`books.py brief-check BRIEF [--books BOOKS_DIR]` fails on a number not in the brief's embedded summary (also any pasted `forecast --json` block, a fenced block with `month`, `as_of` and `api_equivalent`; with `--books`, also the ledger's cost columns and the latest earlier brief's summary) and on more than five decisions. A forecast block never stands in for the summary.
 
 ## Book agent runs
 
