@@ -1,0 +1,4 @@
+# uv run --no-project --python 3.12 python -m unittest tests.test_brief_check
+Ran 29 tests in 7.452s
+
+OK

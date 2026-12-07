@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "goal": "The CFO's weekly brief can quote the forecast ranges (P50, P90, chance over the API-equivalent cap) and still pass brief-check, which P4.4b of the CFO books' phase 4 plan needs.",
+  "changed": [
+    "books.py brief-check also allows the numbers in a fenced block shaped like `forecast --json` (month, as_of, api_equivalent). The summary block is still required, and a forecast block alone is not a summary.",
+    "cfo-brief step 4 tells the weekly run to paste `forecast --ranges --json` when the template has the ranges line."
+  ],
+  "claims": [
+    {
+      "claim": "A brief quoting a pasted forecast's figures passes; without the block, or with a number in neither block, it fails; a forecast block alone is not a summary.",
+      "verdict": "VERIFIED",
+      "check": "tests.test_brief_check, test_a_cfo_brief_may_quote_a_pasted_forecast, with made-up figures",
+      "commit": "9961baa",
+      "record": ".changes/2026-12-06-brief-check-forecast/tests.txt",
+      "remaining": "Also run on a draft brief built from the owner's private books with summary and forecast --ranges pasted: trunk named the P50, the P90 and 10,000 as not in the summary, and this change printed ok. That evidence stays private."
+    }
+  ],
+  "next": [
+    {
+      "item": "P4.4b: the ranges line in the weekly brief template",
+      "source": "CFO books phase 4 plan P4.4b",
+      "why_now": "It needs this change to pass brief-check",
+      "impact": "The weekly brief shows each calibrated tier's P50 and P90 and the chance a month passes the cap"
+    }
+  ],
+  "release": {
+    "see": "changes.yaml cfo 0.9.1"
+  }
+}

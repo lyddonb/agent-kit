@@ -2799,14 +2799,23 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, 
     return 0
 
 
+BRIEF_FORECAST_SHAPE = frozenset({"month", "as_of", "api_equivalent"})
+
+
 def cmd_brief_check(args: argparse.Namespace) -> int:
     shapes = (frozenset({"month", "cash", "envelope"}),)
-    extra = None
+    try:
+        forecasts = brief_embedded_summary(Path(args.brief).read_text(encoding="utf-8"), (BRIEF_FORECAST_SHAPE,))
+    except (OSError, ValueError) as error:
+        print(f"books.py: {error}", file=sys.stderr)
+        return 2
+    extra: list[Any] | None = None if forecasts is None else [forecasts]
     if args.books:
         books = Path(args.books)
         try:
             with open(books / LEDGER, encoding="utf-8", newline="") as handle:
-                extra = [[row.get(column) or "" for column in ("billed_cost", "api_equivalent_cost")] for row in csv.DictReader(handle)]
+                extra = (extra or []) + [[row.get(column) or "" for column in ("billed_cost", "api_equivalent_cost")]
+                                         for row in csv.DictReader(handle)]
             earlier = sorted(p for p in (books / "briefs").glob("2*.md") if p.name < Path(args.brief).name)
             if earlier:
                 extra.append(brief_embedded_summary(earlier[-1].read_text(encoding="utf-8"), shapes))

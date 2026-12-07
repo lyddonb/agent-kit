@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.71.2 (2026-12-06)
+
+- beau-help lists cfo 0.9.1.
+
+## cfo 0.9.1 (2026-12-06)
+
+- `books.py brief-check` also accepts the numbers in a pasted `books.py forecast --json` block, so a weekly brief can quote the forecast's P50, P90 and chance over the cap. The summary block is still required, and a number in neither block still fails. cfo-brief tells the weekly run to paste the forecast JSON when the template asks for the ranges line.
+
 ## bstack 0.71.1 (2026-12-06)
 
 - beau-help lists cfo 0.9.0.

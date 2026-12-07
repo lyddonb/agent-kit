@@ -104,6 +104,26 @@ class BriefCheckTests(unittest.TestCase):
             alone = written(d, "c.md", 'cost 999.\n\n```json\n{"x": 999}\n```\n\n## Proposals\n')
             self.assertEqual(run("quality", "brief-check", alone)[0], 2, "a brief with no summary-shaped block embeds no summary")
 
+    def test_a_cfo_brief_may_quote_a_pasted_forecast(self):
+        summary = '{"month": "2026-02", "cash": {"total": "12.00"}, "envelope": null}'
+        forecast = ('{"month": "2026-02", "as_of": "2026-02-28", "cash": {}, "api_equivalent": {"tiers": [{"tier": 2,'
+                    ' "range": {"p50": "123.45", "p90": "234.56"}}], "ranges": {"draws": 10000, "seed": 0}}}')
+        line = "Cash $12.00. Tier 2: P50 $123.45, P90 $234.56 a month (10,000 draws, seed 0)."
+        with tempfile.TemporaryDirectory() as d:
+            both = written(d, "b.md", f"{line}\n\n## Decisions\n\nNone.\n\n```json\n{summary}\n```\n\n```json\n{forecast}\n```\n")
+            code, out, _ = run("books", "brief-check", both)
+            self.assertEqual(code, 0, f"the forecast block holds 123.45, 234.56 and 10,000: {out}")
+            without = written(d, "c.md", f"{line}\n\n## Decisions\n\nNone.\n\n```json\n{summary}\n```\n")
+            code, out, _ = run("books", "brief-check", without)
+            self.assertEqual(code, 1)
+            self.assertIn("123.45 is not in the summary", out, "without the forecast block its figures are not allowed")
+            wrong = written(d, "d.md", f"{line} Then 345.67.\n\n## Decisions\n\nNone.\n\n```json\n{summary}\n```\n\n```json\n{forecast}\n```\n")
+            code, out, _ = run("books", "brief-check", wrong)
+            self.assertEqual(code, 1)
+            self.assertIn("345.67 is not in the summary", out)
+            alone = written(d, "e.md", f"{line}\n\n## Decisions\n\nNone.\n\n```json\n{forecast}\n```\n")
+            self.assertEqual(run("books", "brief-check", alone)[0], 2, "a forecast block is not the summary")
+
     def test_a_unit_or_suffix_after_a_number_does_not_hide_it(self):
         self.assertEqual(numbers("cost $999k, 77ms, 5x, 12GB and $1.2k"), ["999", "77", "5", "12", "1.2"])
 
