@@ -89,6 +89,9 @@ exit 0
 """
 
 STUB_PMSET = "#!/bin/sh\necho 'System-wide power settings:'\necho \"Current System Capabilities are: $STUB_WAKE\"\n"
+STUB_SYSCTL = "#!/bin/sh\n[ \"$*\" = '-n kern.waketime' ] || exit 1\necho \"{ sec = $STUB_WOKE_AT, usec = 0 } Thu Jan  1 00:00:00 2026\"\n"
+FRESH_WAKE_S = 20
+HELD_WAKE_S = 3600
 
 # Stands in for the Python hook: logs every call, then runs the real Python. A flag file makes `check`
 # fail, or makes the survey leave a stray file in the clone.
@@ -148,7 +151,7 @@ class DailySurvey(unittest.TestCase):
         self.bin.mkdir()
         for name, text in (("gh", STUB_GH.replace("/usr/bin/env python3", sys.executable)), ("launchctl", STUB_LAUNCHCTL),
                            ("plutil", STUB_RECORDER), ("uv", STUB_RECORDER), ("osascript", STUB_RECORDER),
-                           ("pmset", STUB_PMSET), ("arch-python", STUB_PYTHON)):
+                           ("pmset", STUB_PMSET), ("sysctl", STUB_SYSCTL), ("arch-python", STUB_PYTHON)):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         self.gh_calls_file = self.tmp / "gh-calls.jsonl"
@@ -177,6 +180,7 @@ class DailySurvey(unittest.TestCase):
                     "ARCH_PYTHON": str(self.bin / "arch-python"), "REAL_PYTHON": sys.executable,
                     "ARCH_CLONE_URL": str(self.origin), "ARCH_NOW": THURSDAY, "ARCH_STATE_DIR": str(self.state_dir),
                     "ARCH_PMSET": str(self.bin / "pmset"), "STUB_WAKE": "CPU Graphics Audio Network",
+                    "ARCH_SYSCTL": str(self.bin / "sysctl"), "STUB_WOKE_AT": str(int(time.time()) - FRESH_WAKE_S),
                     "ARCH_JOB_PATH": f"{self.bin}:/usr/bin:/bin",
                     "STUB_GH_CALLS": str(self.gh_calls_file), "STUB_ARCH_CALLS": str(self.arch_calls_file),
                     "STUB_NOTES": str(self.notes), "STUB_PULLS": str(self.pulls), "STUB_PR_FAIL": str(self.pr_fail),
@@ -531,8 +535,8 @@ class DailySurvey(unittest.TestCase):
             self.assertIn(flag, survey[0])
         self.assertEqual(len([c for c in calls if " check " in c]), 1, calls)
 
-    def schedule(self, now: str, wake: str = "CPU Graphics Audio Network"):
-        self.env.update(ARCH_NOW=now, STUB_WAKE=wake)
+    def schedule(self, now: str, wake: str = "CPU Graphics Audio Network", awake_s: int = FRESH_WAKE_S):
+        self.env.update(ARCH_NOW=now, STUB_WAKE=wake, STUB_WOKE_AT=str(int(time.time()) - awake_s))
 
     def test_before_0500_the_scheduled_run_skips_without_a_word(self):
         self.add_job()
@@ -597,6 +601,68 @@ class DailySurvey(unittest.TestCase):
         self.assertFalse(self.stamp.exists())
         self.schedule(f"{SUNDAY}T08:00")
         self.assertEqual(self.state(self.run_job(scheduled=True)), "pushed", "the next hour with a display works")
+
+    def test_a_dark_wake_that_has_lasted_is_not_skipped(self):
+        self.add_job()
+        self.schedule(f"{SUNDAY}T07:00", wake="CPU Network", awake_s=HELD_WAKE_S)
+        r = self.run_job(scheduled=True)
+        self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), "awake for an hour with no display is not a brief wake")
+        self.assertEqual(self.stamp.read_text().strip(), SUNDAY)
+
+    def test_a_dark_wake_is_brief_until_it_has_lasted_fifteen_minutes(self):
+        self.no_projects()
+        for awake_s, state in ((0, "skipped"), (14 * 60, "skipped"), (16 * 60, "nothing-to-add")):
+            with self.subTest(awake_s=awake_s):
+                self.schedule(f"{SUNDAY}T07:00", wake="CPU Network", awake_s=awake_s)
+                self.assertEqual(self.state(self.run_job(scheduled=True)), state)
+
+    def test_a_wake_time_that_cannot_be_read_does_not_block_the_run(self):
+        self.no_projects()
+        unreadable = {"no sysctl": {"ARCH_SYSCTL": str(self.tmp / "no-sysctl")}, "never slept": {"STUB_WOKE_AT": "0"},
+                      "not a number": {"STUB_WOKE_AT": "soon"}}
+        for name, env in unreadable.items():
+            with self.subTest(name):
+                self.stamp.unlink(missing_ok=True)
+                self.schedule(f"{SUNDAY}T07:00", wake="CPU Network")
+                self.env.update(env)
+                self.assertEqual(self.state(self.run_job(scheduled=True)), "nothing-to-add")
+
+    def run_now(self, now: str) -> subprocess.CompletedProcess:
+        self.env["ARCH_NOW"] = now
+        return subprocess.run([BASH, str(SCRIPT), "--run-now"], env=self.env, capture_output=True, text=True)
+
+    def kickstarts(self) -> int:
+        return self.notes.read_text().count("launchctl kickstart ") if self.notes.exists() else 0
+
+    def test_run_now_starts_the_agent_when_the_scheduled_run_would_work(self):
+        r = self.run_now(f"{SUNDAY}T07:00")
+        self.assertEqual((r.returncode, self.kickstarts()), (0, 1), r.stdout + r.stderr)
+        self.assertIn("Started", r.stdout)
+
+    def test_run_now_says_so_when_today_is_already_done(self):
+        self.state_dir.mkdir()
+        self.stamp.write_text(SUNDAY + "\n")
+        r = self.run_now(f"{SUNDAY}T07:00")
+        self.assertEqual((r.returncode, self.kickstarts()), (0, 0), "nothing is started when the job would do nothing")
+        self.assertNotIn("Started", r.stdout)
+        self.assertIn(f"already done for {SUNDAY}", r.stdout)
+        self.assertIn(str(self.stamp), r.stdout, "it names the file that holds the day back")
+        self.stamp.unlink()
+        again = self.run_now(f"{SUNDAY}T07:00")
+        self.assertEqual(self.kickstarts(), 1, "with the stamp gone, as the message says, it starts")
+        self.assertIn("Started", again.stdout)
+
+    def test_run_now_says_so_before_0500(self):
+        r = self.run_now(f"{SUNDAY}T04:59")
+        self.assertEqual((r.returncode, self.kickstarts()), (0, 0))
+        self.assertNotIn("Started", r.stdout)
+        self.assertIn("before 05:00", r.stdout)
+
+    def test_run_now_starts_the_agent_the_day_after_a_done_day(self):
+        self.state_dir.mkdir()
+        self.stamp.write_text("2026-11-28\n")
+        r = self.run_now(f"{SUNDAY}T07:00")
+        self.assertEqual((r.returncode, self.kickstarts()), (0, 1), r.stdout + r.stderr)
 
     def test_a_plain_run_never_writes_the_stamp(self):
         self.add_job()
