@@ -614,6 +614,27 @@ def report(job: Job, state: str, description: str, log: Optional[Path]) -> None:
             "description": description, "log": str(log or "")})
 
 
+def fetch_head(job: Job) -> bool:
+    """Fetch the job's head and its base into the checkout. False when the ref has moved on from
+    the job's sha."""
+    git(job.repo.checkout, "fetch", "--quiet", "--no-tags", "origin",
+        f"+{job.ref}:refs/local-ci/head",
+        f"+refs/heads/{job.base}:refs/remotes/origin/{job.base}")
+    return git(job.repo.checkout, "rev-parse", "refs/local-ci/head") == job.sha
+
+
+def take_same_files_verdict(job: Job) -> bool:
+    """Post `success` on a fetched branch head whose files already passed as another commit.
+    False, with nothing posted, for a PR head and for a head with no such pass."""
+    earlier = None if job.pr is not None else passed_with_same_tree(job)
+    if earlier is None:
+        return False
+    how = "" if earlier.coverage is Coverage.FULL else " in a partial run scripts/ci calls safe to reuse"
+    report(job, "success", f"same files as {earlier.sha[:7]}, which passed on {host_name()}{how}; not run again", None)
+    print(f"{job.label}: same files as {earlier.sha[:7]}, which passed{how}; not run again")
+    return True
+
+
 def run_job(job: Job, timeout: int, force: bool = False) -> str:
     """Run one job and post its result. Returns the final state, with the reason in brackets when
     the head got no verdict: a run stopped at the time limit leaves `pending` for a later tick,
@@ -630,21 +651,13 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
     started_at = utc_stamp()
     scratch = scratch_dir(job.repo, job.sha)
     code: Optional[int] = None
-    git(job.repo.checkout, "fetch", "--quiet", "--no-tags", "origin",
-        f"+{job.ref}:refs/local-ci/head",
-        f"+refs/heads/{job.base}:refs/remotes/origin/{job.base}")
-    fetched = git(job.repo.checkout, "rev-parse", "refs/local-ci/head")
-    if fetched != job.sha:
+    if not fetch_head(job):
         return "superseded"
     if not force and job.pr is not None and conflicts(job):
         description = f"not run: conflicts with {job.base}; rebase and the new head runs"
         report(job, "error", description, None)
         return f"error ({description})"
-    earlier = None if force or job.pr is not None else passed_with_same_tree(job)
-    if earlier is not None:
-        how = "" if earlier.coverage is Coverage.FULL else " in a partial run scripts/ci calls safe to reuse"
-        report(job, "success", f"same files as {earlier.sha[:7]}, which passed on {host_name()}{how}; not run again", None)
-        print(f"{job.label}: same files as {earlier.sha[:7]}, which passed{how}; not run again")
+    if not force and take_same_files_verdict(job):
         return "success"
     post_status(job, "pending", f"running on {host_name()}")
     state, description = "error", ""
@@ -745,13 +758,33 @@ def slot(explicit: bool):
         yield True
 
 
+def settle_same_files(jobs: List[Job], timeout: int, examined: set, settled: set) -> None:
+    """Give each branch head whose files already passed its verdict now: it needs no run, so it
+    does not wait for the runs ahead of it. Each head is tried once a tick. One that gets no
+    verdict here, or cannot be checked, is left for its turn."""
+    for job in jobs:
+        key = (job.repo.github, job.sha)
+        if job.pr is not None or key in examined or key in settled:
+            continue
+        settled.add(key)
+        try:
+            if needs_run(job, timeout) and fetch_head(job) and take_same_files_verdict(job):
+                examined.add(key)
+        except (GhError, RuntimeError) as e:
+            print(f"{job.label}: not checked for a pass of the same files, left for its turn: {e}",
+                  file=sys.stderr)
+
+
 def next_job(repos: List[Repo], timeout: int, unreadable: set, examined: set,
-             started: dict) -> "tuple[Optional[Job], int]":
+             started: dict, settled: set) -> "tuple[Optional[Job], int]":
     """The first job in the queue that needs a run and this tick has not looked at, and how many
-    jobs could not be read on the way. `started` counts the runs this tick gave each PR: a PR
-    with fewer goes first, so one whose head keeps moving cannot keep the slot from the others."""
+    jobs could not be read on the way. Branch heads that need no run get their verdict first.
+    `started` counts the runs this tick gave each PR: a PR with fewer goes first, so one whose
+    head keeps moving cannot keep the slot from the others."""
     bad = 0
-    for job in turn(queue(repos, unreadable), started):
+    jobs = queue(repos, unreadable)
+    settle_same_files(jobs, timeout, examined, settled)
+    for job in turn(jobs, started):
         key = (job.repo.github, job.sha)
         if key in examined:
             continue
@@ -770,13 +803,14 @@ def cmd_tick(repos: List[Repo], timeout: int) -> int:
     unreadable: set = set()
     examined: set = set()
     started: dict = {}
+    settled: set = set()
     while True:
         with slot(explicit=False) as mine:
             if not mine:
                 print("another local-ci run holds the slot or is waiting for it; "
                       + (f"stopping after {ran} job{'s' * (ran != 1)}, the next tick goes on" if ran else "skipping"))
                 break
-            job, unread = next_job(repos, timeout, unreadable, examined, started)
+            job, unread = next_job(repos, timeout, unreadable, examined, started, settled)
             bad += unread
             if job is None:
                 for repo in repos:
