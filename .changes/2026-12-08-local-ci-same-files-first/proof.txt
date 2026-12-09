@@ -1,0 +1,55 @@
+The two order tests against the code before the change (python3 -m unittest, system python 3.9):
+
+ERROR: test_the_reused_verdict_is_posted_before_a_waiting_pr_runs (tests.test_local_ci.SameFilesTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tests/test_local_ci.py", line 792, in test_the_reused_verdict_is_posted_before_a_waiting_pr_runs
+    return subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+======================================================================
+FAIL: test_a_default_branch_head_whose_files_passed_is_settled_before_another_repos_pr_runs (tests.test_local_ci.QueueTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tests/test_local_ci.py", line 505, in test_a_default_branch_head_whose_files_passed_is_settled_before_anothe
+    self.assertEqual(order[:2], [(merged, "success"), (lib_pr, "pending")],
+AssertionError: Lists differ: [('9fa05cf2b424dfdc52897f9ade2f63924aaa2295'[65 chars]ss')] != [('ddc00e815c92ca099acaa722b42aa8218e339603'[65 chars]ng')]
+First differing element 0:
+('9fa05cf2b424dfdc52897f9ade2f63924aaa2295', 'pending')
+('ddc00e815c92ca099acaa722b42aa8218e339603', 'success')
++ [('ddc00e815c92ca099acaa722b42aa8218e339603', 'success'),
+- [('9fa05cf2b424dfdc52897f9ade2f63924aaa2295', 'pending'),
+? ^                                                       ^
++  ('9fa05cf2b424dfdc52897f9ade2f63924aaa2295', 'pending')]
+? ^                                                       ^
+-  ('9fa05cf2b424dfdc52897f9ade2f63924aaa2295', 'success')] : a verdict that needs no run does not wait behind a run in another repo
+----------------------------------------------------------------------
+Ran 4 tests in 49.387s
+FAILED (failures=1, errors=1)
+FAIL: test_the_reused_verdict_is_posted_before_a_waiting_pr_runs (tests.test_local_ci.SameFilesTest)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tests/test_local_ci.py", line 796, in test_the_reused_verdict_is_posted_before_a_waiting_pr_runs
+    self.assertEqual(order, [(merged, "success"), (waiting, "pending"), (waiting, "success")],
+AssertionError: Lists differ: [('0dc9038fb1ff94be39d2e4f3c17ce068438bb531'[122 chars]ss')] != [('ca1235125cb07eebccecf0fbd0487507252ce898'[122 chars]ss')]
+First differing element 0:
+('0dc9038fb1ff94be39d2e4f3c17ce068438bb531', 'pending')
+('ca1235125cb07eebccecf0fbd0487507252ce898', 'success')
+----------------------------------------------------------------------
+Ran 1 test in 15.755s
+FAILED (failures=1)
+
+(The ERROR above was the test's own fixture, fixed before the second run shown after it.)
+
+After the change:
+python3 -m unittest tests.test_local_ci  ->  Ran 73 tests in 248.270s, OK (at 26ce2b1)
+python3 -m unittest tests.test_local_ci.SameFilesTest tests.test_local_ci.QueueTest tests.test_local_ci_replay  ->  Ran 44 tests, OK (at f1dcd3b)
+
+replay.py sample day, v3 (default branch first), v4 (PR heads first, reuse at the head's turn), current:
+108 arrivals, 83 with a verdict under every scheduler shown; commit to verdict for those, in minutes, median / p90 / max
+scheduler                                    all          PR heads    default branch   ran stopped reused never ran
+v3                             5.4 / 23.7 / 137.2 7.6 / 32.2 / 137.2 1.4 / 10.1 / 14.5  373m       2     16        12
+v4                             5.7 / 19.1 / 74.8 7.4 / 20.4 / 74.8 1.8 / 11.4 / 61.9  323m       4     16        17
+current                        3.7 / 19.5 / 80.8 7.3 / 20.6 / 80.8 1.4 / 12.2 / 60.9  314m       3     20        16
+
+Each row is the middle of five tick phases, picked per scheduler, so the PR columns of v4 and current
+come from different phases. Phase by phase every run starts and ends at the same time under both:
+tests/test_local_ci_replay.py test_settling_same_files_first_moves_no_pr_and_no_run_on_the_sample_day.
