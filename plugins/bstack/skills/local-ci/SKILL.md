@@ -4,7 +4,7 @@ description: Run a repo's CI on this machine instead of GitHub-hosted runners an
 license: MIT
 metadata:
   author: lyddonb
-  version: "0.4.0"
+  version: "0.4.1"
 short: "Run a repo's CI on this machine and post the local-ci commit status; when Actions can't start or minutes run out."
 ---
 
@@ -67,7 +67,8 @@ One job runs at a time on the machine. A tick reads the queue from GitHub again 
 1. Open PR heads, the oldest PR first (lowest number), repo by repo in `--repo` order. A PR keeps its place when it is rebased, and no PR waits behind every PR opened after it. To run one PR now, use `run --pr N`: it goes next, whatever its number.
 2. The default branch head of every watched repo, in `--repo` order, once no PR head waits. Someone waits on a PR's verdict.
 
-- **A default branch head waits for every PR in line.** That includes a head whose files already passed: its `success` is posted with no run, but only when its turn comes. A merge with new files is checked later than it used to be, and a head that is replaced by the next merge before its turn gets no verdict of its own: the newer head's run covers its files. To give a branch head its verdict now, use `run --branch NAME`.
+- **A default branch head that needs a run waits for every PR in line.** A merge with new files is checked later than it used to be, and a head that is replaced by the next merge before its turn gets no verdict of its own: the newer head's run covers its files. To give a branch head its verdict now, use `run --branch NAME`.
+- **A default branch head whose files already passed does not wait for the PRs.** Before each job the tick gives every such head its `success` (see below), since that takes no run. It still waits for the job in progress: one tick does one thing at a time, and launchd starts no second tick while one runs. So the wait is at most one run, up to the time limit, not the whole line. A head that cannot be checked then (the fetch failed, GitHub did not answer) is left for its turn after the PRs, and the tick says so.
 - **No run is stopped to let another in.** A PR that arrives while a default branch head runs goes next, after that run.
 
 - **A PR head that conflicts with its base is not run.** After the fetch, local_ci.py tries the merge with `git merge-tree` (git 2.38 or newer), not GitHub's `mergeable`, which is unknown for minutes after a push. A conflicted head gets the `error` status `not run: conflicts with <base>; rebase and the new head runs` and no run. That head is not looked at again; the rebased head runs. If git cannot try the merge, the head runs and a line says why.
@@ -109,7 +110,7 @@ python3 <this skill's folder>/scripts/replay.py replay day.json
 python3 <this skill's folder>/scripts/replay.py replay day.json --scheduler current --scheduler current+interval=60 --scheduler current+run_time_pct=50
 ```
 
-- `v1`, `v2` and `v3` are the queues of earlier versions (`v3` ran default branch heads before PR heads) and `current` is this version, using `local_ci.py`'s own ordering function. `+key=value` changes one thing: `interval`, `reuse_trees`, `workers`, `per_repo`, `run_time_pct`.
+- `v1` to `v4` are the queues of earlier versions (`v3` ran default branch heads before PR heads; `v4` ran PR heads first and gave a default branch head whose files had passed its verdict only at its turn) and `current` is this version, using `local_ci.py`'s own ordering function. `+key=value` changes one thing: `interval`, `reuse_trees`, `workers`, `per_repo`, `run_time_pct`.
 - Read the run time first. If `scripts/ci` takes far longer under the agent than when you run it yourself, the agent's priority or other load on the machine is the limit, and no queue order fixes that.
 - More than one run at once helps only when two runs together finish sooner than one after the other. A test suite that already uses every core does not. Time two at once on the machine and pass the result as `--pair-rate` before you believe a `workers=2` row.
 - The replay leaves out commits that were replaced before they ran, and treats a `run` typed by hand as if the tick had found the commit, so its `v1` row comes out shorter than the day really was. Compare rows with each other, not with the clock.

@@ -3,6 +3,13 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.72.0 (2026-12-08)
+
+- local-ci gives a default branch head whose files already passed its `success` before the next run starts, not after every waiting pull request. A merge commit with the files of a pull request head that passed is green within one run of the merge, so work that starts from it finds a base that passed.
+- A default branch head that needs a run still waits for every pull request in line. If the early check cannot be made (a fetch fails, GitHub does not answer), the head is left for its turn and the tick goes on with the pull requests.
+- `replay.py` has a `v4` scheduler, the queue as it was before this version, to compare with `current`.
+- Try: `Run `python3 <local-ci skill folder>/scripts/replay.py sample > day.json`, then `python3 <local-ci skill folder>/scripts/replay.py replay day.json --scheduler v4 --scheduler current` and compare the default branch columns.`
+
 ## bstack 0.71.2 (2026-12-06)
 
 - beau-help lists cfo 0.9.1.
