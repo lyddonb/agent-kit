@@ -40,8 +40,8 @@ FAILED (failures=1)
 (The ERROR above was the test's own fixture, fixed before the second run shown after it.)
 
 After the change:
-python3 -m unittest tests.test_local_ci  ->  Ran 73 tests in 248.270s, OK (at 26ce2b1)
-python3 -m unittest tests.test_local_ci.SameFilesTest tests.test_local_ci.QueueTest tests.test_local_ci_replay  ->  Ran 44 tests, OK (at f1dcd3b)
+python3 -m unittest tests.test_local_ci  ->  Ran 73 tests in 248.270s, OK (at c62e752)
+python3 -m unittest tests.test_local_ci.SameFilesTest tests.test_local_ci.QueueTest tests.test_local_ci_replay  ->  Ran 44 tests, OK (at 60e4f71)
 
 replay.py sample day, v3 (default branch first), v4 (PR heads first, reuse at the head's turn), current:
 108 arrivals, 83 with a verdict under every scheduler shown; commit to verdict for those, in minutes, median / p90 / max
