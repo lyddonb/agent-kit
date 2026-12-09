@@ -797,6 +797,19 @@ class SameFilesTest(Harness):
                          "the merge commit needs no run, so its verdict does not wait for the PR's run")
         self.assertNotIn(merged, self.started())
 
+    def test_a_default_branch_head_that_has_its_own_verdict_keeps_it(self):
+        pr = self.add_pr(3, "echo ok")
+        self.run_ci("tick")
+        merged = self.land(pr)
+        st = self.read_state()
+        st["statuses"][merged] = [{"state": "failure", "context": "local-ci", "description": "exit 1",
+                                   "updated_at": "2000-01-01T00:00:00Z"}]
+        self.write_state(st)
+        p = self.run_ci("tick")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([s["state"] for s in self.read_state()["statuses"][merged]], ["failure"],
+                         "a pass of the same files elsewhere does not replace this commit's own verdict")
+
     def test_a_default_branch_head_that_needs_a_run_still_waits_for_the_pr(self):
         pr = self.add_pr(5, 'echo "docs tests only" > "$LOCAL_CI_PARTIAL"; echo ok')
         self.run_ci("tick")

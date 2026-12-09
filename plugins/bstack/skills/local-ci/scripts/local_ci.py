@@ -770,8 +770,8 @@ def settle_same_files(jobs: List[Job], timeout: int, examined: set, settled: set
         try:
             if needs_run(job, timeout) and fetch_head(job) and take_same_files_verdict(job):
                 examined.add(key)
-        except (GhError, RuntimeError) as e:
-            print(f"{job.label}: not checked for a pass of the same files, left for its turn: {e}",
+        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            print(f"{job.label}: not checked for a pass of the same files, left for its turn: {e!r}",
                   file=sys.stderr)
 
 

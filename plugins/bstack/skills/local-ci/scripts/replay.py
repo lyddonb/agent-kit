@@ -181,6 +181,8 @@ def simulate(arrivals: List[Arrival], s: Scheduler, repos: List[str], pair_rate:
         started[(a.repo, a.pr)] = started.get((a.repo, a.pr), 0) + 1
 
     def settle() -> None:
+        """local_ci.py tries a head once a tick. This tries it whenever the slot is free, so a
+        head whose files pass later in the same tick is settled a little sooner here."""
         for head in list(heads.values()):
             a = head.arrival
             if a.pr is None and wants(head) and (a.repo, a.tree) in passed:
