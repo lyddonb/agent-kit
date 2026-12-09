@@ -16,3 +16,6 @@ PASS: all of them
 The whole of tests/test_arch_daily_survey.py on the fix: one failure, the usage test, which replaced a
 sentence the fix reworded. It was pointed at the new sentence and passes in the run above. The full
 suite runs in CI.
+
+A later commit made each unreadable-wake-time case set the sysctl hook itself (two had inherited the
+missing one). PASS: the same tests on that commit.

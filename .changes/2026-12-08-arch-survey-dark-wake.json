@@ -18,10 +18,10 @@
       "remaining": "No scheduled start has yet happened during a real held dark wake with the fix installed."
     },
     {
-      "claim": "A wake time that cannot be read (no sysctl, a zero, not a number) does not block the run.",
+      "claim": "A wake time that cannot be read (no sysctl, not a number) does not block the run, and a zero reads as a very old wake.",
       "verdict": "VERIFIED",
-      "check": "the new test failed before the fix and passes after",
-      "commit": "c43108d",
+      "check": "the test failed before the fix and passes after; a later commit made each case reach the fake sysctl, and it passes there",
+      "commit": "50bcaa3",
       "record": ".changes/2026-12-08-arch-survey-dark-wake/tests.txt",
       "remaining": ""
     },
