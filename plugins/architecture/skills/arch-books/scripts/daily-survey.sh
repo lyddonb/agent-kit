@@ -293,7 +293,7 @@ brief_dark_wake() {
   caps=$("${ARCH_PMSET:-/usr/bin/pmset}" -g systemstate 2>/dev/null | sed -n 's/^.*Current System Capabilities are: *//p' | head -n 1) || caps=""
   case " $caps " in "  "|*" Graphics "*) return 1 ;; esac
   woke=$("${ARCH_SYSCTL:-/usr/sbin/sysctl}" -n kern.waketime 2>/dev/null | sed -n 's/^{ sec = \([0-9][0-9]*\),.*$/\1/p' | head -n 1) || woke=""
-  [ -n "$woke" ] && [ "$woke" -gt 0 ] || return 1
+  [ -n "$woke" ] || return 1
   [ $(($(date +%s) - woke)) -lt "$DARK_WAKE_HELD_S" ]
 }
 

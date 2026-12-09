@@ -624,7 +624,7 @@ class DailySurvey(unittest.TestCase):
             with self.subTest(name):
                 self.stamp.unlink(missing_ok=True)
                 self.schedule(f"{SUNDAY}T07:00", wake="CPU Network")
-                self.env.update(env)
+                self.env.update({"ARCH_SYSCTL": str(self.bin / "sysctl"), **env})
                 self.assertEqual(self.state(self.run_job(scheduled=True)), "nothing-to-add")
 
     def run_now(self, now: str) -> subprocess.CompletedProcess:
