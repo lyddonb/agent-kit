@@ -19,7 +19,7 @@ legal choices, and judgment calls. **🚧 BLOCKER** items block other work (list
 | H11 | Review and merge the verification and planning branch | **Done** |
 | H12 | Create a verification skill in one real app | Steps 1 and 2 **done** (R27); steps 3 and 4 to do |
 | H13 | Protect workflow files and checker pins | Fix A **done**, step 1 **done**; steps 2 to 7 are yours |
-| H14 | Allow bstack to ship R32's hooks | Yes, and R32 shipped in observe; step 3 (enforce or not, after the observe week) to do |
+| H14 | Allow bstack to ship R32's hooks | Yes, and R32 shipped in observe; step 3: `stop-checks` enforced 2026-12-08, `commit-gate` stays in observe and its decision is open |
 | H15 | Allow a weekly job to read local transcripts for skill use | **Done** (yes) |
 | H16 | Decide where the change record check enforces | **Done**: all four repos enforce |
 | H17 | Decide whether a judge model may score the context-loading evals | **Done**: R42 and R43 only, judged by `cli:cursor-agent:gpt-5.6-sol-high` through R11 |
@@ -193,7 +193,7 @@ approve a workflow change is yours.
    `main`'s copy, so a broken one also blocks the pull request that fixes it. Remove that check
    from the ruleset, merge the fix, and add the check back.
 
-### H14. Allow bstack to ship R32's hooks — step 3 open
+### H14. Allow bstack to ship R32's hooks — step 3 open for commit-gate
 **Answer (2026-11-27):** Yes. Beau's words: "Yes. bstack may ship R32's Stop hook and commit
 gate". Every gate still starts in `observe` (R32's own rule).
 **Why a human:** A hook runs code on every matching event in every session. Turning that on is
@@ -219,6 +219,18 @@ request: its hooks run once it merges and the plugin updates.
    commits, and most of those followed a test run.
 **Status (2026-11-27):** steps 1 and 2 done: Beau merged agent-kit 139 and 145 and agentfiles 42.
 Step 3 waits for the observe week, which starts when this machine's Claude Code runs bstack 0.58.0.
+**Status (2026-12-08):** step 3 is done for `stop-checks` and open for `commit-gate`. Beau read the
+observe week's review on 2026-12-08, set `stop-checks: enforce` in agentfiles' `profiles/beau.yaml`
+and ran `agentfiles sync`. The Stop hook logged no failing check in the week.
+`commit-gate` stays in observe. The review found three things to settle before it can be enforced:
+- Replayed over the week's transcripts, the rule fired on most commits. Many were ledger, change
+  record or docs commits with nothing to verify, and many others followed a passing test run or a
+  verification script run directly.
+- The would-block log lost every commit whose command spans lines (a heredoc message):
+  `ledger append` takes one-line evidence and the hook passes the command as it was typed. The
+  week's count is low for that reason, so a second observe week needs this fixed first.
+- The entry's `repo` is the session folder's name, a worktree's name included, and not the repo
+  the commit landed in when the command changes folder.
 **Unblocked:** R32, done in run `2026-11-27-r32-hook-gates`.
 
 ### H15. Allow a weekly job to read local transcripts for skill use — Done
