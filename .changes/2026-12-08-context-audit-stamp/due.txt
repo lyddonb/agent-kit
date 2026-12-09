@@ -1,0 +1,7 @@
+$ context_audit.py due agent-kit  (on origin/main)
+due	agent-kit	no .agents/context-audit.json
+exit 1
+
+$ context_audit.py due agent-kit  (at 1bb767a)
+ok	agent-kit	audited 2026-12-08
+exit 0
