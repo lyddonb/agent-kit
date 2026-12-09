@@ -1100,7 +1100,7 @@ class DailySurvey(unittest.TestCase):
     def test_usage_does_not_depend_on_the_wording_of_a_later_comment(self):
         copy = self.tmp / "copy"
         copy.mkdir()
-        text = SCRIPT.read_text().replace("drop, and the next hour tries again", "drop; the following hour tries again")
+        text = SCRIPT.read_text().replace("mid-run, and the next hour tries again", "mid-run; the following hour tries again")
         self.assertNotEqual(text, SCRIPT.read_text())
         (copy / "daily-survey.sh").write_text(text)
         r = subprocess.run([BASH, str(copy / "daily-survey.sh")], env=self.env, capture_output=True, text=True)

@@ -3,6 +3,15 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.71.3 (2026-12-08)
+
+- beau-help lists architecture 0.8.1, whose daily survey job runs during a dark wake that has lasted.
+
+## architecture 0.8.1 (2026-12-08)
+
+- The daily survey job runs during a dark wake that has lasted. A Mac that wakes from sleep with no display can stay up for hours, held by background work, and it reports the same capabilities as one that wakes for a few seconds. The job skipped both, so a Mac that stayed in a long dark wake skipped whole days. It now skips only a dark wake less than 15 minutes old, read from `sysctl kern.waketime`, and logs `skipped (brief dark wake; trying again next hour)`.
+- `daily-survey.sh --run-now` says when the scheduled job would do nothing, because today's run is already done or it is before 05:00, and starts nothing. It used to print `Started` either way. To run again on a done day, delete the stamp file the message names.
+
 ## bstack 0.71.2 (2026-12-06)
 
 - beau-help lists cfo 0.9.1.

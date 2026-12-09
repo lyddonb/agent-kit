@@ -23,7 +23,7 @@
 
 - `principles`: Named engineering principles (prove it works, fix root causes, subtract before you add, build the lever, and 20 more) that steer how an agent designs, builds and verifies.
 
-## bstack 0.71.2
+## bstack 0.71.3
 
 - `architect`: Design before code: sketch two structurally different shapes, pick one; for /architect and "design this".
 - `arena`: Run N candidates at one task, score them with a judge on another model, graft the best; "arena this".
@@ -81,7 +81,7 @@
 - `estimate-run`: Estimate what an agent run, a charter or a whole project will cost before it starts, in both cash and API-equivalent terms, with a typical and a high figure based on past runs where the books have them.
 - `spend-snapshot`: Answer "what am I spending" on AI, cloud and developer tools, by provider and by project, with month-to-date spend against the budget, renewals coming up, and anything unknown.
 
-## architecture 0.8.0
+## architecture 0.8.1
 
 - `arch-books`: Check, summarize and survey the Head of Architecture's private risk register, the append-only list of risks to your systems' stability.
 

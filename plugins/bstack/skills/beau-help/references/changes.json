@@ -1,6 +1,25 @@
 {
   "entries": [
     {
+      "id": "bstack@0.71.3",
+      "date": "2026-12-08",
+      "plugin": "bstack",
+      "version": "0.71.3",
+      "changes": [
+        "beau-help lists architecture 0.8.1, whose daily survey job runs during a dark wake that has lasted."
+      ]
+    },
+    {
+      "id": "architecture@0.8.1",
+      "date": "2026-12-08",
+      "plugin": "architecture",
+      "version": "0.8.1",
+      "changes": [
+        "The daily survey job runs during a dark wake that has lasted. A Mac that wakes from sleep with no display can stay up for hours, held by background work, and it reports the same capabilities as one that wakes for a few seconds. The job skipped both, so a Mac that stayed in a long dark wake skipped whole days. It now skips only a dark wake less than 15 minutes old, read from `sysctl kern.waketime`, and logs `skipped (brief dark wake; trying again next hour)`.",
+        "`daily-survey.sh --run-now` says when the scheduled job would do nothing, because today's run is already done or it is before 05:00, and starts nothing. It used to print `Started` either way. To run again on a done day, delete the stamp file the message names."
+      ]
+    },
+    {
       "id": "bstack@0.71.2",
       "date": "2026-12-06",
       "plugin": "bstack",
