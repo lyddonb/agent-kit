@@ -902,6 +902,7 @@ this repo arrive as their own entries.
 ### R72. Ablate what the audit left
 **What:** Run the context-audit skill's ablation over the whole stack: everything installed, domain-only, minimal root. Two tasks from R43's set, three replicates per condition, each condition in its own config folder, a leak audit on transcripts, a blind judge on another model family, and `context_audit.py decide` on a rule committed before the runs. Delete what it drops; a cut to the always-on load goes through agentfiles profiles.
 **Where:** `plugins/bstack/**` and agentfiles profiles, by verdict.
+**Status:** Done 2026-12-08. `decide` said drop the full stack (A median 10 vs B 10) and keep domain-only over minimal (B 10 vs C 7), outside R43's noise band of about 0.4. Beau kept A: no A replicate invoked beau-mode or any skill under the visible 0.90 USD per-run cap, so the verdict did not test beau-mode in use. A rerun with a hidden cap is a separate follow-up.
 **Depends on:** R64 to R71 merged or declined, so it tests the text that is left.
 **Playbook:** Eval.
 **Done when:** `decide`'s output and every replicate's score are in the PR, with R43's noise band beside each verdict.
