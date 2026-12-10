@@ -23,7 +23,7 @@
 
 - `principles`: Named engineering principles (prove it works, fix root causes, subtract before you add, build the lever, and 20 more) that steer how an agent designs, builds and verifies.
 
-## bstack 0.72.0
+## bstack 0.73.0
 
 - `architect`: Design before code: sketch two structurally different shapes, pick one; for /architect and "design this".
 - `arena`: Run N candidates at one task, score them with a judge on another model, graft the best; "arena this".

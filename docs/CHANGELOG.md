@@ -3,6 +3,13 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.73.0 (2026-12-09)
+
+- local-ci no longer retries a run that was stopped at the time limit while the machine is still busy. The head runs again once the five-minute load average is at or under 8 for each core, or two hours after the stop, so one long busy spell does not stop the same commit twice and turn it red.
+- Only the retry waits: a head that was not stopped, a new push, and a `run` typed by hand all run whatever the load. A held head gets no new status, and the tick prints why it is held.
+- The `stopped for time` status now gives the five-minute load (it was the one-minute load) and says when the head runs again.
+- Try: `After a `stopped for time` status, run `python3 <local-ci skill folder>/scripts/local_ci.py tick --repo OWNER/NAME=CHECKOUT` by hand on a busy machine and read the `held:` line.`
+
 ## bstack 0.72.0 (2026-12-09)
 
 - local-ci gives a default branch head whose files already passed its `success` before the next run starts, not after every waiting pull request. A merge commit with the files of a pull request head that passed is green within one run of the merge, so work that starts from it finds a base that passed.
