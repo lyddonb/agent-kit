@@ -823,8 +823,9 @@ class TimeLimitTest(Harness):
     def test_a_run_that_died_is_run_again_whatever_the_load(self):
         sha = self.add_pr(15, "echo ok")
         st = self.read_state()
+        half_an_hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1800))
         st["statuses"][sha] = [{"state": "pending", "context": "local-ci", "description": "running on testhost",
-                                "updated_at": "2000-01-01T00:00:00Z"}]
+                                "updated_at": half_an_hour_ago}]
         self.write_state(st)
         self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
         self.run_ci("tick", "--timeout", "120")
