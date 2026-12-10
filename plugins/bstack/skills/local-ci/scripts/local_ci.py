@@ -114,6 +114,8 @@ DESCRIPTION_LIMIT = 140
 DEFAULT_INTERVAL = 120
 TIME_LIMIT_RUNS = 2
 STOPPED_FOR_TIME = "stopped for time"
+RETRY_LOAD_PER_CORE = 8.0
+RETRY_HOLD_LIMIT = 2 * 3600
 PRIORITIES = {"standard": {"ProcessType": "Standard"},
               "background": {"ProcessType": "Background", "LowPriorityIO": True}}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -271,6 +273,11 @@ def stops_for_time(job: Job) -> int:
     return count
 
 
+def status_age(status: dict) -> float:
+    posted = dt.datetime.fromisoformat(status["updated_at"].replace("Z", "+00:00"))
+    return (dt.datetime.now(dt.timezone.utc) - posted).total_seconds()
+
+
 def needs_run(job: Job, timeout: int) -> bool:
     latest = latest_status(job)
     if latest is None:
@@ -279,9 +286,31 @@ def needs_run(job: Job, timeout: int) -> bool:
         return False
     if stopped_for_time(latest):
         return True
-    started = dt.datetime.fromisoformat(latest["updated_at"].replace("Z", "+00:00"))
-    age = (dt.datetime.now(dt.timezone.utc) - started).total_seconds()
-    return age > timeout + 300
+    return status_age(latest) > timeout + 300
+
+
+def load_per_core() -> Optional[float]:
+    """The machine's five-minute load average for each core, or None when it cannot be read."""
+    try:
+        pinned = os.environ.get("LOCAL_CI_LOAD_PER_CORE")
+        return float(pinned) if pinned is not None else os.getloadavg()[1] / (os.cpu_count() or 1)
+    except (OSError, ValueError):
+        return None
+
+
+def retry_held(job: Job) -> Optional[str]:
+    """Why a tick does not yet run a head again that was stopped at the time limit: the machine
+    is still too busy, so the run would use the slot for the whole limit and be stopped again.
+    None once the load is down, once the stop is RETRY_HOLD_LIMIT old, when the load cannot be
+    read, and for a head that was not stopped."""
+    latest = latest_status(job)
+    if latest is None or not stopped_for_time(latest):
+        return None
+    load = load_per_core()
+    if load is None or load <= RETRY_LOAD_PER_CORE or status_age(latest) > RETRY_HOLD_LIMIT:
+        return None
+    return (f"held: stopped for time {took(status_age(latest))} ago and the load is {load:.1f} a core, "
+            f"over {RETRY_LOAD_PER_CORE:.0f}; runs again when it drops or {RETRY_HOLD_LIMIT // 3600}h after the stop")
 
 
 def post_status(job: Job, state: str, description: str) -> None:
@@ -714,9 +743,12 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
             run_number = stops_for_time(job) + 1
             if run_number < TIME_LIMIT_RUNS:
                 state, shown = "pending", None
-                description = (f"{STOPPED_FOR_TIME} after {took(timeout)} on {host_name()} "
-                               f"(load {os.getloadavg()[0]:.0f} on {os.cpu_count()} cores): no verdict, "
-                               f"runs again while it is the head (run {run_number} of {TIME_LIMIT_RUNS})")
+                cores = os.cpu_count() or 1
+                load = load_per_core()
+                busy = "load unknown" if load is None else f"load {load * cores:.0f} on {cores} cores"
+                description = (f"{STOPPED_FOR_TIME} after {took(timeout)} on {host_name()} ({busy}): "
+                               f"runs again under load {RETRY_LOAD_PER_CORE * cores:.0f} or in "
+                               f"{RETRY_HOLD_LIMIT // 3600}h (run {run_number} of {TIME_LIMIT_RUNS})")
                 return f"pending ({description})"
             state = "failure"
             description = (f"timed out after {took(timeout)} on {host_name()} in {TIME_LIMIT_RUNS} runs "
@@ -791,7 +823,10 @@ def next_job(repos: List[Repo], timeout: int, unreadable: set, examined: set,
         examined.add(key)
         try:
             if needs_run(job, timeout):
-                return job, bad
+                held = retry_held(job)
+                if held is None:
+                    return job, bad
+                print(f"{job.label}: {held}")
         except GhError as e:
             print(f"{job.label}: {e}", file=sys.stderr)
             bad += 1
