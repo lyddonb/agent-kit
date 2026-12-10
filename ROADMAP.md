@@ -902,6 +902,7 @@ this repo arrive as their own entries.
 ### R72. Ablate what the audit left
 **What:** Run the context-audit skill's ablation over the whole stack: everything installed, domain-only, minimal root. Two tasks from R43's set, three replicates per condition, each condition in its own config folder, a leak audit on transcripts, a blind judge on another model family, and `context_audit.py decide` on a rule committed before the runs. Delete what it drops; a cut to the always-on load goes through agentfiles profiles.
 **Where:** `plugins/bstack/**` and agentfiles profiles, by verdict.
+**Status:** Done 2026-12-08. `decide` said drop the full stack (A median 10 vs B 10) and keep domain-only over minimal (B 10 vs C 7), outside R43's noise band of about 0.4. Beau kept A: no A replicate invoked beau-mode or any skill under the visible 0.90 USD per-run cap, so the verdict did not test beau-mode in use. A rerun with a hidden cap is a separate follow-up.
 **Depends on:** R64 to R71 merged or declined, so it tests the text that is left.
 **Playbook:** Eval.
 **Done when:** `decide`'s output and every replicate's score are in the PR, with R43's noise band beside each verdict.
@@ -1218,7 +1219,10 @@ pinned kit commit moves. The fourth, `pins`, the dependency-pin sensor, is in 0.
 default. 0.7.2 keeps a nested repo or worktree out of a project's pins and opens a pins risk
 only for an active project. The books turned both on 2026-12-06: the daily job was installed
 again with `--sensors`, and a run by hand with the same arguments pushed the first rows.
-All four sensors are built. Not yet seen: a run the schedule started under the new arguments.
+All four sensors are built. 0.8.1 fixes why the schedule skipped whole days: the job treated every wake
+without `Graphics` as brief, and a dark wake that background work holds up for hours reports the same. It
+now skips only a dark wake less than 15 minutes old, and `--run-now` says when the day's stamp or the
+hour means nothing will run. Not yet seen: a run the schedule started during a held dark wake.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
 **What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone
@@ -1236,6 +1240,8 @@ and the commit identity explicitly; the clone itself through that function, not 
 clone`; and a check of the commit's own file list before the push.
 **Where:** `plugins/cfo/skills/cfo-books/scripts/weekly-claude-code.sh`,
 `tests/test_weekly_claude_code.py`.
+The same change should take the dark-wake fix from architecture 0.8.1: this script also skips every
+wake without `Graphics`, so a Mac that stays in a long dark wake skips the whole window.
 **Depends on:** nothing. `daily-survey.sh` and `tests/test_arch_daily_survey.py` hold the
 pattern and the tests to copy once they merge.
 **Playbook:** Bug fix.

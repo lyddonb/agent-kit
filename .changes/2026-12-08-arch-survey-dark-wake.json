@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "goal": "The daily architecture survey job runs when the Mac is awake with its display asleep, still skips a real dark wake, and --run-now says when the day's stamp means it will do nothing.",
+  "changed": [
+    "daily-survey.sh: the scheduled run skips a wake without Graphics only when the Mac last woke less than 15 minutes ago (sysctl kern.waketime). It used to skip every wake without Graphics. The goal's premise was off: the Mac that skipped a whole day was not fully awake with its display asleep, it was in one dark wake that background work held up all day, and that reports the same capabilities as a brief one.",
+    "daily-survey.sh: --run-now starts nothing and says why when today's run is already done or it is before 05:00. It used to print Started and then do nothing.",
+    "references/daily-job.md: the rule, the new ARCH_SYSCTL test hook, and what skipped now means.",
+    "ROADMAP.md: R54's status, and a line in R61 that the CFO weekly job holds the same check.",
+    "architecture 0.8.1 and a bstack patch release."
+  ],
+  "claims": [
+    {
+      "claim": "A scheduled run on a Mac that reports no Graphics and woke an hour ago does the survey; one that woke under 15 minutes ago is still skipped and leaves no stamp.",
+      "verdict": "VERIFIED",
+      "check": "the new tests failed before the fix and pass after, against a fake pmset and a fake sysctl; the dark-state pmset line in the fixture is rebuilt from one reading of a real Mac, not captured by the tests",
+      "commit": "c43108d",
+      "record": ".changes/2026-12-08-arch-survey-dark-wake/tests.txt",
+      "remaining": "No scheduled start has yet happened during a real held dark wake with the fix installed."
+    },
+    {
+      "claim": "A wake time that cannot be read (no sysctl, not a number) does not block the run, and a zero reads as a very old wake.",
+      "verdict": "VERIFIED",
+      "check": "the test failed before the fix and passes after; a later commit made each case reach the fake sysctl, and it passes there",
+      "commit": "50bcaa3",
+      "record": ".changes/2026-12-08-arch-survey-dark-wake/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "--run-now starts nothing and names the stamp file on a done day, says so before 05:00, and starts the agent otherwise, including after the stamp is deleted as its message says.",
+      "verdict": "VERIFIED",
+      "check": "the new tests failed before the fix and pass after, with a stub launchctl and a temp home",
+      "commit": "c43108d",
+      "record": ".changes/2026-12-08-arch-survey-dark-wake/tests.txt",
+      "remaining": "Not run against the installed agent."
+    },
+    {
+      "claim": "Fifteen minutes separates brief dark wakes from held ones, and the real sysctl output parses.",
+      "verdict": "UNCHECKED",
+      "check": "one Mac's power log was read by hand: its dark wakes fell into two groups, brief ones that all ended well inside 15 minutes and long ones, with none between, and a rule of 15 minutes would have run every hourly start of the day that was skipped and none inside a brief wake. The script's check was also run once by hand against the real pmset and sysctl. The log is private, so it is not kept here.",
+      "commit": "c43108d",
+      "record": "",
+      "remaining": "One Mac's log. kern.waketime was read in a full wake only, never during a dark wake."
+    }
+  ],
+  "next": [
+    {
+      "item": "Give the CFO weekly job the same fix",
+      "source": "ROADMAP.md R61",
+      "why_now": "weekly-claude-code.sh holds the same check, so a Mac that stays in a long dark wake skips its whole weekly window. R61 starts at the next change to that script.",
+      "impact": "The weekly books run on a Mac that sits in a long dark wake, instead of waiting for someone to wake it."
+    },
+    {
+      "item": "See one scheduled run start during a held dark wake",
+      "source": "ROADMAP.md R54",
+      "why_now": "It is the one part of this fix nothing has exercised on a real Mac.",
+      "impact": "The daily heartbeat row can be trusted to mean the job ran, not that the display happened to be on."
+    }
+  ],
+  "release": {
+    "note": "The daily survey job runs during a dark wake that has lasted, and --run-now says when it will do nothing."
+  }
+}

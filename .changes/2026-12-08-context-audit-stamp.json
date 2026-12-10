@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "goal": "Record that this repo's agent text was audited in the context-prune run, so `context_audit.py due` stops reporting it as never audited and the architect does not ask for a new audit of text that was just audited.",
+  "changed": [
+    ".agents/context-audit.json is written by `context_audit.py stamp --date 2026-12-08`: the audit date, the report it came from and the bytes of agent text by load.",
+    "ROADMAP.md gives R72 a status line with the ablation verdict and Beau's decision."
+  ],
+  "claims": [
+    {
+      "claim": "`context_audit.py due` reports this repo as audited on 2026-12-08, where on main it reported no audit stamp.",
+      "verdict": "VERIFIED",
+      "check": "context_audit.py due on origin/main (exit 1, no .agents/context-audit.json), then on the stamped commit (exit 0, audited 2026-12-08)",
+      "commit": "1bb767a",
+      "record": ".changes/2026-12-08-context-audit-stamp/due.txt",
+      "remaining": "The stamp records bytes at stamp time; `due` flags the repo again if agent text grows by more than its limit or the audit passes its age limit."
+    }
+  ],
+  "next": [],
+  "release": {
+    "none": "Audit bookkeeping and a roadmap status line; nothing ships."
+  }
+}

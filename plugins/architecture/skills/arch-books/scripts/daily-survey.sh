@@ -29,15 +29,18 @@
 # agent; it never loads, unloads, starts, stops or signals a job outside --install, --uninstall,
 # --run-now and --status. Optional, for tests: --launch-agents DIR, --tasks-dir DIR, --home DIR,
 # passed to arch.py.
-# --scheduled skips a dark wake, when the Mac is briefly awake with no display and the network may
-# drop, and the next hour tries again. Outside its window or once done today it prints nothing.
+# --scheduled skips a brief dark wake, when the Mac woke with no display less than 15 minutes ago and
+# may sleep again mid-run, and the next hour tries again. A dark wake that has lasted longer is being
+# held awake, and the job runs. Outside its window or once done today it prints nothing, and --run-now
+# then says so and starts nothing.
 # End of usage.
 #
 # Needs git, gh (logged in) and uv. Test hooks: ARCH_CLONE_URL (clone from here instead of GitHub),
 # ARCH_PYTHON (a Python 3.10+ instead of uv), ARCH_JOB_PATH (the agent's PATH), ARCH_TZ (default
 # America/Denver), ARCH_NOW (the local date-time to use as now, like 2026-11-22T07:00),
 # ARCH_STATE_DIR (where the stamp arch-survey.done lives; default ~/Library/Application
-# Support/agent-kit), ARCH_PMSET (the pmset to ask; default /usr/bin/pmset).
+# Support/agent-kit), ARCH_PMSET (the pmset to ask; default /usr/bin/pmset), ARCH_SYSCTL (the sysctl
+# to ask when the Mac last woke; default /usr/sbin/sysctl).
 set -Eeuo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -50,6 +53,7 @@ BRANCH_RE='^arch/brief-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
 REPO_RE='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 OWNER_RE='^[A-Za-z0-9][A-Za-z0-9-]*$'
 SENSORS_RE='^[a-z]+(,[a-z]+)*$'
+DARK_WAKE_HELD_S=900
 SAFE_PATH_RE='^[A-Za-z0-9_./~+@: -]+$'
 GIT_NAME="agent-kit architecture survey"
 GIT_EMAIL="agent-kit-survey@users.noreply.github.com"
@@ -139,6 +143,15 @@ manage_agent() {
       if [ -f "$LOGFILE" ]; then echo "Last log lines ($LOGFILE):"; tail -n 8 "$LOGFILE" | sed 's/^/  /'; fi
       exit 0 ;;
     run-now)
+      read_now
+      if [ "$HOUR" -lt 5 ]; then
+        echo "Not started: the scheduled job does nothing before 05:00 local time ($TZNAME). It works at the first hour from 05:00."
+        exit 0
+      fi
+      if done_today; then
+        echo "Not started: the survey is already done for $TODAY, so the scheduled job does nothing until tomorrow. To run it again today, delete $STAMP and run --run-now again."
+        exit 0
+      fi
       launchctl kickstart "$DOMAIN/$LABEL" || { echo "Not installed. Install it with --install." >&2; exit 1; }
       echo "Started. Follow it with: tail -f $LOGFILE"
       exit 0 ;;
@@ -257,7 +270,7 @@ interrupted() {
   exit 1
 }
 
-gate() {
+read_now() {
   local when
   when=$(py '
 import datetime, os, sys
@@ -268,15 +281,28 @@ day = now.date()
 print(day, now.hour, day + datetime.timedelta(days=(6 - day.weekday()) % 7))' "$TZNAME")
   read -r TODAY HOUR SUNDAY <<<"$when"
   [[ $TODAY =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "arch-survey: failed (no date)"; exit 1; }
+}
+
+done_today() { [ "$(cat "$STAMP" 2>/dev/null || true)" = "$TODAY" ]; }
+
+# macOS calls any wake without Graphics a dark wake, whether it lasts seconds or days. A brief one goes
+# back to sleep on its own; one that has lasted DARK_WAKE_HELD_S is being held awake. An answer that
+# cannot be read counts as not brief, so a Mac without pmset or a wake time still runs.
+brief_dark_wake() {
+  local caps woke
+  caps=$("${ARCH_PMSET:-/usr/bin/pmset}" -g systemstate 2>/dev/null | sed -n 's/^.*Current System Capabilities are: *//p' | head -n 1) || caps=""
+  case " $caps " in "  "|*" Graphics "*) return 1 ;; esac
+  woke=$("${ARCH_SYSCTL:-/usr/sbin/sysctl}" -n kern.waketime 2>/dev/null | sed -n 's/^{ sec = \([0-9][0-9]*\),.*$/\1/p' | head -n 1) || woke=""
+  [ -n "$woke" ] || return 1
+  [ $(($(date +%s) - woke)) -lt "$DARK_WAKE_HELD_S" ]
+}
+
+gate() {
+  read_now
   if [ "$SCHEDULED" = 1 ]; then
     [ "$HOUR" -ge 5 ] || exit 0
-    [ "$(cat "$STAMP" 2>/dev/null || true)" != "$TODAY" ] || exit 0
-    local caps
-    caps=$("${ARCH_PMSET:-/usr/bin/pmset}" -g systemstate 2>/dev/null | sed -n 's/^.*Current System Capabilities are: *//p' | head -n 1) || caps=""
-    case " $caps " in
-      "  "|*" Graphics "*) ;;
-      *) finish skipped "dark wake; trying again next hour" ;;
-    esac
+    ! done_today || exit 0
+    ! brief_dark_wake || finish skipped "brief dark wake; trying again next hour"
   fi
 }
 

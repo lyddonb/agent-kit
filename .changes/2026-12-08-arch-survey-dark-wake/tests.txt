@@ -1,0 +1,21 @@
+Before the fix (the tests-only commit): the new tests, picked with -k dark_wake -k run_now -k wake_time
+FAIL: test_a_dark_wake_is_brief_until_it_has_lasted_fifteen_minutes (awake_s=960)
+FAIL: test_a_dark_wake_that_has_lasted_is_not_skipped
+FAIL: test_a_wake_time_that_cannot_be_read_does_not_block_the_run [no sysctl]
+FAIL: test_a_wake_time_that_cannot_be_read_does_not_block_the_run [never slept]
+FAIL: test_a_wake_time_that_cannot_be_read_does_not_block_the_run [not a number]
+FAIL: test_run_now_says_so_before_0500
+FAIL: test_run_now_says_so_when_today_is_already_done
+PASS: test_a_dark_wake_is_skipped_and_leaves_no_stamp
+PASS: test_run_now_starts_the_agent_when_the_scheduled_run_would_work
+PASS: test_run_now_starts_the_agent_the_day_after_a_done_day
+
+After the fix: the same tests, plus -k usage -k launchctl -k never_loads -k text_check
+PASS: all of them
+
+The whole of tests/test_arch_daily_survey.py on the fix: one failure, the usage test, which replaced a
+sentence the fix reworded. It was pointed at the new sentence and passes in the run above. The full
+suite runs in CI.
+
+A later commit made each unreadable-wake-time case set the sysctl hook itself (two had inherited the
+missing one). PASS: the same tests on that commit.
