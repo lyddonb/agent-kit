@@ -85,6 +85,7 @@ import datetime as dt
 import enum
 import fcntl
 import json
+import math
 import os
 import plistlib
 import re
@@ -293,24 +294,32 @@ def load_per_core() -> Optional[float]:
     """The machine's five-minute load average for each core, or None when it cannot be read."""
     try:
         pinned = os.environ.get("LOCAL_CI_LOAD_PER_CORE")
-        return float(pinned) if pinned is not None else os.getloadavg()[1] / (os.cpu_count() or 1)
+        load = float(pinned) if pinned is not None else os.getloadavg()[1] / (os.cpu_count() or 1)
     except (OSError, ValueError):
         return None
+    return load if math.isfinite(load) and load >= 0 else None
 
 
 def retry_held(job: Job) -> Optional[str]:
     """Why a tick does not yet run a head again that was stopped at the time limit: the machine
     is still too busy, so the run would use the slot for the whole limit and be stopped again.
-    None once the load is down, once the stop is RETRY_HOLD_LIMIT old, when the load cannot be
-    read, and for a head that was not stopped."""
+    None once the load is down, once the stop is RETRY_HOLD_LIMIT old, when the load or the
+    stop's age cannot be read, and for a head that was not stopped."""
+    load = load_per_core()
+    if load is None or load <= RETRY_LOAD_PER_CORE:
+        return None
     latest = latest_status(job)
     if latest is None or not stopped_for_time(latest):
         return None
-    load = load_per_core()
-    if load is None or load <= RETRY_LOAD_PER_CORE or status_age(latest) > RETRY_HOLD_LIMIT:
+    try:
+        age = status_age(latest)
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        print(f"{job.label}: the stop's time cannot be read, not held: {e!r}", file=sys.stderr)
         return None
-    return (f"held: stopped for time {took(status_age(latest))} ago and the load is {load:.1f} a core, "
-            f"over {RETRY_LOAD_PER_CORE:.0f}; runs again when it drops or {RETRY_HOLD_LIMIT // 3600}h after the stop")
+    if not 0 <= age < RETRY_HOLD_LIMIT:
+        return None
+    return (f"held: stopped for time {took(age)} ago and the load is {load:.1f} a core, over "
+            f"{RETRY_LOAD_PER_CORE:.0f}; runs again when it drops or {RETRY_HOLD_LIMIT // 3600}h after the stop")
 
 
 def post_status(job: Job, state: str, description: str) -> None:
@@ -745,9 +754,9 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
                 state, shown = "pending", None
                 cores = os.cpu_count() or 1
                 load = load_per_core()
-                busy = "load unknown" if load is None else f"load {load * cores:.0f} on {cores} cores"
-                description = (f"{STOPPED_FOR_TIME} after {took(timeout)} on {host_name()} ({busy}): "
-                               f"runs again under load {RETRY_LOAD_PER_CORE * cores:.0f} or in "
+                busy = "load unknown" if load is None else f"load {load * cores:.0f}"
+                description = (f"{STOPPED_FOR_TIME} after {took(timeout)} on {host_name()} ({busy}): runs again "
+                               f"while the head at load {RETRY_LOAD_PER_CORE * cores:.0f} or less or after "
                                f"{RETRY_HOLD_LIMIT // 3600}h (run {run_number} of {TIME_LIMIT_RUNS})")
                 return f"pending ({description})"
             state = "failure"
