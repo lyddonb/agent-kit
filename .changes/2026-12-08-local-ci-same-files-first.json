@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "goal": "\"post same-files verdicts before PR runs in local-ci\": a default branch head whose files already passed needs no run, so give it its success without making it wait for every pull request in line.",
+  "changed": [
+    "Before each job, a tick gives every default branch head whose files already passed its `success`. Until now that verdict was posted only at the head's turn, after every waiting pull request had run.",
+    "A head that needs a run still waits for the pull requests. A head that already has a verdict of its own keeps it.",
+    "If the early check cannot be made for a head, the tick says so, leaves the head for its turn and goes on with the pull requests.",
+    "`replay.py` has a `v4` scheduler (the queue before this change) and `current` models the early verdict."
+  ],
+  "claims": [
+    {
+      "claim": "A merge commit with the files of a pull request head that passed gets its success before a waiting pull request's run starts, in the same repo and across two repos, and scripts/ci does not run on it.",
+      "verdict": "VERIFIED",
+      "check": "the real local_ci.py tick as a subprocess against a real git remote and a stub gh that keeps the statuses in order; both tests failed before the change",
+      "commit": "c62e752",
+      "record": ".changes/2026-12-08-local-ci-same-files-first/proof.txt",
+      "remaining": "Not watched on the installed agent: this was not installed or run against real repos."
+    },
+    {
+      "claim": "Nothing gets a success it would not have got at its turn: a partial pass without `same-files: safe` still runs, after the pull request; a head with its own failure keeps it; a repo that cannot be fetched does not stop another repo's pull request from running.",
+      "verdict": "VERIFIED",
+      "check": "tests.test_local_ci SameFilesTest and QueueTest, 27 tests, with tests.test_local_ci_replay: 44 tests pass",
+      "commit": "60e4f71",
+      "record": ".changes/2026-12-08-local-ci-same-files-first/proof.txt",
+      "remaining": "The early pass and run_job share one function for the verdict, so the rule for which pass may be reused is unchanged; it was not re-proven here."
+    },
+    {
+      "claim": "The early verdict moves no run: on the sample day every run starts and ends at the same time as before, in each of five tick phases, and no reused verdict comes later.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_local_ci_replay.py, test_settling_same_files_first_moves_no_pr_and_no_run_on_the_sample_day; replay table for v3, v4 and current",
+      "commit": "c538664",
+      "record": ".changes/2026-12-08-local-ci-same-files-first/proof.txt",
+      "remaining": "The replay settles a head whenever the slot is free; the real tick tries each head once, so a head whose files pass later in the same tick is settled a little sooner in the replay."
+    },
+    {
+      "claim": "The whole test suite passes.",
+      "verdict": "UNCHECKED",
+      "check": "every local-ci test passed (73 at c62e752, then 44 of them again at 60e4f71) with make check, validate and versions; the rest of the suite was not run locally",
+      "commit": "60e4f71",
+      "record": ".changes/2026-12-08-local-ci-same-files-first/proof.txt",
+      "remaining": "CI runs the whole suite on the pull request."
+    }
+  ],
+  "next": [
+    {
+      "item": "Hold the retry of a run stopped for time while the machine's load is still high.",
+      "source": "change record 2026-12-03-local-ci-pr-first-timeouts-partial, second follow-up",
+      "why_now": "Not urgent: each stop now records the load. Do it when two stops in a row both show a high load.",
+      "impact": "A healthy commit stops turning red after two runs in one long busy spell."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.72.0"
+  }
+}

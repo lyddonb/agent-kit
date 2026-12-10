@@ -211,6 +211,24 @@ class Harness(unittest.TestCase):
                 if method == "POST" and "/statuses/" in url and body["state"] == "pending"
                 and body["description"].startswith("running on")]
 
+    def land(self, sha):
+        """Move main to a new commit with exactly `sha`'s files, as a merge of an up-to-date PR does."""
+        d = str(self.dev)
+        merged = sh("git", "-C", d, "commit-tree", f"{sha}^{{tree}}", "-p", "origin/main", "-p", sha, "-m", "merge")
+        sh("git", "-C", d, "push", "-q", "origin", f"{merged}:refs/heads/main")
+        sh("git", "-C", d, "fetch", "-q", "origin")
+        st = self.read_state()
+        st["branches"]["main"] = merged
+        st["pulls"] = [p for p in st["pulls"] if p["head"]["sha"] != sha]
+        self.write_state(st)
+        return merged
+
+    def posted(self):
+        """Every status posted, in order, as (sha, state, description)."""
+        return [(url.rsplit("/", 1)[-1], body["state"], body["description"])
+                for method, url, body in self.read_state().get("calls", [])
+                if method == "POST" and "/statuses/" in url]
+
     def conflicts_with_main(self, sha):
         p = subprocess.run(["git", "-C", str(self.origin), "merge-tree", "--write-tree", "refs/heads/main", sha],
                            capture_output=True, text=True)
@@ -473,6 +491,31 @@ class QueueTest(Harness):
         self.assertEqual(self.started(), [app_pr, lib_pr, self.main_sha, lib_main],
                          "PR heads in --repo order, then default branch heads in --repo order")
 
+    def test_a_default_branch_head_whose_files_passed_is_settled_before_another_repos_pr_runs(self):
+        _, lib_checkout = self.second_repo()
+        both = ["tick", "--repo", f"{REPO}={self.checkout}", "--repo", f"owner/lib={lib_checkout}"]
+        pr = self.add_pr(45, "echo ok")
+        first = subprocess.run([sys.executable, str(SCRIPT), *both], env=self.env, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        merged = self.land(pr)
+        lib_pr = self.lib_pr(8)
+        p = subprocess.run([sys.executable, str(SCRIPT), *both], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        order = [(sha, state) for sha, state, _ in self.posted() if sha in (merged, lib_pr)]
+        self.assertEqual(order[:2], [(merged, "success"), (lib_pr, "pending")],
+                         "a verdict that needs no run does not wait behind a run in another repo")
+        self.assertNotIn(merged, self.started())
+
+    def test_a_default_branch_that_cannot_be_fetched_does_not_keep_a_pr_from_running(self):
+        _, lib_checkout = self.second_repo()
+        sh("git", "-C", str(lib_checkout), "remote", "set-url", "origin", str(self.tmp / "gone.git"))
+        pr = self.add_pr(46, "echo ok")
+        p = subprocess.run([sys.executable, str(SCRIPT), "tick", "--repo", f"owner/lib={lib_checkout}",
+                            "--repo", f"{REPO}={self.checkout}"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 1, "the repo that could not be fetched still makes the tick exit 1")
+        self.assertEqual(self.final(pr)[-1]["state"], "success", p.stderr)
+        self.assertEqual(self.final(self.main_sha)[-1]["state"], "success", p.stderr)
+
     def test_default_branches_run_in_repo_order_when_no_pr_waits(self):
         lib_main, lib_checkout = self.second_repo()
         pr = self.add_pr(44, "echo ok")
@@ -723,18 +766,6 @@ RAN_RED = {"status": "completed", "conclusion": "failure", "steps": [{"name": "x
 class SameFilesTest(Harness):
     """A default branch head whose files already passed as another commit takes that verdict."""
 
-    def land(self, sha):
-        """Move main to a new commit with exactly `sha`'s files, as a merge of an up-to-date PR does."""
-        d = str(self.dev)
-        merged = sh("git", "-C", d, "commit-tree", f"{sha}^{{tree}}", "-p", "origin/main", "-p", sha, "-m", "merge")
-        sh("git", "-C", d, "push", "-q", "origin", f"{merged}:refs/heads/main")
-        sh("git", "-C", d, "fetch", "-q", "origin")
-        st = self.read_state()
-        st["branches"]["main"] = merged
-        st["pulls"] = [p for p in st["pulls"] if p["head"]["sha"] != sha]
-        self.write_state(st)
-        return merged
-
     def note(self, tree_of, names):
         tree = sh("git", "-C", str(self.dev), "rev-parse", f"{tree_of}^{{tree}}")
         note = self.tmp / "ci-state" / "passed" / "owner__app" / tree
@@ -753,6 +784,42 @@ class SameFilesTest(Harness):
         self.assertIn(f"same files as {pr[:7]}", self.final(merged)[-1]["description"])
         self.assertNotIn(merged, self.started(), "scripts/ci did not run on the merge commit")
         self.assertIn("not run again", p.stdout)
+
+    def test_the_reused_verdict_is_posted_before_a_waiting_pr_runs(self):
+        pr = self.add_pr(1, "echo ok")
+        self.run_ci("tick")
+        merged = self.land(pr)
+        waiting = self.add_pr(2, "echo another change")
+        p = self.run_ci("tick")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        order = [(sha, state) for sha, state, _ in self.posted() if sha in (merged, waiting)]
+        self.assertEqual(order, [(merged, "success"), (waiting, "pending"), (waiting, "success")],
+                         "the merge commit needs no run, so its verdict does not wait for the PR's run")
+        self.assertNotIn(merged, self.started())
+
+    def test_a_default_branch_head_that_has_its_own_verdict_keeps_it(self):
+        pr = self.add_pr(3, "echo ok")
+        self.run_ci("tick")
+        merged = self.land(pr)
+        st = self.read_state()
+        st["statuses"][merged] = [{"state": "failure", "context": "local-ci", "description": "exit 1",
+                                   "updated_at": "2000-01-01T00:00:00Z"}]
+        self.write_state(st)
+        p = self.run_ci("tick")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual([s["state"] for s in self.read_state()["statuses"][merged]], ["failure"],
+                         "a pass of the same files elsewhere does not replace this commit's own verdict")
+
+    def test_a_default_branch_head_that_needs_a_run_still_waits_for_the_pr(self):
+        pr = self.add_pr(5, 'echo "docs tests only" > "$LOCAL_CI_PARTIAL"; echo ok')
+        self.run_ci("tick")
+        merged = self.land(pr)
+        waiting = self.add_pr(6, "echo ok")
+        p = self.run_ci("tick")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started()[-2:], [waiting, merged],
+                         "a partial pass is not reused, and the run it needs comes after the PR's")
+        self.assertEqual(self.final(merged)[-1]["state"], "success")
 
     def test_files_that_failed_are_run_again(self):
         pr = self.add_pr(2, "echo broken; exit 1")

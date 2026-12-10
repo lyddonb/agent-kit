@@ -93,6 +93,32 @@ class SchedulerTest(unittest.TestCase):
         self.assertEqual(replay.simulate(both, replay.parse_scheduler("current"), [APP]),
                          {"a": ("verdict", 100), "m": ("verdict", 200)})
 
+    def test_a_default_branch_head_whose_files_passed_does_not_wait_for_a_pr_run(self):
+        day = [arrival(0, 1, "pr", tree="T"), arrival(150, None, "merge", tree="T"), arrival(150, 2, "next")]
+        before = replay.simulate(day, replay.parse_scheduler("v4"), [APP])
+        now = replay.simulate(day, replay.parse_scheduler("current"), [APP])
+        self.assertEqual(before, {"pr": ("verdict", 100), "next": ("verdict", 340),
+                                  "merge": ("reused", 340 + replay.REUSE_SECONDS)})
+        self.assertEqual(now, {"pr": ("verdict", 100), "next": ("verdict", 340),
+                               "merge": ("reused", 240 + replay.REUSE_SECONDS)})
+
+    def test_settling_same_files_first_moves_no_pr_and_no_run_on_the_sample_day(self):
+        repos = list(dict.fromkeys(a.repo for a in sorted(self.day, key=lambda a: a.at)))
+        v4, current = replay.schedulers()["v4"], replay.schedulers()["current"]
+        self.assertIs(v4.order, local_ci.turn, "v4 keeps the order current has")
+        sooner = 0
+        for phase in range(0, v4.interval, v4.interval // 5):
+            before = replay.simulate(self.day, v4, repos, phase=phase)
+            now = replay.simulate(self.day, current, repos, phase=phase)
+            ran = lambda outcome: {sha: o for sha, o in outcome.items() if o[0] != "reused"}
+            self.assertEqual(ran(now), ran(before), "a verdict that takes no run changes no run")
+            for sha, (kind, when) in before.items():
+                if kind == "reused":
+                    self.assertLessEqual(now[sha][1], when, sha)
+                    sooner += now[sha][1] < when
+            self.assertGreaterEqual(len(now), len(before), "no head that had a verdict loses it")
+        self.assertGreater(sooner, 0, "some reused verdict on the sample day comes sooner")
+
     def test_current_is_local_ci_itself(self):
         current = replay.schedulers()["current"]
         self.assertIs(current.order, local_ci.turn)

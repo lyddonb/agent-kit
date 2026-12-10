@@ -19,8 +19,10 @@ Schedulers:
            PR run whose head was replaced is stopped
   v3       v2, a default branch head whose files already passed is not run again, and a tick
            every 120 s
+  v4       v3 with PR heads before default branch heads
   current  local_ci.py as it is in this checkout: its `turn` order (PR heads before default
-           branch heads), the same reuse, and its default interval
+           branch heads), its default interval, and a default branch head whose files already
+           passed gets its verdict before the next run starts
 
 A scheduler can be changed with +key=value: `current+workers=2`, `v2+interval=60`,
 `v2+reuse_trees=1`, `current+per_repo=1` (one run at a time per repo instead of per machine),
@@ -82,6 +84,7 @@ class Scheduler:
     reread: bool = True
     stop_replaced: bool = True
     reuse_trees: bool = False
+    reuse_first: bool = False
     workers: int = 1
     per_repo: bool = False
     run_time_pct: int = 100
@@ -115,7 +118,9 @@ def schedulers() -> Dict[str, Scheduler]:
         "v1": Scheduler("v1", order_v1, reread=False, stop_replaced=False),
         "v2": Scheduler("v2", order_v2),
         "v3": Scheduler("v3", order_v2, interval=120, reuse_trees=True),
-        "current": Scheduler("current", local_ci.turn, interval=local_ci.DEFAULT_INTERVAL, reuse_trees=True),
+        "v4": Scheduler("v4", local_ci.turn, interval=120, reuse_trees=True),
+        "current": Scheduler("current", local_ci.turn, interval=local_ci.DEFAULT_INTERVAL, reuse_trees=True,
+                             reuse_first=True),
     }
 
 
@@ -129,7 +134,7 @@ def parse_scheduler(spec: str) -> Scheduler:
         key, _, value = change.partition("=")
         if key == "order" and value in known:
             chosen = replace(chosen, order=known[value].order)
-        elif key in ("interval", "workers", "reuse_trees", "stop_replaced", "per_repo", "run_time_pct") \
+        elif key in ("interval", "workers", "reuse_trees", "reuse_first", "stop_replaced", "per_repo", "run_time_pct") \
                 and value.isdigit():
             chosen = replace(chosen, **{key: int(value)})
         else:
@@ -175,9 +180,19 @@ def simulate(arrivals: List[Arrival], s: Scheduler, repos: List[str], pair_rate:
         running.append(Run(head, a.seconds * s.run_time_pct / 100))
         started[(a.repo, a.pr)] = started.get((a.repo, a.pr), 0) + 1
 
+    def settle() -> None:
+        """local_ci.py tries a head once a tick. This tries it whenever the slot is free, so a
+        head whose files pass later in the same tick is settled a little sooner here."""
+        for head in list(heads.values()):
+            a = head.arrival
+            if a.pr is None and wants(head) and (a.repo, a.tree) in passed:
+                outcome[a.sha] = ("reused", now + REUSE_SECONDS)
+
     def fill() -> None:
         nonlocal batch
         while s.reread and len(running) < (len(repos) if s.per_repo else s.workers):
+            if s.reuse_trees and s.reuse_first:
+                settle()
             busy = {r.head.arrival.repo for r in running} if s.per_repo else set()
             turn = [h for h in s.order([h for r in repos if r not in busy for h in listed(r)], started)
                     if wants(h)]
