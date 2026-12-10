@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "goal": "Give the CFO weekly job the same dark-wake fix the daily architecture survey job got.",
+  "changed": [
+    "weekly-claude-code.sh: the scheduled run skips a wake without Graphics only when the Mac last woke less than 15 minutes ago (sysctl kern.waketime). It used to skip every wake without Graphics.",
+    "cfo-books SKILL.md says the same, and the script lists the new CFO_SYSCTL test hook.",
+    "ROADMAP.md: R61 says the fix landed and that R61 itself is now due.",
+    "cfo 0.9.2 and a bstack patch release."
+  ],
+  "claims": [
+    {
+      "claim": "A scheduled run on a Mac that reports no Graphics and woke an hour ago books the week and writes the stamp; one that woke under 15 minutes ago is skipped and leaves no stamp.",
+      "verdict": "VERIFIED",
+      "check": "the new tests failed before the fix and pass after, against a fake pmset and a fake sysctl",
+      "commit": "ada98d6",
+      "record": ".changes/2026-12-09-cfo-weekly-dark-wake/tests.txt",
+      "remaining": "No scheduled start has happened during a real long dark wake with the fix installed."
+    },
+    {
+      "claim": "A wake time that cannot be read (no sysctl, not a number, zero) does not block the run.",
+      "verdict": "VERIFIED",
+      "check": "the new test failed before the fix and passes after; each case sets the sysctl hook itself",
+      "commit": "ada98d6",
+      "record": ".changes/2026-12-09-cfo-weekly-dark-wake/tests.txt",
+      "remaining": ""
+    }
+  ],
+  "next": [
+    {
+      "item": "R61: run the weekly job's tools where the books cannot configure them",
+      "source": "ROADMAP.md R61",
+      "why_now": "Its trigger is the next change to weekly-claude-code.sh, and this was that change.",
+      "impact": "A file committed to the books can no longer steer uv or git in a job that runs unwatched and pushes on the owner's login."
+    },
+    {
+      "item": "Make --run-now say when the weekly job will do nothing",
+      "source": "inferred",
+      "why_now": "The daily survey job got this in architecture 0.8.1; here --run-now still prints Started outside the window or once the week is done.",
+      "impact": "Someone who runs it by hand learns at once that nothing ran, instead of reading an empty log."
+    }
+  ],
+  "release": {
+    "note": "The weekly Claude Code job runs during a dark wake that has lasted, and skips only one less than 15 minutes old."
+  }
+}

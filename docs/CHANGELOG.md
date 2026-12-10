@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.72.1 (2026-12-09)
+
+- beau-help lists cfo 0.9.2, whose weekly job runs during a dark wake that has lasted.
+
+## cfo 0.9.2 (2026-12-09)
+
+- The weekly Claude Code job runs during a dark wake that has lasted. A Mac that wakes from sleep with no display can stay up for hours, and it reports the same capabilities as one that wakes for a few seconds. The job skipped both, so a Mac that sat in a long dark wake could skip its whole weekly window. It now skips only a dark wake less than 15 minutes old, read from `sysctl kern.waketime`, and logs `brief dark wake (...); trying again next hour`.
+
 ## bstack 0.72.0 (2026-12-09)
 
 - local-ci gives a default branch head whose files already passed its `success` before the next run starts, not after every waiting pull request. A merge commit with the files of a pull request head that passed is green within one run of the merge, so work that starts from it finds a base that passed.
