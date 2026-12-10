@@ -20,7 +20,7 @@ Every value that goes into the launch agent (the script path, the three flags, t
 
 Two clocks, each with its own job. Local time (default America/Denver, `ARCH_TZ` overrides) decides only when the job wakes (once per local day, from 05:00, the stamp) and the name of the week's branch (`arch/brief-<coming Sunday>`), which the pull request's title repeats. Every other date the job records is UTC, the survey's own: the dates in the rows, in the commit subject and in the log's run line. The job never computes a UTC date itself. It reads it from the `survey DATE` line the survey printed in that run, and a run that cannot read it ends `failed` with nothing committed or pushed. On a local evening the stamp and the branch can name one day while the rows, the subject and the run line name the next.
 
-`--scheduled` is what launchd runs. It works at most once per local day, from 05:00, until one run ends `nothing-to-add` or `pushed`. Its stamp is `arch-survey.done` in `~/Library/Application Support/agent-kit` and holds that date. It skips a dark wake and tries again next hour. Before 05:00 or once done it prints nothing. A stamp that cannot be written turns the run into `failed`, so the next hour tries again.
+`--scheduled` is what launchd runs. It works at most once per local day, from 05:00, until one run ends `nothing-to-add` or `pushed`. Its stamp is `arch-survey.done` in `~/Library/Application Support/agent-kit` and holds that date. It skips a brief dark wake and tries again next hour: the Mac reports no `Graphics` capability (`pmset -g systemstate`) and last woke less than 15 minutes ago (`sysctl kern.waketime`), so it may sleep again mid-run. A dark wake that has lasted 15 minutes is being held awake, and the job runs with the display off. If either answer cannot be read, the job runs. Before 05:00 or once done it prints nothing, and `--run-now` then says so and starts nothing. A stamp that cannot be written turns the run into `failed`, so the next hour tries again.
 
 ## One run
 
@@ -28,7 +28,7 @@ The job clones the books fresh into a temp folder and ends in exactly one state.
 
 | State | Meaning | Exit | Stamp |
 |---|---|---|---|
-| `skipped` | A dark wake. (Before 05:00 and after a done day print nothing.) | 0 | none |
+| `skipped` | A dark wake less than 15 minutes old. (Before 05:00 and after a done day print nothing.) | 0 | none |
 | `nothing-to-add` | The survey added no row | 0 | written |
 | `pushed` | The rows are on the brief branch | 0 | written |
 | `dry-run` | `--dry-run`: the survey and the check ran and nothing was pushed or opened | 0 | none |
@@ -69,4 +69,4 @@ Output holds a state name, counts, dates, the branch name and, after a push, the
 
 ## Test hooks
 
-`ARCH_CLONE_URL` (clone from here instead of GitHub), `ARCH_PYTHON`, `ARCH_JOB_PATH`, `ARCH_TZ`, `ARCH_NOW` (the local date-time to use as now; it moves the wake time and the branch name, never a recorded date), `ARCH_STATE_DIR`, `ARCH_PMSET`, and the flags `--launch-agents`, `--tasks-dir` and `--home`, which go to `arch.py`. `tests/test_arch_daily_survey.py` drives the script under `/bin/bash` (macOS's own bash 3.2) against a local bare repo with a stub `gh`, a fake `launchctl` and a temp home.
+`ARCH_CLONE_URL` (clone from here instead of GitHub), `ARCH_PYTHON`, `ARCH_JOB_PATH`, `ARCH_TZ`, `ARCH_NOW` (the local date-time to use as now; it moves the wake time and the branch name, never a recorded date), `ARCH_STATE_DIR`, `ARCH_PMSET`, `ARCH_SYSCTL`, and the flags `--launch-agents`, `--tasks-dir` and `--home`, which go to `arch.py`. `tests/test_arch_daily_survey.py` drives the script under `/bin/bash` (macOS's own bash 3.2) against a local bare repo with a stub `gh`, a fake `launchctl` and a temp home.
