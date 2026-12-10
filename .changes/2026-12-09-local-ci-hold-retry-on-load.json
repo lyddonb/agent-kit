@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "goal": "\"hold the timeout retry while load is high\": a run stopped at the time limit on a busy machine should not be run again while the machine is still busy, because the second stop turns a healthy commit red.",
+  "changed": [
+    "A tick no longer runs a stopped head again while the five-minute load average is over 8 for each core. It runs the head once the load is at or under that, or two hours after the stop, whichever comes first.",
+    "Only the retry waits. A head that was not stopped, a run that died, a new push and a `run` typed by hand all run whatever the load, and a held default branch head still takes a pass of the same files.",
+    "A held head gets no new status. The tick prints why it is held, and the stop's own status now gives the five-minute load and says when the head runs again.",
+    "A load that is not a number, and a stop whose time is missing, malformed or in the future, hold nothing."
+  ],
+  "claims": [
+    {
+      "claim": "A head stopped at the time limit is not run again by a tick while the load is over the limit, gets no new status, and runs to a verdict once the load is down or the stop is two hours old.",
+      "verdict": "VERIFIED",
+      "check": "the real local_ci.py tick as a subprocess against a real git remote and a stub gh, with the load pinned by LOCAL_CI_LOAD_PER_CORE; the hold test failed before the change",
+      "commit": "5f1b5d6",
+      "record": ".changes/2026-12-09-local-ci-hold-retry-on-load/proof.txt",
+      "remaining": "Not watched on the installed agent or under a real load: nothing was installed or run against real repos."
+    },
+    {
+      "claim": "Nothing else is held: a run typed by hand, a head with no status, a run that died, and the early same-files verdict for a held default branch head all go ahead at a high load. No head is held without end: an unreadable load or stop time holds nothing.",
+      "verdict": "VERIFIED",
+      "check": "tests.test_local_ci TimeLimitTest (13 tests) with SameFilesTest and QueueTest: 40 tests pass; a reviewer's mutations of the hold each fail a test",
+      "commit": "b615901",
+      "record": ".changes/2026-12-09-local-ci-hold-retry-on-load/proof.txt",
+      "remaining": "The mutation for holding every pending head passed before the review fixes; the test added for it was not re-run against that mutation."
+    },
+    {
+      "claim": "8 for each core is the right load limit.",
+      "verdict": "UNCHECKED",
+      "check": "none: past stops recorded the one-minute load after the run was killed, and passing runs record no load, so no recorded figure can set it",
+      "commit": "b615901",
+      "record": ".changes/2026-12-09-local-ci-hold-retry-on-load/proof.txt",
+      "remaining": "A limit set too low makes every stopped head wait the full two hours; one set too high holds nothing. Stops now record the five-minute load, the figure the rule uses."
+    },
+    {
+      "claim": "The whole test suite passes.",
+      "verdict": "UNCHECKED",
+      "check": "every local-ci test passed at 5f1b5d6 (79), then 40 of them again at b615901, with make check, validate and versions; the rest of the suite was not run locally",
+      "commit": "b615901",
+      "record": ".changes/2026-12-09-local-ci-hold-retry-on-load/proof.txt",
+      "remaining": "CI runs the whole suite on the pull request."
+    }
+  ],
+  "next": [
+    {
+      "item": "Set the load limit from recorded data: read the five-minute load in each `stopped for time` status against how the retry went.",
+      "source": "inferred: the unchecked limit claim in this record",
+      "why_now": "After five or so stops have been recorded with the new figure. Before that there is nothing to read.",
+      "impact": "Whoever waits on a stopped pull request gets its verdict as soon as a run can pass, not two hours later and not after a second stop."
+    },
+    {
+      "item": "Decide whether a first run should also wait while the load is high.",
+      "source": "inferred: on the one busy evening on record, four different heads each used the whole time limit; none of those was a retry",
+      "why_now": "Not urgent. Do it if stops keep coming in runs of several heads.",
+      "impact": "A busy spell would cost each waiting commit minutes, not half an hour of the slot each."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.73.0"
+  }
+}
