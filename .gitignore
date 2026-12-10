@@ -11,3 +11,5 @@ node_modules/
 .worktrees/
 # receipt.py output; the PR change record keeps what a reviewer needs
 .evidence/
+# A test's temp folder, left when it runs where no system temp dir is writable
+tests/tmp*/

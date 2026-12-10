@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from datetime import date, datetime, timedelta, timezone
@@ -707,14 +708,21 @@ class WeeklyJob(unittest.TestCase):
     FULL_WAKE = "CPU Graphics Audio Network"
     DARK_WAKE = "CPU Network"
     NO_REPO = "no-such-repo.git"
+    FRESH_WAKE_S = 20
+    HELD_WAKE_S = 3600
 
-    def schedule(self, wake: str = FULL_WAKE):
+    def schedule(self, wake: str = FULL_WAKE, awake_s: int = FRESH_WAKE_S):
         self.stamp = self.tmp / "state/cfo-claude-code.done"
         pmset = self.tmp / "pmset"
         pmset.write_text(f"#!/bin/sh\necho 'System-wide power settings:'\n"
                          f"echo 'Current System Capabilities are: {wake}'\n")
         pmset.chmod(0o755)
-        self.env.update(CFO_STATE_DIR=str(self.stamp.parent), CFO_PMSET=str(pmset), CFO_NOW=f"{self.SUNDAY}T07:00")
+        sysctl = self.tmp / "sysctl"
+        sysctl.write_text("#!/bin/sh\n[ \"$*\" = '-n kern.waketime' ] || exit 1\n"
+                          "echo \"{ sec = $STUB_WOKE_AT, usec = 0 } Thu Jan  1 00:00:00 2026\"\n")
+        sysctl.chmod(0o755)
+        self.env.update(CFO_STATE_DIR=str(self.stamp.parent), CFO_PMSET=str(pmset), CFO_SYSCTL=str(sysctl),
+                        STUB_WOKE_AT=str(int(time.time()) - awake_s), CFO_NOW=f"{self.SUNDAY}T07:00")
 
     def scheduled(self, now: str | None = None) -> subprocess.CompletedProcess:
         if now:
@@ -730,11 +738,40 @@ class WeeklyJob(unittest.TestCase):
         self.env["CFO_CLONE_URL"] = str(self.tmp / self.NO_REPO)
         r = self.scheduled()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(r.stdout, "cfo-claude-code: dark wake (CPU Network); trying again next hour\n")
+        self.assertEqual(r.stdout, "cfo-claude-code: brief dark wake (CPU Network); trying again next hour\n")
         self.assertEqual(r.stderr, "")
         self.assertEqual(self.gh_calls(), [])
         self.assertFalse(self.vercel_calls.exists())
         self.assertFalse(self.stamp.exists())
+
+    def test_a_dark_wake_that_has_lasted_books_the_week(self):
+        self.schedule(self.DARK_WAKE, awake_s=self.HELD_WAKE_S)
+        r = self.scheduled()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("dark wake", r.stdout, "awake for an hour with no display is not a brief wake")
+        self.assertIn(f"cfo/brief-{this_sunday().isoformat()}", self.branches())
+        self.assertEqual(self.stamp.read_text().strip(), self.SUNDAY)
+
+    def test_a_dark_wake_is_brief_until_it_has_lasted_fifteen_minutes(self):
+        for awake_s, brief in ((0, True), (14 * 60, True), (16 * 60, False)):
+            with self.subTest(awake_s=awake_s):
+                self.schedule(self.DARK_WAKE, awake_s=awake_s)
+                self.env["CFO_CLONE_URL"] = str(self.tmp / self.NO_REPO)
+                r = self.scheduled()
+                self.assertEqual("brief dark wake" in r.stdout, brief, r.stdout)
+                self.assertEqual(r.returncode == 0, brief, "past fifteen minutes the run starts, and fails on the missing repo")
+
+    def test_a_wake_time_that_cannot_be_read_does_not_block_the_run(self):
+        unreadable = {"no sysctl": {"CFO_SYSCTL": str(self.tmp / "no-sysctl")}, "not a number": {"STUB_WOKE_AT": "soon"},
+                      "never slept": {"STUB_WOKE_AT": "0"}}
+        for name, env in unreadable.items():
+            with self.subTest(name):
+                self.schedule(self.DARK_WAKE)
+                self.env.update(env)
+                self.env["CFO_CLONE_URL"] = str(self.tmp / self.NO_REPO)
+                r = self.scheduled()
+                self.assertNotIn("dark wake", r.stdout)
+                self.assertNotEqual(r.returncode, 0, "the run starts, and fails on the missing repo")
 
     def test_a_failed_run_is_retried_then_a_finished_week_is_left_alone(self):
         self.schedule()

@@ -1,0 +1,10 @@
+Before the fix (the tests-only commit): -k dark_wake -k wake_time -k window_runs -k wake_state
+FAIL: test_a_dark_wake_that_has_lasted_books_the_week
+FAIL: test_a_dark_wake_is_brief_until_it_has_lasted_fifteen_minutes (every case)
+FAIL: test_a_wake_time_that_cannot_be_read_does_not_block_the_run (every case)
+FAIL: test_a_dark_wake_books_nothing_and_tries_again_next_hour (the new log line)
+
+After the fix: the same tests, plus -k pmset -k retried
+PASS: all of them
+
+The full suite runs in CI.

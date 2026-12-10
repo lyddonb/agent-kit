@@ -51,6 +51,7 @@ class NextTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
         cls.ws = cls.tmp / "ws"
         for name in ("alpha", "beta"):
             shutil.copytree(FIXTURES / name, cls.ws / name)
@@ -69,10 +70,6 @@ class NextTest(unittest.TestCase):
         cls.sessions = cls.tmp / "sessions.json"
         cls.sessions.write_text(json.dumps(SESSIONS).replace("WORKSPACE", str(cls.ws)))
         cls.env = {**os.environ, "INFLIGHT_GH": str(gh), "ROADMAP_GH": str(gh), "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.tmp, True)
 
     def run_script(self, script, *args):
         return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, env=self.env)
@@ -142,6 +139,20 @@ class NextOrderTest(unittest.TestCase):
         done = self.run_next()
         self.assertNotEqual(done.returncode, 0, "a section that died by a signal must not end in exit 0")
         self.assertIn("roadmap-out", done.stdout, "a dead section must not stop the ones after it")
+
+
+class SetupFailureTest(unittest.TestCase):
+    def test_a_failed_class_setup_leaves_no_temp_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch, bin_dir = Path(tmp) / "scratch", Path(tmp) / "bin"
+            scratch.mkdir()
+            bin_dir.mkdir()
+            (bin_dir / "python").symlink_to(sys.executable)
+            env = {"HOME": os.environ.get("HOME", tmp), "TMPDIR": str(scratch), "PATH": str(bin_dir)}
+            run = subprocess.run([str(bin_dir / "python"), "-m", "unittest", "test_next.NextTest"],
+                                 cwd=ROOT / "tests", env=env, capture_output=True, text=True)
+            self.assertIn("No such file or directory: 'git'", run.stderr, "setUpClass fails without git on PATH")
+            self.assertEqual(list(scratch.iterdir()), [], "the class cleanup removes the temp folder even when setUpClass fails")
 
 
 if __name__ == "__main__":

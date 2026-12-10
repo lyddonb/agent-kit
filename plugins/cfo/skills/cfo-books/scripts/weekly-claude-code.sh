@@ -27,9 +27,10 @@
 # are empty.
 # The quality books need books/skill-uses.csv (header only is fine).
 # --scheduled runs only from Sunday 06:00 to Monday 23:59 in $CFO_TZ, and only until one run of that
-# window has finished without a failure (its Sunday's date is kept in a stamp file). It skips a dark
-# wake, when the Mac is briefly awake with no display and the network may drop, and the next hour tries
-# again. A failed run leaves no stamp, so the next hour retries it. Outside those cases it prints nothing.
+# window has finished without a failure (its Sunday's date is kept in a stamp file). It skips a brief
+# dark wake, when the Mac woke with no display less than 15 minutes ago and may sleep again mid-run,
+# and the next hour tries again. A dark wake that has lasted longer is being held awake, and the job
+# runs. A failed run leaves no stamp, so the next hour retries it. Outside those cases it prints nothing.
 #
 # Needs git, gh (logged in) and uv; Vercel billing also needs the vercel CLI, logged in (without it,
 # that part is skipped). Test hooks: CFO_CLONE_URL (clone from here instead of GitHub),
@@ -37,7 +38,8 @@
 # CFO_UTC_TODAY (the UTC date that picks the Vercel week and closes the skill-use weeks). --scheduled:
 # CFO_NOW (the local date-time to use as now, like 2026-11-22T07:00), CFO_STATE_DIR (where the stamp
 # cfo-claude-code.done lives; default ~/Library/Application Support/agent-kit), CFO_PMSET (the pmset
-# to ask; default /usr/bin/pmset). Skill-use
+# to ask; default /usr/bin/pmset), CFO_SYSCTL (the sysctl to ask when the Mac last woke; default
+# /usr/sbin/sysctl). Skill-use
 # pass: QUALITY_BOOKS (checkout whose remote --quality-repo defaults to), QUALITY_CLONE_URL (clone
 # the quality books from here), QUALITY_PY (quality.py; default: bstack's, next to this plugin),
 # CFO_CURSOR_LOGS (Cursor logs dir).
@@ -210,6 +212,20 @@ fail() {
 trap 'fail "line $LINENO exited $?"' ERR
 py() { "${PY[@]}" -c "$@"; }
 
+# macOS calls any wake without Graphics a dark wake, whether it lasts seconds or days. A brief one goes
+# back to sleep on its own; one that has lasted DARK_WAKE_HELD_S is being held awake. An answer that
+# cannot be read counts as not brief, so a Mac without pmset or a wake time still runs. Sets CAPS.
+DARK_WAKE_HELD_S=900
+CAPS=""
+brief_dark_wake() {
+  local woke
+  CAPS=$("${CFO_PMSET:-/usr/bin/pmset}" -g systemstate 2>/dev/null | sed -n 's/^.*Current System Capabilities are: *//p' | head -n 1) || CAPS=""
+  case " $CAPS " in "  "|*" Graphics "*) return 1 ;; esac
+  woke=$("${CFO_SYSCTL:-/usr/sbin/sysctl}" -n kern.waketime 2>/dev/null | sed -n 's/^{ sec = \([0-9][0-9]*\),.*$/\1/p' | head -n 1) || woke=""
+  [ -n "$woke" ] || return 1
+  [ $(($(date +%s) - woke)) -lt "$DARK_WAKE_HELD_S" ]
+}
+
 STAMP="${CFO_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/cfo-claude-code.done"
 WINDOW=""
 if [ "$SCHEDULED" = 1 ]; then
@@ -225,11 +241,7 @@ elif day.weekday() == 0:
     print(day - datetime.timedelta(days=1))' "$TZNAME")
   [ -n "$WINDOW" ] || exit 0
   [ "$(cat "$STAMP" 2>/dev/null || true)" != "$WINDOW" ] || exit 0
-  CAPS=$("${CFO_PMSET:-/usr/bin/pmset}" -g systemstate 2>/dev/null | sed -n 's/^.*Current System Capabilities are: *//p' | head -n 1) || CAPS=""
-  case " $CAPS " in
-    "  "|*" Graphics "*) ;;
-    *) echo "cfo-claude-code: dark wake ($CAPS); trying again next hour"; exit 0 ;;
-  esac
+  if brief_dark_wake; then echo "cfo-claude-code: brief dark wake ($CAPS); trying again next hour"; exit 0; fi
 fi
 echo "cfo-claude-code: $(date -u +%FT%TZ) repo $REPO dry_run $DRY_RUN"
 

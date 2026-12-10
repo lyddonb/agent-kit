@@ -1240,8 +1240,9 @@ and the commit identity explicitly; the clone itself through that function, not 
 clone`; and a check of the commit's own file list before the push.
 **Where:** `plugins/cfo/skills/cfo-books/scripts/weekly-claude-code.sh`,
 `tests/test_weekly_claude_code.py`.
-The same change should take the dark-wake fix from architecture 0.8.1: this script also skips every
-wake without `Graphics`, so a Mac that stays in a long dark wake skips the whole window.
+The dark-wake fix from architecture 0.8.1 landed here on its own in cfo 0.9.2 (2026-12-09), at
+Beau's request: the scheduled run skips only a dark wake less than 15 minutes old. That change met
+this entry's trigger and did none of the work above, so this entry is due.
 **Depends on:** nothing. `daily-survey.sh` and `tests/test_arch_daily_survey.py` hold the
 pattern and the tests to copy once they merge.
 **Playbook:** Bug fix.

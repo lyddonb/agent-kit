@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "goal": "Remove the two test temp folders committed to main and stop test_next from leaving one behind when its class setup fails.",
+  "changed": [
+    "tests/test_next.py registers its temp folder's cleanup with addClassCleanup as soon as the folder exists, replacing a tearDownClass that unittest skips when setUpClass raises.",
+    "A new test runs NextTest with git off PATH and checks that no temp folder is left.",
+    "tests/tmp9dwm0amh and tests/tmpdoroavv9, committed in 4c4e8b8, are removed, and .gitignore ignores tests/tmp*/."
+  ],
+  "claims": [
+    {
+      "claim": "A failed setUpClass in test_next no longer leaves its temp folder",
+      "verdict": "VERIFIED",
+      "check": "Ran NextTest with TMPDIR at a scratch folder and git off PATH: before the fix setUpClass failed with FileNotFoundError and left tmpufest556; SetupFailureTest fails on the old code and passes with the fix; test_next: 6 tests OK",
+      "commit": "65c0e9e",
+      "record": "tests/test_next.py",
+      "remaining": "How git failed in the run that made the committed folders is inferred from what they hold (fixtures and ROADMAP.md, no bin or sessions.json), not observed"
+    },
+    {
+      "claim": "A new tests/tmp folder cannot be added by git add -A",
+      "verdict": "VERIFIED",
+      "check": "git check-ignore -v tests/tmpzz/f matched .gitignore:15 tests/tmp*/",
+      "commit": "65c0e9e",
+      "record": ".gitignore",
+      "remaining": ""
+    }
+  ],
+  "next": [],
+  "release": {
+    "note": "No plugin changes; test hygiene only."
+  }
+}
