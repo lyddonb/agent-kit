@@ -23,13 +23,17 @@ OK
 Ran 40 tests in 207.975s
 OK
 
-== Mutations run by a reviewer on a copy of 5f1b5d6, one test method each
+== Mutations on a copy of the code, one test method each (the first three by a reviewer at 5f1b5d6)
 retry_held call removed from next_job: test_a_stopped_head_is_not_run_again_while_the_machine_is_still_busy FAILS
 hold limit clause removed: test_a_held_head_runs_again_after_the_hold_limit_whatever_the_load FAILS
 cmd_run made to consult the hold: test_a_run_typed_by_hand_is_never_held FAILS
-every pending head held, not only a stopped one: passed at 5f1b5d6; b615901 adds test_a_run_that_died_is_run_again_whatever_the_load for it
+every pending head held, not only a stopped one (run on a copy of d043bde): test_a_run_that_died_is_run_again_whatever_the_load FAILS, 'pending' != 'success'
 
 == make check validate versions at b615901
 kitgen: 29 generated files and 30 files with GENERATED blocks up to date
 validate: 46 skills in 8 plugins, 190 script commands, 0 errors, 0 warnings
 versions: 0 plugin(s) changed without a version bump
+
+== At d043bde: the died-run test and tests.test_local_ci_replay
+Ran 18 tests in 4.381s
+OK

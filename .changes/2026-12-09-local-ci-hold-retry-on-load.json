@@ -19,10 +19,18 @@
     {
       "claim": "Nothing else is held: a run typed by hand, a head with no status, a run that died, and the early same-files verdict for a held default branch head all go ahead at a high load. No head is held without end: an unreadable load or stop time holds nothing.",
       "verdict": "VERIFIED",
-      "check": "tests.test_local_ci TimeLimitTest (13 tests) with SameFilesTest and QueueTest: 40 tests pass; a reviewer's mutations of the hold each fail a test",
-      "commit": "b615901",
+      "check": "tests.test_local_ci TimeLimitTest (13 tests) with SameFilesTest and QueueTest: 40 tests pass; four mutations of the hold each fail a test",
+      "commit": "d043bde",
       "record": ".changes/2026-12-09-local-ci-hold-retry-on-load/proof.txt",
-      "remaining": "The mutation for holding every pending head passed before the review fixes; the test added for it was not re-run against that mutation."
+      "remaining": "Checked by tests only, with the load pinned; no real load was involved."
+    },
+    {
+      "claim": "The hold prevents a red status that has happened on a real machine.",
+      "verdict": "UNCHECKED",
+      "check": "none: on the machine this was written for, no recorded stop has yet been followed by a second stop, so no past outcome would have changed",
+      "commit": "d043bde",
+      "record": ".changes/2026-12-09-local-ci-hold-retry-on-load/proof.txt",
+      "remaining": "The case it guards is a retry started in the same busy spell as the stop. It is reasoned from how the retry works, not seen."
     },
     {
       "claim": "8 for each core is the right load limit.",
