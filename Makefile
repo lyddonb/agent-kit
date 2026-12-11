@@ -15,7 +15,7 @@ help:
 	@echo "make validate         portability lint for skills and plugins"
 	@echo "make versions         fail if a plugin changed since BASE (default origin/main) without a version bump"
 	@echo "make claude-validate  run 'claude plugin validate --strict' on every plugin and the marketplace"
-	@echo "make unit             unit tests for the scripts skills ship (QUALITY_FULL_SEEDS=1 runs every property-test seed)"
+	@echo "make unit             unit tests the change since TESTS_BASE (default origin/main) can break; all of them on main or with TESTS_BASE= (QUALITY_FULL_SEEDS=1 runs every property-test seed)"
 	@echo "make record           the same tests through the quality recorder; writes per-test time and outcome to RECORD_OUT"
 	@echo "make all              gen + validate + claude-validate"
 
@@ -39,14 +39,18 @@ claude-validate:
 
 test: check validate unit
 
-unit:
-	$(PYTHON) -m unittest discover -s tests
+# tools/affected_tests.py holds the table of which tests each path needs. TESTS_BASE= runs them all.
+TESTS_BASE ?= origin/main
+AFFECTED = $(PYTHON) tools/affected_tests.py --base "$(TESTS_BASE)" --
 
-# The same suite, run as `make unit` runs it, with per-test time and outcome written for the
+unit:
+	$(AFFECTED) $(PYTHON) -m unittest discover -s {tests}
+
+# The same tests, chosen and run as `make unit` does, with per-test time and outcome written for the
 # quality books (lyddonb/quality). CI uses this and uploads the file.
 RECORD_OUT ?= $(or $(RUNNER_TEMP),$(TMPDIR),/tmp)/test-results.jsonl
 RECORD_WORKERS ?= 1
 record:
-	$(PYTHON) plugins/bstack/skills/qualitydirector/scripts/quality.py record tests --out "$(RECORD_OUT)" --repo agent-kit --workers $(RECORD_WORKERS)
+	$(AFFECTED) $(PYTHON) plugins/bstack/skills/qualitydirector/scripts/quality.py record {tests} --out "$(RECORD_OUT)" --repo agent-kit --workers $(RECORD_WORKERS)
 
 all: gen validate claude-validate

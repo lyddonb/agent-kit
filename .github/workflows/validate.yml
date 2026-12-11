@@ -65,7 +65,9 @@ jobs:
         env:
           # the two heaviest property tests check 5 seeds on a pull request or push, all 40 weekly
           QUALITY_FULL_SEEDS: ${{ github.event_name == 'schedule' && '1' || '0' }}
-        run: make record RECORD_OUT="$RUNNER_TEMP/test-results.jsonl" RECORD_WORKERS="$(nproc)"
+          # A pull request runs the tests its change can break. Empty, on main and the weekly run, means all.
+          TESTS_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: make record RECORD_OUT="$RUNNER_TEMP/test-results.jsonl" RECORD_WORKERS="$(nproc)" TESTS_BASE="$TESTS_BASE"
 
       - name: Upload the test record
         if: always()
