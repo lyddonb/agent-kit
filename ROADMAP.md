@@ -1225,6 +1225,7 @@ now skips only a dark wake less than 15 minutes old, and `--run-now` says when t
 hour means nothing will run. Not yet seen: a run the schedule started during a held dark wake.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
+**Code landed 2026-12-10** in cfo 0.10.0 (this entry's pull request): every case under "Done when" that a test can reach passes, and a hand `--dry-run` of the new script against the real books exited 0. Still open: the installed agent pushing one real week's rows, which the next scheduled window (Sunday 2026-12-13) shows. Mark this done when that push lands. The commits are now authored by `agent-kit cfo weekly job`.
 **What:** `weekly-claude-code.sh` clones two books repos and then works inside each clone
 (`cd "$B"`, `cd "$Q"`). It runs `uv run --no-project` from there, and uv still reads a `uv.toml`
 in the working directory, so a file committed to the books can set uv's cache folder or where it

@@ -23,7 +23,7 @@
 
 - `principles`: Named engineering principles (prove it works, fix root causes, subtract before you add, build the lever, and 20 more) that steer how an agent designs, builds and verifies.
 
-## bstack 0.73.1
+## bstack 0.73.2
 
 - `architect`: Design before code: sketch two structurally different shapes, pick one; for /architect and "design this".
 - `arena`: Run N candidates at one task, score them with a judge on another model, graft the best; "arena this".
@@ -74,7 +74,7 @@
 - subagent `beau-agent` (Claude Code)
 - subagent `comment-sicko` (Claude Code)
 
-## cfo 0.9.3
+## cfo 0.10.0
 
 - `cfo-books`: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions).
 - `cfo-brief`: Weekly CFO routine: collect receipts, check spend against budget, find waste and renewals, write a brief.

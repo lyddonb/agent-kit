@@ -3,6 +3,16 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.73.2 (2026-12-10)
+
+- beau-help lists cfo 0.10.0, whose weekly job runs git and uv where the books cannot configure them.
+
+## cfo 0.10.0 (2026-12-10)
+
+- `weekly-claude-code.sh` runs its tools where a books repo cannot configure them (R61). Every git command goes through one function with the user's and the system's git configuration off, no hooks and no fsmonitor, so a filter the books' `.gitattributes` selects or a `core.hooksPath` into the clone never runs. uv runs with `--no-config` from a folder outside the clones, so a `uv.toml` in the books cannot move its cache or fail the run.
+- The job clones over https with `gh`'s login instead of `gh repo clone`, and its commits are authored by `agent-kit cfo weekly job`, not by the user's git identity.
+- A commit that holds any file but the one the pass writes fails the run and is not pushed.
+
 ## bstack 0.73.1 (2026-12-10)
 
 - beau-help lists cfo 0.9.3, whose weekly job's `--run-now` says when it will do nothing.
