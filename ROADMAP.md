@@ -24,8 +24,9 @@ verified there; the others are written from current vendor docs but not exercise
 **Status (2026-11-27):** Codex CLI and Cursor CLI done; results are in
 [docs/INSTALL.md, Tested installs](docs/INSTALL.md#tested-installs). Codex CLI 0.172.0
 installs all 7 plugins from GitHub, and its skills and context7 load. Cursor loads every
-skill from a clone; its marketplace install and MCP are unproven. The Codex app, Cursor
-app, Copilot in VS Code, pi and OpenCode wait on Beau in HUMAN_TASKS H4.
+skill from a clone; its marketplace install and MCP are unproven. The Codex app and the Cursor
+app wait on Beau in HUMAN_TASKS H4. Copilot in VS Code, pi and OpenCode were dropped from H4 on
+2026-12-10 and stay untested.
 
 ## P1
 
@@ -176,8 +177,9 @@ playbook comparison and the triggering cases stay here and draw their sessions f
 **What:** Upstream commit 00b14f1 tightened the prompts of principles, reflect, unslop and
 why. `why` came over already distilled (ported at 11713c6). Diff the rest against
 `agentfiles update pstack --diff` and adopt what keeps meaning while cutting words.
-**Why not done:** It is Beau's call (agentfiles' HUMAN_TASKS, "Review the pending pstack changes"), and the gain is
-shorter prompts, not new behavior.
+**Why not done:** The gain is shorter prompts, not new behavior. Beau made the call on 2026-12-10
+(agentfiles' HUMAN_TASKS H11): adopt the distillation here with no separate review by him, and
+skip `/ketchup`.
 **Prioritize when:** before the next round of beau-mode tuning (R10), so edits land on the
 current text.
 
