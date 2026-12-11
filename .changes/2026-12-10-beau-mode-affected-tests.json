@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "goal": "Stop beau-mode agents from running the full test suite locally: run the tests for the code they changed and leave the full suite to CI.",
+  "changed": [
+    "beau-mode's Green means every check rule: run the tests for the changed code and anything CI can't cover locally; the push's CI run is the full-suite check.",
+    "Large work item step 7 drops its once-per-push local full-suite run.",
+    "bstack 0.74.0."
+  ],
+  "claims": [
+    {
+      "claim": "The generated catalog, the what's-new list and the docs that read skill text accept the new rule text and version.",
+      "verdict": "VERIFIED",
+      "check": "make gen validate versions pass; the tests that read these files (test_kitgen_catalog, test_whats_new, test_risk_lifecycle_doc) pass",
+      "commit": "0744c8f",
+      "record": ".changes/2026-12-10-beau-mode-affected-tests/tests.txt",
+      "remaining": "The full suite is left to CI, as the new rule says."
+    },
+    {
+      "claim": "Agents following beau-mode stop running the full suite locally.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "0744c8f",
+      "record": "",
+      "remaining": "Not observed in a live session yet; the rerun load check measured the old rule (a 10-minute local make unit in a 35-minute run)."
+    }
+  ],
+  "next": [
+    {
+      "item": "Scope agent-kit's test run by plugin, so a bstack change does not run the quality, cfo and arch suites",
+      "source": "inferred",
+      "why_now": "2,084 tests ran in week 2026-W49; about 860 test the Quality Director's scripts, 390 the CFO books and 330 the architecture books",
+      "impact": "Agents and CI run the few hundred tests a change touches instead of all of them"
+    }
+  ],
+  "release": {
+    "note": "beau-mode agents run the tests for the code they changed and leave the full suite to CI."
+  }
+}
