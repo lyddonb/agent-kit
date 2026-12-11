@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.73.1 (2026-12-10)
+
+- beau-help lists cfo 0.9.3, whose weekly job's `--run-now` says when it will do nothing.
+
+## cfo 0.9.3 (2026-12-10)
+
+- `weekly-claude-code.sh --run-now` says when the scheduled job would do nothing, because it is outside the Sunday 06:00 to Monday 23:59 window or the week is already done, and starts nothing. It used to print `Started` either way. To run a done week again, delete the stamp file the message names.
+
 ## bstack 0.73.0 (2026-12-09)
 
 - local-ci no longer retries a run that was stopped at the time limit while the machine is still busy. The head runs again once the five-minute load average is at or under 8 for each core, or two hours after the stop, so one long busy spell does not stop the same commit twice and turn it red.

@@ -773,6 +773,53 @@ class WeeklyJob(unittest.TestCase):
                 self.assertNotIn("dark wake", r.stdout)
                 self.assertNotEqual(r.returncode, 0, "the run starts, and fails on the missing repo")
 
+    def run_now(self, now: str) -> subprocess.CompletedProcess:
+        self.schedule()
+        stub = self.tmp / "bin/launchctl"
+        stub.write_text(STUB_RECORDER)
+        stub.chmod(0o755)
+        self.assertEqual(shutil.which("launchctl", path=self.env["PATH"]), str(stub), "the real launchctl is out of reach")
+        self.env["CFO_NOW"] = now
+        return subprocess.run(["bash", str(SCRIPT), "--run-now"], env=self.env, capture_output=True, text=True)
+
+    def kickstarts(self) -> int:
+        return self.notes.read_text().count("launchctl kickstart ") if self.notes.exists() else 0
+
+    def test_run_now_starts_the_agent_inside_an_unfinished_window(self):
+        for now in (f"{self.SUNDAY}T07:00", "2026-11-23T10:00"):
+            with self.subTest(now=now):
+                before = self.kickstarts()
+                r = self.run_now(now)
+                self.assertEqual((r.returncode, self.kickstarts() - before), (0, 1), r.stdout + r.stderr)
+                self.assertIn("Started", r.stdout)
+
+    def test_run_now_says_so_outside_the_window(self):
+        for now in ("2026-11-22T05:59", "2026-11-25T07:00"):
+            with self.subTest(now=now):
+                r = self.run_now(now)
+                self.assertEqual((r.returncode, self.kickstarts()), (0, 0), "nothing is started when the job would do nothing")
+                self.assertNotIn("Started", r.stdout)
+                self.assertIn("Sunday 06:00 to Monday 23:59", r.stdout)
+
+    def test_run_now_says_so_when_the_week_is_already_done(self):
+        self.schedule()
+        self.write_stamp(self.SUNDAY)
+        r = self.run_now("2026-11-23T10:00")
+        self.assertEqual((r.returncode, self.kickstarts()), (0, 0), "nothing is started when the job would do nothing")
+        self.assertNotIn("Started", r.stdout)
+        self.assertIn(f"already done for the week of {self.SUNDAY}", r.stdout)
+        self.assertIn(str(self.stamp), r.stdout, "it names the file that holds the week back")
+        self.stamp.unlink()
+        again = self.run_now("2026-11-23T10:00")
+        self.assertEqual(self.kickstarts(), 1, "with the stamp gone, as the message says, it starts")
+        self.assertIn("Started", again.stdout)
+
+    def test_run_now_starts_the_agent_the_week_after_a_done_week(self):
+        self.schedule()
+        self.write_stamp(self.SUNDAY)
+        r = self.run_now("2026-11-29T07:00")
+        self.assertEqual((r.returncode, self.kickstarts()), (0, 1), r.stdout + r.stderr)
+
     def test_a_failed_run_is_retried_then_a_finished_week_is_left_alone(self):
         self.schedule()
         branch = f"cfo/brief-{this_sunday().isoformat()}"
