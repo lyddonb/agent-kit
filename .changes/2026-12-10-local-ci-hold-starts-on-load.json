@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "goal": "\"hold first runs while load is high too\": on a busy machine a first run uses the slot for the whole time limit and is stopped, so a tick should not start it until the machine can finish one.",
+  "changed": [
+    "A tick starts no run while the five-minute load average is over 8 for each core. Until now only the retry of a stopped run waited. A head runs once the load is at or under the limit, or after it has waited two hours.",
+    "A waiting head says so: a head with no stop to count from gets one `waiting for load` status, once, and its wait counts from that status, also after a run that died.",
+    "What takes no run does not wait: a default branch head whose files already passed, and a pull request head that conflicts with its base. A `run` typed by hand never waits.",
+    "Each results line a run writes has `start_load_per_core`. `RETRY_LOAD_PER_CORE` and `RETRY_HOLD_LIMIT` are now `HOLD_LOAD_PER_CORE` and `HOLD_LIMIT`."
+  ],
+  "claims": [
+    {
+      "claim": "At a load over the limit a tick starts no run for a head with no status, a head whose run died, a stopped head or a default branch head; each waiting head has exactly one `waiting for load` status however many ticks pass, and runs to a verdict once the load is down.",
+      "verdict": "VERIFIED",
+      "check": "the real local_ci.py tick as a subprocess against a real git remote and a stub gh, with the load pinned by LOCAL_CI_LOAD_PER_CORE; six of these tests failed before the change",
+      "commit": "b00d3c8",
+      "record": ".changes/2026-12-10-local-ci-hold-starts-on-load/proof.txt",
+      "remaining": "Not watched on the installed agent or under a real load: nothing was installed or run against real repos."
+    },
+    {
+      "claim": "No head waits without end: the wait ends two hours after it began, a run that dies does not start it again, and a wait that cannot be posted or timed holds nothing. Two stops after a wait are still a failure.",
+      "verdict": "VERIFIED",
+      "check": "tests.test_local_ci LoadHoldTest and TimeLimitTest, 23 tests; eight mutations of the hold each fail a test",
+      "commit": "c8c43d9",
+      "record": ".changes/2026-12-10-local-ci-hold-starts-on-load/proof.txt",
+      "remaining": "A head that stays busy can now take five hours to turn red where it took three: two hours' wait before each of its two runs."
+    },
+    {
+      "claim": "A run typed by hand, a pass of the same files and a conflicted pull request head get their answer at any load.",
+      "verdict": "VERIFIED",
+      "check": "tests.test_local_ci LoadHoldTest with SameFilesTest, QueueTest and the replay tests: 44 more tests pass",
+      "commit": "c8c43d9",
+      "record": ".changes/2026-12-10-local-ci-hold-starts-on-load/proof.txt",
+      "remaining": "A waiting pull request head is fetched and checked for a conflict once, before its wait is posted; one that comes to conflict later is told at the end of its wait."
+    },
+    {
+      "claim": "8 for each core is the right load limit, and holding first runs gets commits their verdicts sooner.",
+      "verdict": "UNCHECKED",
+      "check": "none: no load was recorded for runs that passed, so nothing shows the load at which a run can still finish",
+      "commit": "c8c43d9",
+      "record": ".changes/2026-12-10-local-ci-hold-starts-on-load/proof.txt",
+      "remaining": "A limit set too low now makes every commit wait up to two hours, not only a stopped one. Runs now record the load they started at."
+    },
+    {
+      "claim": "The whole test suite passes.",
+      "verdict": "UNCHECKED",
+      "check": "every local-ci and replay test passed at b00d3c8 (108), then 67 of them again at c8c43d9, with make check, validate and versions; the rest of the suite was not run locally",
+      "commit": "c8c43d9",
+      "record": ".changes/2026-12-10-local-ci-hold-starts-on-load/proof.txt",
+      "remaining": "CI runs the whole suite on the pull request."
+    }
+  ],
+  "next": [
+    {
+      "item": "Set the load limit from `start_load_per_core`: the highest load at which runs pass against the loads at which they are stopped.",
+      "source": "inferred: the unchecked limit claim in this record",
+      "why_now": "After a week of runs have recorded their start load. This is the first change where a wrong limit delays every commit.",
+      "impact": "Everyone waiting on a pull request: a limit too low costs each one up to two hours, a limit too high brings the stops back."
+    },
+    {
+      "item": "`test_a_second_stop_in_a_row_is_a_failure_with_the_log` failed once for a reviewer running six suites at once: the run was killed at its one-second limit before its first line reached the log.",
+      "source": "inferred: seen once in this review, on a copy of the code changed for another reason",
+      "why_now": "Not reproduced, so not fixed here. Measure it under load before changing the test.",
+      "impact": "Whoever runs the suite on a busy machine sees a red test that is not about their change."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.74.0"
+  }
+}
