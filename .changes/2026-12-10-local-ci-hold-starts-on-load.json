@@ -38,7 +38,7 @@
       "check": "none: no load was recorded for runs that passed, so nothing shows the load at which a run can still finish",
       "commit": "c8c43d9",
       "record": ".changes/2026-12-10-local-ci-hold-starts-on-load/proof.txt",
-      "remaining": "A limit set too low now makes every commit wait up to two hours, not only a stopped one. Runs now record the load they started at."
+      "remaining": "A limit set too low now makes every commit wait up to two hours, not only a stopped one. The load a tick reads straight after a run includes that run, so heads in a queue may hold each other for a few minutes. Runs now record the load they started at."
     },
     {
       "claim": "The whole test suite passes.",
