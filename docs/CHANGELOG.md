@@ -3,6 +3,10 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.74.0 (2026-12-10)
+
+- beau-mode no longer has agents run the full test suite locally. They run the tests for the code they changed and anything CI can't cover, and the push's CI run is the full-suite check. Large work item units follow the same rule.
+
 ## bstack 0.73.1 (2026-12-10)
 
 - beau-help lists cfo 0.9.3, whose weekly job's `--run-now` says when it will do nothing.
