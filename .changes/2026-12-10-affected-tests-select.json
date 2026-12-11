@@ -8,12 +8,20 @@
   ],
   "claims": [
     {
-      "claim": "A beau-mode-only change runs 12 of 58 test modules and none of the quality, CFO or architecture ones.",
+      "claim": "A beau-mode-only change runs 12 of 58 test modules, 173 of 2247 tests, and none of the quality, CFO, architecture or local-ci ones.",
       "verdict": "VERIFIED",
-      "check": "make record TESTS_BASE=HEAD with one file added under beau-mode: 173 tests in about 8 s, exit 0; test_affected_tests holds a bstack pull request's file list to the same",
+      "check": "make record and make unit with a file added under beau-mode, both exit 0; test_affected_tests holds a bstack pull request's file list to the exact module set",
       "commit": "d49c759",
       "record": ".changes/2026-12-10-affected-tests-select/tests.txt",
       "remaining": ""
+    },
+    {
+      "claim": "Most recent pull requests would have run a subset: 51 of the last 60.",
+      "verdict": "VERIFIED",
+      "check": "select() applied to each merged pull request's file list",
+      "commit": "d0ebd60",
+      "record": ".changes/2026-12-10-affected-tests-select/tests.txt",
+      "remaining": "It replays the selection, not whether a skipped test would have failed."
     },
     {
       "claim": "Every test module passes when run from the selector's linked folder.",
@@ -44,8 +52,8 @@
     {
       "item": "Have the quality summary keep partial pull request runs out of a repo's suite time",
       "source": "inferred",
-      "why_now": "The summary takes a median over every recorded run, and pull request runs now cover only part of the suite",
-      "impact": "The weekly brief's suite time for agent-kit would read faster than the full suite is"
+      "why_now": "The summary takes its suite-time median over every recorded run, and its test count from the latest run; pull request runs now cover only part of the suite",
+      "impact": "The weekly brief would show agent-kit's suite as faster and smaller than it is"
     }
   ],
   "release": {
