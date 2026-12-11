@@ -1,0 +1,20 @@
+Before the fix (the tests-only commit), the eleven new tests:
+FAIL: test_a_hostile_global_filter_selected_by_the_books_never_runs           (the filter ran)
+FAIL: test_a_hostile_global_filter_selected_by_the_quality_books_never_runs   (the filter ran)
+FAIL: test_a_hostile_global_hooks_path_pointing_into_the_books_never_runs     (a hook ran)
+FAIL: test_a_hostile_global_fsmonitor_program_never_runs                      (the program ran)
+FAIL: test_a_uv_toml_in_the_books_cannot_move_uvs_cache                       (real uv; the folder was created)
+FAIL: test_a_uv_toml_in_the_books_with_an_unknown_key_cannot_fail_the_run     (real uv; the run exited 1)
+FAIL: test_a_cfo_commit_that_holds_another_file_is_never_pushed               (pushed, exit 0)
+FAIL: test_a_skill_use_commit_that_holds_another_file_is_never_pushed         (pushed, exit 0)
+FAIL: test_the_users_git_identity_is_never_what_signs_the_commits             (the user's identity signed)
+FAIL: test_git_is_spelled_out_in_one_function_that_switches_the_configuration_off
+FAIL: test_uv_reads_no_configuration_and_the_job_never_works_inside_a_clone
+
+After the fix: the whole of tests/test_weekly_claude_code.py, 62 tests, none skipped.
+61 passed; the one failure was the last test above, which found a second `uv run` without
+--no-config in --install. With that fixed, it and the install tests pass.
+
+By hand, after the fix: the script with the installed agent's own options and PATH plus --dry-run,
+against the real books repos, with the real git, gh and uv. Exit 0. Both clones, both branch picks
+and both passes ran; nothing was pushed. Its output is not kept here.
