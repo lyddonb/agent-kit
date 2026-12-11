@@ -134,6 +134,13 @@ class RunTest(unittest.TestCase):
         self.write("plugins/cfo/skills/cfo-books/scripts/books.py", "x = 1\n")
         self.assertEqual(self.run_tool(), ["test_books", "test_cases"])
 
+    def test_a_committed_change_on_a_detached_head_runs_only_its_modules(self):
+        self.write("plugins/cfo/skills/cfo-books/scripts/books.py", "x = 1\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+        self.git("checkout", "-q", "--detach")
+        self.assertEqual(self.run_tool(), ["test_books", "test_cases"], "CI checks a pull request out detached")
+
     def test_main_and_an_empty_or_unknown_base_run_everything(self):
         self.write("plugins/cfo/skills/cfo-books/scripts/books.py", "x = 1\n")
         everything = ["test_books", "test_cases", "test_quality"]
