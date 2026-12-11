@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("affected_tests", ROOT / "tools/affected_tests.py")
@@ -158,6 +159,10 @@ class RunTest(TempRepo):
 class HeavySlotTest(TempRepo):
     def setUp(self):
         super().setUp()
+        held_by_this_run = mock.patch.dict(os.environ)
+        held_by_this_run.start()
+        self.addCleanup(held_by_this_run.stop)
+        os.environ.pop(affected.SLOT_ENV, None)
         self.slot = self.root.parent / f"{self.root.name}.slot"
         for path in (self.slot, self.slot.with_suffix(".ci-waiting")):
             self.addCleanup(path.unlink, missing_ok=True)
@@ -195,7 +200,6 @@ class HeavySlotTest(TempRepo):
     def test_a_full_run_started_by_a_slot_holder_does_not_wait(self):
         slept = self.waits()
         os.environ[affected.SLOT_ENV] = "held"
-        self.addCleanup(os.environ.pop, affected.SLOT_ENV, None)
         self.assertEqual(self.run_tool(base=""), ["test_books", "test_cases", "test_quality"])
         self.assertEqual(slept, [])
 
