@@ -74,6 +74,13 @@ weekly brief reference say a `null` is no evidence that a test catches nothing.
 **Why:** since R73, agent-kit records only its weekly run, so all three read empty and a brief
 could take that as tests worth cutting.
 
+### R75. A brief's numbers are held to their own fields
+**Done 2026-12-10.** `quality.py brief-check` checks each cell of a table that declares its fields,
+each number written after a field name, and rejects units no summary field has. A bare number in a
+sentence still only has to be somewhere in the summary. `books.py` and `arch.py` check as before.
+**Why:** any value anywhere in the summary passed, so a swapped cell or a quoted size limit that
+matched an unrelated count got through.
+
 ## P2
 
 ### R5. Codex and Cursor overlays

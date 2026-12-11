@@ -1,0 +1,12 @@
+An invented brief with swapped cells and a quoted size cap. The summary says alpha has runs 14 and red_runs 2.
+
+$ quality.py brief-check invented.md   (before: agent-kit 2beddd9)
+ok, 3 numbers, all in the summary
+exit 0
+
+$ quality.py brief-check invented.md   (after: f83b0ed)
+line 3: 32 MB: no summary field is in that unit; say it in words
+line 8: column 2 says 2; the summary has repos.alpha.runs = 14
+line 8: column 3 says 14; the summary has repos.alpha.red_runs = 2
+3 problems
+exit 1
