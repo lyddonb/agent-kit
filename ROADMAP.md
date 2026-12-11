@@ -1243,7 +1243,7 @@ clone`; and a check of the commit's own file list before the push.
 `tests/test_weekly_claude_code.py`.
 The dark-wake fix from architecture 0.8.1 landed here on its own in cfo 0.9.2 (2026-12-09), at
 Beau's request: the scheduled run skips only a dark wake less than 15 minutes old. That change met
-this entry's trigger and did none of the work above, so this entry is due.
+this entry's trigger and did none of the work above, so this entry came due.
 **Depends on:** nothing. `daily-survey.sh` and `tests/test_arch_daily_survey.py` hold the
 pattern and the tests to copy once they merge.
 **Playbook:** Bug fix.
@@ -1255,8 +1255,8 @@ pushes; a commit that holds a file outside the allowed list is not pushed; and t
 agent still pushes one real week's rows.
 **Why not done:** found 2026-11-29 by the two reviews of `daily-survey.sh`, which was modeled
 on this script. Both books repos are private and only their owner and his own agents write to
-them, so the way in is a commit that already has write access. The risk is low and the job
-keeps running as it is.
+them, so the way in is a commit that already has write access. The risk was low and the job
+kept running as it was until the code landed.
 **Prioritize when:** the next change to `weekly-claude-code.sh`, or before a books repo takes
 commits from anyone or anything other than its owner's own sessions, whichever comes first.
 
