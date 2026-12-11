@@ -49,6 +49,8 @@ elif method == "GET" and url == R + "/actions/runs":
 elif method == "GET" and re.fullmatch(R + r"/actions/runs/\d+/jobs", url):
     out = {"jobs": st["jobs"][url.split("/")[-2]]}
 elif method == "POST" and url.startswith(R + "/statuses/"):
+    if body["description"].startswith(root.get("refuse_status", "\0")):
+        sys.exit("stub gh: status refused")
     body["updated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     st["statuses"].setdefault(url.split("/")[-1], []).append(body)
 elif method == "GET" and re.fullmatch(R + r"/issues/\d+/comments", url):
@@ -786,15 +788,18 @@ class TimeLimitTest(Harness):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.states(sha)[-1], "success")
 
-    def test_a_head_that_was_not_stopped_runs_whatever_the_load(self):
+    def test_a_stopped_head_and_a_new_head_both_wait_while_the_machine_is_busy(self):
         held = self.stop_once(7)
         other = self.add_pr(8, "echo ok")
         self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
         p = self.run_ci("tick", "--timeout", "120")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(self.started().count(held), 1)
-        self.assertEqual(self.final(other)[-1]["state"], "success", "only the retry of a stopped head waits")
-        self.assertEqual(self.states(held), ["pending", "pending"])
+        self.assertEqual(self.started(), [held], "no run starts at this load")
+        self.assertEqual(self.states(held), ["pending", "pending"], "the stop is its own clock: no second status")
+        waits = [d for d in (x.get("description", "") for x in self.read_state()["statuses"][other])
+                 if d.startswith("waiting for load")]
+        self.assertEqual(len(waits), 1, "the new head is told it waits")
+        self.assertEqual(self.final(other), [])
 
     def test_a_load_that_cannot_be_read_holds_nothing(self):
         for number, load in ((9, "not a number"), (10, "nan"), (11, "inf"), (12, "-3")):
@@ -819,17 +824,6 @@ class TimeLimitTest(Harness):
                 p = self.run_ci("tick", "--timeout", "120")
                 self.assertEqual(p.returncode, 0, p.stderr)
                 self.assertEqual(self.states(sha)[-1], "success", "a hold with no end is worse than a retry")
-
-    def test_a_run_that_died_is_run_again_whatever_the_load(self):
-        sha = self.add_pr(15, "echo ok")
-        st = self.read_state()
-        half_an_hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1800))
-        st["statuses"][sha] = [{"state": "pending", "context": "local-ci", "description": "running on testhost",
-                                "updated_at": half_an_hour_ago}]
-        self.write_state(st)
-        self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
-        self.run_ci("tick", "--timeout", "120")
-        self.assertEqual(self.states(sha)[-1], "success", "only a stop for time is held, not every old pending")
 
     def test_a_held_default_branch_head_still_takes_a_pass_of_the_same_files(self):
         pr = self.add_pr(16, "echo ok")
@@ -863,6 +857,153 @@ class TimeLimitTest(Harness):
         self.fast.touch()
         self.run_ci("tick", "--timeout", "120")
         self.assertEqual(self.states(sha)[-1], "success")
+
+
+class LoadHoldTest(Harness):
+    """A tick starts no run while the machine is too busy to finish one. A head waits at most the hold limit."""
+
+    BUSY = "20"
+
+    def setUp(self):
+        super().setUp()
+        st = self.read_state()
+        st["statuses"][self.main_sha] = [{"state": "success", "context": "local-ci", "updated_at": "2000-01-01T00:00:00Z"}]
+        self.write_state(st)
+
+    def said(self, sha):
+        return [s.get("description", "") for s in self.read_state()["statuses"].get(sha, [])]
+
+    def ago(self, seconds):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+
+    def tick(self, load, timeout="120"):
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = load
+        p = self.run_ci("tick", "--timeout", timeout)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p
+
+    def wait_since(self, sha, seconds):
+        st = self.read_state()
+        st["statuses"][sha][-1]["updated_at"] = self.ago(seconds)
+        self.write_state(st)
+
+    def test_a_first_run_waits_while_the_machine_is_busy_and_says_so_once(self):
+        sha = self.add_pr(1, "echo ok")
+        p = self.tick(self.BUSY)
+        self.assertEqual(self.started(), [], "no run starts at this load")
+        self.assertEqual(len(self.said(sha)), 1)
+        said = self.said(sha)[0]
+        self.assertRegex(said, r"^waiting for load on testhost \(load \d+\): runs while the head at load \d+ or less or after 2h$")
+        self.assertLessEqual(len(said.replace("testhost", "x" * 40).replace("load 200)", "load 99999)")), 140,
+                             "GitHub cuts a description at 140 characters")
+        self.assertIn("held", p.stdout)
+        self.assertEqual(self.read_state()["comments"], [], "a wait opens no comment")
+        self.tick(self.BUSY)
+        self.assertEqual(len(self.said(sha)), 1, "a second status would start the wait again, with no end")
+        self.tick("1")
+        self.assertEqual(self.started(), [sha], "once the load is down the head runs")
+        self.assertEqual(self.final(sha)[-1]["state"], "success")
+
+    def test_a_wait_ends_at_the_hold_limit_whatever_the_load(self):
+        sha = self.add_pr(2, "echo ok")
+        self.tick(self.BUSY)
+        self.wait_since(sha, 1800)
+        self.tick(self.BUSY)
+        self.assertEqual(self.started(), [], "half an hour is inside the limit")
+        self.wait_since(sha, 2 * 3600 + 60)
+        self.tick(self.BUSY)
+        self.assertEqual(self.final(sha)[-1]["state"], "success", "a machine that never calms down still gives a verdict")
+
+    def test_a_run_typed_by_hand_runs_a_waiting_head(self):
+        sha = self.add_pr(3, "echo ok")
+        self.tick(self.BUSY)
+        p = self.run_ci("run", "--pr", "3", "--timeout", "120")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.final(sha)[-1]["state"], "success")
+
+    def test_a_run_that_died_waits_too(self):
+        sha = self.add_pr(4, "echo ok")
+        st = self.read_state()
+        st["statuses"][sha] = [{"state": "pending", "context": "local-ci", "description": "running on testhost",
+                                "updated_at": self.ago(1800)}]
+        self.write_state(st)
+        self.tick(self.BUSY)
+        self.assertEqual(self.started(), [])
+        self.assertTrue(self.said(sha)[-1].startswith("waiting for load"), "the status no longer says a run is going")
+        self.tick("1")
+        self.assertEqual(self.final(sha)[-1]["state"], "success")
+
+    def test_a_wait_does_not_start_again_after_a_run_that_died(self):
+        sha = self.add_pr(9, "echo ok")
+        self.tick(self.BUSY)
+        self.wait_since(sha, 3600)
+        st = self.read_state()
+        st["statuses"][sha].append({"state": "pending", "context": "local-ci", "description": "running on testhost",
+                                    "updated_at": self.ago(1800)})
+        self.write_state(st)
+        self.tick(self.BUSY)
+        self.assertEqual([d[:16] for d in self.said(sha)], ["waiting for load", "running on testh"],
+                         "the head has waited an hour already: a second wait would give it two more")
+        st = self.read_state()
+        st["statuses"][sha][0]["updated_at"] = self.ago(2 * 3600 + 60)
+        self.write_state(st)
+        self.tick(self.BUSY)
+        self.assertEqual(self.final(sha)[-1]["state"], "success", "two hours after its wait began the head runs")
+
+    def test_a_conflicted_pr_is_told_to_rebase_whatever_the_load(self):
+        old_main = self.read_state()["branches"]["main"]
+        self.add_pr(10, "echo first")
+        self.move_main("echo main moved")
+        st = self.read_state()
+        st["statuses"][st["branches"]["main"]] = [{"state": "success", "context": "local-ci",
+                                                   "updated_at": "2000-01-01T00:00:00Z"}]
+        self.write_state(st)
+        new = self.repush(10, "echo fixed", onto=old_main)
+        self.assertTrue(self.conflicts_with_main(new), "the fixture must really conflict")
+        self.tick(self.BUSY)
+        self.assertEqual([s["state"] for s in self.read_state()["statuses"][new]], ["error"],
+                         "an answer that takes no run does not wait for a quiet machine")
+
+    def test_a_default_branch_head_that_needs_a_run_waits_too(self):
+        sha = self.move_main("echo ok")
+        self.tick(self.BUSY)
+        self.assertEqual(self.started(), [])
+        self.assertTrue(self.said(sha)[-1].startswith("waiting for load"))
+
+    def test_a_pass_of_the_same_files_does_not_wait_for_the_load(self):
+        pr = self.add_pr(5, "echo ok")
+        self.tick("0")
+        merged = self.land(pr)
+        self.tick(self.BUSY)
+        self.assertEqual(len(self.said(merged)), 1, "no wait is posted for a head that needs no run")
+        self.assertEqual(self.final(merged)[-1]["state"], "success")
+        self.assertNotIn(merged, self.started())
+
+    def test_a_wait_is_not_a_stop_and_two_stops_after_it_are_still_a_failure(self):
+        fast = self.tmp / "fast"
+        sha = self.add_pr(6, f'[ -e "{fast}" ] || sleep 30; echo ok')
+        self.tick(self.BUSY, timeout="1")
+        self.tick("0", timeout="1")
+        self.assertIn("run 1 of 2", self.said(sha)[-1])
+        self.tick("0", timeout="1")
+        self.assertEqual(self.final(sha)[-1]["state"], "failure")
+        self.assertIn("2 runs in a row", self.said(sha)[-1])
+
+    def test_a_head_whose_wait_cannot_be_posted_runs(self):
+        sha = self.add_pr(7, "echo ok")
+        st = self.read_state()
+        st["refuse_status"] = "waiting for load"
+        self.write_state(st)
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = self.BUSY
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.final(sha)[-1]["state"], "success", "a wait with no start could never end")
+
+    def test_each_run_records_the_load_it_started_at(self):
+        self.add_pr(8, "echo ok")
+        self.tick("0.5")
+        rows = [json.loads(line) for line in (self.tmp / "ci-state" / "results.jsonl").read_text().splitlines()]
+        self.assertEqual(rows[-1]["state"], "success")
+        self.assertEqual(rows[-1]["start_load_per_core"], 0.5, "the limit can only be set from loads seen at a start")
 
 
 REFUSED = {"status": "completed", "conclusion": "failure", "steps": [], "runner_name": None}

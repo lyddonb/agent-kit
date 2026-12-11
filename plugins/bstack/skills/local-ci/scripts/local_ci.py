@@ -7,7 +7,8 @@ status `local-ci` on the commit (PR checks show it). A failing run on a pull req
 one comment on the PR with the end of the log, edited in place on later runs.
 
 A job is (repo, sha, PR number or branch). Its status on GitHub is its state:
-none -> pending (posted when the run starts) -> success | failure | error. `error` means the run
+none -> pending (a run in progress, a run stopped for time, or a wait for load) -> success |
+failure | error. `error` means the run
 did not start (no scripts/ci, the checkout failed, or a PR head that conflicts with its base);
 `failure` means scripts/ci exited non-zero, or was stopped at the time limit TIME_LIMIT_RUNS times
 in a row. A tick skips a sha that already has a finished `local-ci` status, and re-runs one whose
@@ -15,9 +16,13 @@ in a row. A tick skips a sha that already has a finished `local-ci` status, and 
 
 The time limit. A run that reaches --timeout is killed. That says the machine was slow or the
 script hung, not that a test failed, so the status stays `pending` with a description that starts
-`stopped for time` and gives the machine's load, and the next tick runs the head again while it is
+`stopped for time` and gives the machine's load, and a later tick runs the head again while it is
 still the head. The count of stops since the sha's last verdict is read from its statuses on
 GitHub, so no tick has to remember it.
+
+The load. A tick starts no run while the five-minute load is over HOLD_LOAD_PER_CORE a core: the
+run would be stopped for time. A head waits at most HOLD_LIMIT, counted from its stop or from the
+`waiting for load` status the tick gives a head that has no stop. `run` typed by hand never waits.
 
 The queue. A tick runs one job at a time and reads the queue from GitHub again before each one:
 open PR heads, the oldest PR first, then the default branch head of every repo: someone waits
@@ -115,8 +120,9 @@ DESCRIPTION_LIMIT = 140
 DEFAULT_INTERVAL = 120
 TIME_LIMIT_RUNS = 2
 STOPPED_FOR_TIME = "stopped for time"
-RETRY_LOAD_PER_CORE = 8.0
-RETRY_HOLD_LIMIT = 2 * 3600
+WAITING_FOR_LOAD = "waiting for load"
+HOLD_LOAD_PER_CORE = 8.0
+HOLD_LIMIT = 2 * 3600
 PRIORITIES = {"standard": {"ProcessType": "Standard"},
               "background": {"ProcessType": "Background", "LowPriorityIO": True}}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -264,6 +270,10 @@ def stopped_for_time(status: dict) -> bool:
     return status["state"] == "pending" and (status.get("description") or "").startswith(STOPPED_FOR_TIME)
 
 
+def waiting_for_load(status: dict) -> bool:
+    return status["state"] == "pending" and (status.get("description") or "").startswith(WAITING_FOR_LOAD)
+
+
 def stops_for_time(job: Job) -> int:
     """How many runs of the sha were stopped at the time limit since its last verdict."""
     count = 0
@@ -285,7 +295,7 @@ def needs_run(job: Job, timeout: int) -> bool:
         return True
     if latest["state"] != "pending":
         return False
-    if stopped_for_time(latest):
+    if stopped_for_time(latest) or waiting_for_load(latest):
         return True
     return status_age(latest) > timeout + 300
 
@@ -300,26 +310,62 @@ def load_per_core() -> Optional[float]:
     return load if math.isfinite(load) and load >= 0 else None
 
 
-def retry_held(job: Job) -> Optional[str]:
-    """Why a tick does not yet run a head again that was stopped at the time limit: the machine
-    is still too busy, so the run would use the slot for the whole limit and be stopped again.
-    None once the load is down, once the stop is RETRY_HOLD_LIMIT old, when the load or the
-    stop's age cannot be read, and for a head that was not stopped."""
-    load = load_per_core()
-    if load is None or load <= RETRY_LOAD_PER_CORE:
-        return None
-    latest = latest_status(job)
-    if latest is None or not stopped_for_time(latest):
-        return None
+def load_limit() -> str:
+    cores = os.cpu_count() or 1
+    return f"at load {HOLD_LOAD_PER_CORE * cores:.0f} or less or after {HOLD_LIMIT // 3600}h"
+
+
+def hold_clock(job: Job) -> Optional[dict]:
+    """The status a head's wait counts from: its newest stop for time or wait for load since
+    its last verdict. None for a head that has neither."""
+    for status in statuses(job):
+        if status["state"] != "pending":
+            return None
+        if stopped_for_time(status) or waiting_for_load(status):
+            return status
+    return None
+
+
+def needs_no_run(job: Job) -> bool:
+    """A PR head that gets its answer without a run, because it conflicts with its base or is
+    no longer the head. It is not kept waiting for a quiet machine."""
+    if job.pr is None:
+        return False
     try:
-        age = status_age(latest)
+        return not fetch_head(job) or conflicts(job)
+    except (RuntimeError, OSError, ValueError, KeyError):
+        return False
+
+
+def held_for_load(job: Job) -> Optional[str]:
+    """Why a tick does not start this head's run yet: the machine is too busy, so the run would
+    use the slot for the whole time limit and be stopped. The wait counts from the head's
+    hold_clock. A head with none gets one waiting status, once, so its wait has a start. None
+    once the load is down, once the clock is HOLD_LIMIT old, for a head that needs no run, and
+    when the load, the clock's age or the post fails: a wait with no start could never end."""
+    load = load_per_core()
+    if load is None or load <= HOLD_LOAD_PER_CORE:
+        return None
+    why = f"the load is {load:.1f} a core, over {HOLD_LOAD_PER_CORE:.0f}; runs when it drops or"
+    clock = hold_clock(job)
+    if clock is None:
+        if needs_no_run(job):
+            return None
+        try:
+            post_status(job, "pending", f"{WAITING_FOR_LOAD} on {host_name()[:40]} "
+                        f"(load {load * (os.cpu_count() or 1):.0f}): runs while the head {load_limit()}")
+        except GhError as e:
+            print(f"{job.label}: the wait for load cannot be posted, not held: {e}", file=sys.stderr)
+            return None
+        return f"held: {why} {HOLD_LIMIT // 3600}h from now"
+    try:
+        age = status_age(clock)
     except (KeyError, TypeError, ValueError, AttributeError) as e:
-        print(f"{job.label}: the stop's time cannot be read, not held: {e!r}", file=sys.stderr)
+        print(f"{job.label}: the time its wait began cannot be read, not held: {e!r}", file=sys.stderr)
         return None
-    if not 0 <= age < RETRY_HOLD_LIMIT:
+    if not 0 <= age < HOLD_LIMIT:
         return None
-    return (f"held: stopped for time {took(age)} ago and the load is {load:.1f} a core, over "
-            f"{RETRY_LOAD_PER_CORE:.0f}; runs again when it drops or {RETRY_HOLD_LIMIT // 3600}h after the stop")
+    return f"held for {took(age)}: {why} {HOLD_LIMIT // 3600}h after it began to wait"
 
 
 def post_status(job: Job, state: str, description: str) -> None:
@@ -634,7 +680,8 @@ def head_moved(job: Job) -> bool:
     return p.returncode == 0 and bool(now) and now[0] != job.sha
 
 
-def report(job: Job, state: str, description: str, log: Optional[Path]) -> None:
+def report(job: Job, state: str, description: str, log: Optional[Path],
+           start_load: Optional[float] = None) -> None:
     """Post the job's final status, keep its PR comment current, and add a results line. `log` is
     None when there is no verdict to show a log for; only a red run with a log opens a comment."""
     post_status(job, state, description)
@@ -649,7 +696,7 @@ def report(job: Job, state: str, description: str, log: Optional[Path]) -> None:
                                  f"Run it yourself: `./scripts/ci` from the repo root."), create=True)
     record({"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
             "repo": job.repo.github, "sha": job.sha, "pr": job.pr, "state": state,
-            "description": description, "log": str(log or "")})
+            "description": description, "log": str(log or ""), "start_load_per_core": start_load})
 
 
 def fetch_head(job: Job) -> bool:
@@ -698,6 +745,7 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
     if not force and take_same_files_verdict(job):
         return "success"
     post_status(job, "pending", f"running on {host_name()}")
+    start_load = load_per_core()
     state, description = "error", ""
     try:
         try:
@@ -752,12 +800,10 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
             run_number = stops_for_time(job) + 1
             if run_number < TIME_LIMIT_RUNS:
                 state, shown = "pending", None
-                cores = os.cpu_count() or 1
                 load = load_per_core()
-                busy = "load unknown" if load is None else f"load {load * cores:.0f}"
+                busy = "load unknown" if load is None else f"load {load * (os.cpu_count() or 1):.0f}"
                 description = (f"{STOPPED_FOR_TIME} after {took(timeout)} on {host_name()} ({busy}): runs again "
-                               f"while the head at load {RETRY_LOAD_PER_CORE * cores:.0f} or less or after "
-                               f"{RETRY_HOLD_LIMIT // 3600}h (run {run_number} of {TIME_LIMIT_RUNS})")
+                               f"while the head {load_limit()} (run {run_number} of {TIME_LIMIT_RUNS})")
                 return f"pending ({description})"
             state = "failure"
             description = (f"timed out after {took(timeout)} on {host_name()} in {TIME_LIMIT_RUNS} runs "
@@ -769,7 +815,7 @@ def run_job(job: Job, timeout: int, force: bool = False) -> str:
     finally:
         if not description:
             description = "local-ci crashed; see the log on the machine that ran it"
-        report(job, state, description, shown)
+        report(job, state, description, shown, start_load)
         if work.exists():
             subprocess.run(["git", "-C", str(job.repo.checkout), "worktree", "remove", "--force",
                             str(work)], capture_output=True)
@@ -832,7 +878,7 @@ def next_job(repos: List[Repo], timeout: int, unreadable: set, examined: set,
         examined.add(key)
         try:
             if needs_run(job, timeout):
-                held = retry_held(job)
+                held = held_for_load(job)
                 if held is None:
                     return job, bad
                 print(f"{job.label}: {held}")
