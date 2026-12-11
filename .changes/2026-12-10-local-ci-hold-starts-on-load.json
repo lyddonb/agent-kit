@@ -64,6 +64,6 @@
     }
   ],
   "release": {
-    "see": "changes.yaml bstack 0.74.0"
+    "see": "changes.yaml bstack 0.75.0"
   }
 }

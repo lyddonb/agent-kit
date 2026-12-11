@@ -34,6 +34,11 @@
 # --run-now starts the agent's --scheduled command, so outside the window or once the week is done it
 # says so and starts nothing.
 #
+# Every git command runs with the user's and the system's git configuration off, and uv with
+# --no-config from a folder outside the clones, so a file committed to a books repo cannot configure
+# either. The clones and pushes use gh's login over https. The commits are authored by
+# "agent-kit cfo weekly job", and a commit that holds any file but the one the pass writes is not pushed.
+#
 # Needs git, gh (logged in) and uv; Vercel billing also needs the vercel CLI, logged in (without it,
 # that part is skipped). Test hooks: CFO_CLONE_URL (clone from here instead of GitHub),
 # CFO_LOGS (Claude Code logs dir), CFO_CLAUDE_SETTINGS (settings file --install edits), CFO_JOB_PATH (the agent's PATH), CFO_PYTHON (a Python 3.10+ instead of uv), CFO_TZ (default America/Denver),
@@ -46,6 +51,25 @@
 # the quality books from here), QUALITY_PY (quality.py; default: bstack's, next to this plugin),
 # CFO_CURSOR_LOGS (Cursor logs dir).
 set -Eeuo pipefail
+
+# The user's and the system's git configuration are off for this job and for the git that books.py
+# and quality.py start, so nothing a books repo holds can pick a program for git to run.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1
+GIT_NAME="agent-kit cfo weekly job"
+GIT_EMAIL="agent-kit-cfo@users.noreply.github.com"
+# The one place git is spelled out: no hooks, no fsmonitor, gh's login as the only credential helper,
+# and the job's own name on its commits.
+git_safe() {
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+    -c "user.name=$GIT_NAME" -c "user.email=$GIT_EMAIL" "$@"
+}
+# Git in the clone the job is working on: CLONE is the cfo books, or the quality books in the skill-use pass.
+CLONE=""
+g() { git_safe -C "$CLONE" "$@"; }
+# Fails unless the commit just made changes the one file named and nothing else.
+commit_holds_only() {
+  [ "$(g diff --name-only HEAD~1 HEAD)" = "$1" ] || fail "the commit holds a file other than $1; nothing pushed"
+}
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 SELF="$HERE/$(basename "$0")"
@@ -84,12 +108,12 @@ done
 if [ -z "$REPO" ] && [ "$ACTION" != uninstall ] && [ "$ACTION" != status ] && [ "$ACTION" != run-now ]; then
   [ -n "${CFO_BOOKS:-}" ] || { echo "No --repo given and CFO_BOOKS isn't set. Pass --repo OWNER/NAME, or set CFO_BOOKS to the books checkout." >&2; exit 2; }
   BOOKS_DIR=$CFO_BOOKS
-  url=$(git -C "$BOOKS_DIR" remote get-url origin 2>/dev/null) \
+  url=$(git_safe -C "$BOOKS_DIR" remote get-url origin 2>/dev/null) \
     || { echo "No --repo given and no git remote in $BOOKS_DIR. Pass --repo OWNER/NAME." >&2; exit 2; }
   REPO=$(printf '%s' "$url" | sed -E 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)##; s#\.git$##')
 fi
 if [ -z "$QUALITY_REPO" ] && [ -n "${QUALITY_BOOKS:-}" ] && [ "$ACTION" != uninstall ] && [ "$ACTION" != status ] && [ "$ACTION" != run-now ]; then
-  url=$(git -C "$QUALITY_BOOKS" remote get-url origin 2>/dev/null) \
+  url=$(git_safe -C "$QUALITY_BOOKS" remote get-url origin 2>/dev/null) \
     || { echo "QUALITY_BOOKS is set but $QUALITY_BOOKS has no git remote. Pass --quality-repo OWNER/NAME." >&2; exit 2; }
   QUALITY_REPO=$(printf '%s' "$url" | sed -E 's#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)##; s#\.git$##')
 fi
@@ -114,7 +138,7 @@ if [ -n "$QUALITY_REPO" ]; then
   fi
 fi
 
-if [ -n "${CFO_PYTHON:-}" ]; then PY=("$CFO_PYTHON" -I); else PY=(uv run --no-project -q --python 3.12 python -I); fi
+if [ -n "${CFO_PYTHON:-}" ]; then PY=("$CFO_PYTHON" -I); else PY=(uv run --no-config --no-project -q --python 3.12 python -I); fi
 py() { "${PY[@]}" -c "$@"; }
 STAMP="${CFO_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/cfo-claude-code.done"
 WINDOW=""
@@ -145,7 +169,7 @@ case "$ACTION" in
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
     launchctl bootstrap "$DOMAIN" "$PLIST"
     # Weeks older than Claude Code's log retention can't be priced, so keep logs four months.
-    if [ -n "${CFO_PYTHON:-}" ]; then IPY=("$CFO_PYTHON"); else IPY=(uv run --no-project -q --python 3.12 python); fi
+    if [ -n "${CFO_PYTHON:-}" ]; then IPY=("$CFO_PYTHON"); else IPY=(uv run --no-config --no-project -q --python 3.12 python); fi
     "${IPY[@]}" -I - "${CFO_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}" <<'PYEOF'
 import json, os, shutil, sys
 path = sys.argv[1]
@@ -222,8 +246,12 @@ fi
 # Dates are Denver dates throughout, so the branch name and the cloud run agree.
 export TZ=$TZNAME
 
+# The job works from an empty folder of its own and reaches each clone by path, so uv and the scripts
+# never start inside a books repo.
 W=$(mktemp -d)
 B="$W/books"
+mkdir "$W/run"
+cd "$W/run"
 trap 'rm -rf "$W"' EXIT
 FAILED=0
 # With -E the ERR trap also runs in functions and $(...) subshells. A subshell only reports and exits;
@@ -341,9 +369,9 @@ import_vercel() {
   VC_WEEKS=""
   [ -n "$VERCEL_FILE" ] || return 0
   local code=0
-  "${PY[@]}" "$BOOKS_PY" vercel . "$VERCEL_FILE" --json "$@" >"$W/vercel.out" 2>"$W/vercel.err" || code=$?
+  "${PY[@]}" "$BOOKS_PY" vercel "$B" "$VERCEL_FILE" --json "$@" >"$W/vercel.out" 2>"$W/vercel.err" || code=$?
   if [ "$code" != 0 ]; then
-    git checkout -q -- ledger/charges.csv
+    g checkout -q -- ledger/charges.csv
     "${PY[@]}" -c '
 import json, sys
 try:
@@ -363,17 +391,17 @@ print(", ".join(sorted({r["evidence"].split(":")[1] for r in s["rows"]})))' "$W/
 
 fetch_vercel
 
-if [ -n "${CFO_CLONE_URL:-}" ]; then git clone -q "$CFO_CLONE_URL" "$B"; else gh repo clone "$REPO" "$B" -- -q; fi
-cd "$B"
+git_safe clone -q "${CFO_CLONE_URL:-https://github.com/$REPO.git}" "$B"
+CLONE=$B
 
-# Pick the branch in the current checkout of REPO, whose brief branches start with PREFIX (and,
+# Pick the branch in CLONE, a clone of REPO, whose brief branches start with PREFIX (and,
 # for an open PR only, any extra prefix after it). Rule shared with the cloud run (finances
 # AGENTS.md step 8): the oldest open brief PR takes every unmerged week, so the appends never
 # conflict. Sets BRANCH and NEED_PR.
 pick_branch() {
   local repo=$1 prefix=$2
   shift 2
-  git fetch -q origin
+  g fetch -q origin
   local pulls open sunday n
   pulls=$(gh api "repos/$repo/pulls?state=open&per_page=100")
   open=$(printf '%s' "$pulls" | py '
@@ -385,7 +413,7 @@ pulls.sort(key=lambda p: p["created_at"])
 print(pulls[0]["head"]["ref"] if pulls else "")' "$repo" "$prefix" "$@")
   if [ -n "$open" ]; then
     BRANCH=$open; NEED_PR=0
-    git checkout -q -B "$BRANCH" "origin/$BRANCH"
+    g checkout -q -B "$BRANCH" "origin/$BRANCH"
     echo "cfo-claude-code: adding to the open brief PR on $BRANCH"
     return
   fi
@@ -395,21 +423,21 @@ import datetime
 today = datetime.date.today()
 print(today + datetime.timedelta(days=(6 - today.weekday()) % 7))')
   # Run late on a Sunday whose brief already merged, the rows wait for next Sunday's brief.
-  if git cat-file -e "origin/main:briefs/$sunday.md" 2>/dev/null; then
+  if g cat-file -e "origin/main:briefs/$sunday.md" 2>/dev/null; then
     sunday=$(py 'import datetime, sys; print(datetime.date.fromisoformat(sys.argv[1]) + datetime.timedelta(days=7))' "$sunday")
   fi
   # A branch of that name not yet merged is this week's (the cloud run before it opens its PR, or
   # an earlier run of this job whose PR call failed): build on it. A merged one gets a suffix.
   BRANCH="$prefix$sunday"; n=1
-  while git rev-parse -q --verify "origin/$BRANCH" >/dev/null; do
-    if ! git merge-base --is-ancestor "origin/$BRANCH" origin/main; then
-      git checkout -q -B "$BRANCH" "origin/$BRANCH"
+  while g rev-parse -q --verify "origin/$BRANCH" >/dev/null; do
+    if ! g merge-base --is-ancestor "origin/$BRANCH" origin/main; then
+      g checkout -q -B "$BRANCH" "origin/$BRANCH"
       echo "cfo-claude-code: no open brief PR; building on unmerged $BRANCH"
       return
     fi
     n=$((n + 1)); BRANCH="$prefix$sunday-$n"
   done
-  git checkout -q -B "$BRANCH" origin/main
+  g checkout -q -B "$BRANCH" origin/main
   echo "cfo-claude-code: no open brief PR; new branch $BRANCH"
 }
 
@@ -418,7 +446,7 @@ print(today + datetime.timedelta(days=(6 - today.weekday()) % 7))')
 price_and_commit() {
   local out
   import_vercel
-  out=$("${PY[@]}" "$BOOKS_PY" claude-code . --since "$SINCE" "${LOG_ARGS[@]+"${LOG_ARGS[@]}"}" --json) \
+  out=$("${PY[@]}" "$BOOKS_PY" claude-code "$B" --since "$SINCE" "${LOG_ARGS[@]+"${LOG_ARGS[@]}"}" --json) \
     || fail "books.py claude-code failed on $BRANCH: $out"
   local cc_weeks
   cc_weeks=$(printf '%s' "$out" | py '
@@ -429,11 +457,12 @@ print(", ".join(sorted({r["evidence"].split(":")[1] for r in json.load(sys.stdin
   [ -z "$VC_WEEKS" ] || WEEKS="${WEEKS:+$WEEKS; }Vercel usage for $VC_WEEKS"
   if [ -z "$WEEKS" ]; then return; fi
   local changed
-  changed=$(git status --porcelain | awk '{print $2}')
+  changed=$(g status --porcelain | awk '{print $2}')
   [ "$changed" = "ledger/charges.csv" ] || fail "expected only ledger/charges.csv to change, got: $changed"
-  "${PY[@]}" "$BOOKS_PY" check . --base origin/main || fail "books check failed; nothing pushed"
-  git add ledger/charges.csv
-  git commit -q -m "$WEEKS" -m "Added by the Mac job (agent-kit plugins/cfo weekly-claude-code.sh)."
+  "${PY[@]}" "$BOOKS_PY" check "$B" --base origin/main || fail "books check failed; nothing pushed"
+  g add ledger/charges.csv
+  g commit -q -m "$WEEKS" -m "Added by the Mac job (agent-kit plugins/cfo weekly-claude-code.sh)."
+  commit_holds_only ledger/charges.csv
 }
 
 # Book one row per skill invocation into the quality books (quality.py book-skills), on a
@@ -449,13 +478,13 @@ skills_pass() {
   fi
   local Q="$W/quality" dry=0 attempt
   [ "${1:-}" != --dry-run ] || dry=1
-  if [ -n "${QUALITY_CLONE_URL:-}" ]; then git clone -q "$QUALITY_CLONE_URL" "$Q"; else gh repo clone "$QUALITY_REPO" "$Q" -- -q; fi
-  cd "$Q"
+  git_safe clone -q "${QUALITY_CLONE_URL:-https://github.com/$QUALITY_REPO.git}" "$Q"
+  CLONE=$Q
   pick_branch "$QUALITY_REPO" quality/brief-
-  if [ ! -f books/skill-uses.csv ]; then
+  if [ ! -f "$Q/books/skill-uses.csv" ]; then
     echo "cfo-claude-code: skill-uses.csv is not in the quality books yet; skipping"; return 0
   fi
-  local args=(. --since "$SINCE" --json)
+  local args=("$Q" --since "$SINCE" --json)
   [ -z "${CFO_LOGS:-}" ] || args+=(--claude-logs "$CFO_LOGS")
   [ -z "${CFO_CURSOR_LOGS:-}" ] || args+=(--cursor-logs "$CFO_CURSOR_LOGS")
   [ -z "${CFO_UTC_TODAY:-}" ] || args+=(--today "$CFO_UTC_TODAY")
@@ -488,13 +517,14 @@ print("%s|%s|%s %d skill uses%s; %d already booked, %d in the open week, %d not 
       echo "cfo-claude-code: dry run; would push skill uses to $BRANCH$([ "$NEED_PR" = 1 ] && echo ' and open a PR')"; return 0
     fi
     local changed
-    changed=$(git status --porcelain | awk '{print $2}')
+    changed=$(g status --porcelain | awk '{print $2}')
     [ "$changed" = "books/skill-uses.csv" ] || fail "expected only books/skill-uses.csv to change, got: $changed"
-    "${PY[@]}" "$qpy" check . --base origin/main >/dev/null || fail "quality books check failed; nothing pushed"
-    git add books/skill-uses.csv
-    git commit -q -m "Skill uses for $weeks" -m "Added by the Mac job (agent-kit plugins/cfo weekly-claude-code.sh)."
-    if git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -q origin "HEAD:refs/heads/$BRANCH"; then
-      echo "cfo-claude-code: pushed $(git rev-parse --short HEAD) to $BRANCH (skill uses for $weeks)"
+    "${PY[@]}" "$qpy" check "$Q" --base origin/main >/dev/null || fail "quality books check failed; nothing pushed"
+    g add books/skill-uses.csv
+    g commit -q -m "Skill uses for $weeks" -m "Added by the Mac job (agent-kit plugins/cfo weekly-claude-code.sh)."
+    commit_holds_only books/skill-uses.csv
+    if g push -q origin "HEAD:refs/heads/$BRANCH"; then
+      echo "cfo-claude-code: pushed $(g rev-parse --short HEAD) to $BRANCH (skill uses for $weeks)"
       break
     fi
     [ "$attempt" = 1 ] || fail "push to $BRANCH was rejected twice"
@@ -502,8 +532,8 @@ print("%s|%s|%s %d skill uses%s; %d already booked, %d in the open week, %d not 
     pick_branch "$QUALITY_REPO" quality/brief-
   done
   if [ "$NEED_PR" = 1 ]; then
-    git fetch -q origin
-    if git rev-parse -q --verify "origin/$BRANCH" >/dev/null && [ "$(git rev-list --count "origin/main..origin/$BRANCH")" -gt 0 ]; then
+    g fetch -q origin
+    if g rev-parse -q --verify "origin/$BRANCH" >/dev/null && [ "$(g rev-list --count "origin/main..origin/$BRANCH")" -gt 0 ]; then
       local url
       url=$(gh api "repos/$QUALITY_REPO/pulls" -f title="Quality brief ${BRANCH#quality/brief-}: skill uses (brief pending)" \
         -f head="$BRANCH" -f base=main \
@@ -539,7 +569,7 @@ s = json.load(open(sys.argv[1]))
 print("Vercel weeks:", ", ".join(s["weeks"]) or "none", "| incomplete:", ", ".join(s["incomplete_weeks"]) or "none")
 for r in s["rows"]:
     print(" ", r["evidence"].split(":")[1], r["project"], r["service"], r["billed_cost"])' "$W/vercel.out" < /dev/null
-  "${PY[@]}" "$BOOKS_PY" claude-code . --since "$SINCE" "${LOG_ARGS[@]+"${LOG_ARGS[@]}"}" --dry-run \
+  "${PY[@]}" "$BOOKS_PY" claude-code "$B" --since "$SINCE" "${LOG_ARGS[@]+"${LOG_ARGS[@]}"}" --dry-run \
     || fail "books.py claude-code failed"
   echo "cfo-claude-code: dry run; would push to $BRANCH$([ "$NEED_PR" = 1 ] && echo ' and open a PR')"
   run_skills_pass --dry-run
@@ -555,8 +585,8 @@ for attempt in 1 2; do
     echo "cfo-claude-code: no new weeks; nothing to push"
     break
   fi
-  if git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -q origin "HEAD:refs/heads/$BRANCH"; then
-    echo "cfo-claude-code: pushed $(git rev-parse --short HEAD) to $BRANCH ($WEEKS)"
+  if g push -q origin "HEAD:refs/heads/$BRANCH"; then
+    echo "cfo-claude-code: pushed $(g rev-parse --short HEAD) to $BRANCH ($WEEKS)"
     break
   fi
   [ "$attempt" = 1 ] || fail "push to $BRANCH was rejected twice"
@@ -567,8 +597,8 @@ done
 # Open the PR when this job's branch has commits but no PR, including a branch left by an earlier
 # run whose PR call failed. NEED_PR=1 means no brief PR was open when the branch was picked.
 if [ "$NEED_PR" = 1 ] && [ "$DRY_RUN" = 0 ]; then
-  git fetch -q origin
-  if git rev-parse -q --verify "origin/$BRANCH" >/dev/null && [ "$(git rev-list --count "origin/main..origin/$BRANCH")" -gt 0 ]; then
+  g fetch -q origin
+  if g rev-parse -q --verify "origin/$BRANCH" >/dev/null && [ "$(g rev-list --count "origin/main..origin/$BRANCH")" -gt 0 ]; then
     URL=$(gh api "repos/$REPO/pulls" -f title="CFO brief ${BRANCH#cfo/brief-}: Claude Code and Vercel usage (brief pending)" \
       -f head="$BRANCH" -f base=main \
       -f body="Claude Code API-equivalent and Vercel usage rows from the Mac job. The Sunday brief run adds its commit here and retitles this PR. Merge only after the brief lands, or merge now to record the usage alone." \

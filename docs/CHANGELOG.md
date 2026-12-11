@@ -3,12 +3,26 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## bstack 0.74.0 (2026-12-10)
+## bstack 0.75.0 (2026-12-10)
 
 - local-ci starts no run while the machine is too busy to finish one. Until now only the retry of a stopped run waited; a first run still started, used the slot for the whole time limit and was stopped. A head now runs once the five-minute load average is at or under 8 for each core, or after it has waited two hours.
 - A waiting commit says so: its status is `waiting for load`, with the load and when it runs. `run --pr N` runs it now, and a default branch head whose files already passed still takes that pass at once.
 - Each line of `results.jsonl` has `start_load_per_core`, the load its run started at, so the limit can be set from runs that passed and runs that were stopped. `RETRY_LOAD_PER_CORE` and `RETRY_HOLD_LIMIT` are now `HOLD_LOAD_PER_CORE` and `HOLD_LIMIT`.
 - Try: `On a busy machine, open a pull request in a watched repo and read its `local-ci` status: `waiting for load`, then `running` once the load is down.`
+
+## bstack 0.74.1 (2026-12-10)
+
+- beau-help lists cfo 0.10.0, whose weekly job runs git and uv where the books cannot configure them.
+
+## cfo 0.10.0 (2026-12-10)
+
+- `weekly-claude-code.sh` runs its tools where a books repo cannot configure them (R61). Every git command goes through one function with the user's and the system's git configuration off, no hooks and no fsmonitor, so a filter the books' `.gitattributes` selects or a `core.hooksPath` into the clone never runs. uv runs with `--no-config` from a folder outside the clones, so a `uv.toml` in the books cannot move its cache or fail the run.
+- The job clones over https with `gh`'s login instead of `gh repo clone`, and its commits are authored by `agent-kit cfo weekly job`, not by the user's git identity.
+- A commit that holds any file but the one the pass writes fails the run and is not pushed.
+
+## bstack 0.74.0 (2026-12-10)
+
+- beau-mode no longer has agents run the full test suite locally. They run the tests for the code they changed and anything CI can't cover, and the push's CI run is the full-suite check. Large work item units follow the same rule.
 
 ## bstack 0.73.1 (2026-12-10)
 
