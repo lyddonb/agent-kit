@@ -13,6 +13,24 @@
       "try": "On a busy machine, open a pull request in a watched repo and read its `local-ci` status: `waiting for load`, then `running` once the load is down."
     },
     {
+      "id": "bstack@0.73.1",
+      "date": "2026-12-10",
+      "plugin": "bstack",
+      "version": "0.73.1",
+      "changes": [
+        "beau-help lists cfo 0.9.3, whose weekly job's `--run-now` says when it will do nothing."
+      ]
+    },
+    {
+      "id": "cfo@0.9.3",
+      "date": "2026-12-10",
+      "plugin": "cfo",
+      "version": "0.9.3",
+      "changes": [
+        "`weekly-claude-code.sh --run-now` says when the scheduled job would do nothing, because it is outside the Sunday 06:00 to Monday 23:59 window or the week is already done, and starts nothing. It used to print `Started` either way. To run a done week again, delete the stamp file the message names."
+      ]
+    },
+    {
       "id": "bstack@0.73.0",
       "date": "2026-12-09",
       "plugin": "bstack",

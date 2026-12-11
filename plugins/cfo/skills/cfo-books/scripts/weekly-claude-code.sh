@@ -31,6 +31,8 @@
 # dark wake, when the Mac woke with no display less than 15 minutes ago and may sleep again mid-run,
 # and the next hour tries again. A dark wake that has lasted longer is being held awake, and the job
 # runs. A failed run leaves no stamp, so the next hour retries it. Outside those cases it prints nothing.
+# --run-now starts the agent's --scheduled command, so outside the window or once the week is done it
+# says so and starts nothing.
 #
 # Needs git, gh (logged in) and uv; Vercel billing also needs the vercel CLI, logged in (without it,
 # that part is skipped). Test hooks: CFO_CLONE_URL (clone from here instead of GitHub),
@@ -112,6 +114,25 @@ if [ -n "$QUALITY_REPO" ]; then
   fi
 fi
 
+if [ -n "${CFO_PYTHON:-}" ]; then PY=("$CFO_PYTHON" -I); else PY=(uv run --no-project -q --python 3.12 python -I); fi
+py() { "${PY[@]}" -c "$@"; }
+STAMP="${CFO_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/cfo-claude-code.done"
+WINDOW=""
+# Prints the Sunday of the window that is open now (Sunday 06:00 to Monday 23:59), or nothing.
+open_window() {
+  py '
+import datetime, os, sys
+from zoneinfo import ZoneInfo
+now = os.environ.get("CFO_NOW")
+now = datetime.datetime.fromisoformat(now) if now else datetime.datetime.now(ZoneInfo(sys.argv[1]))
+day = now.date()
+if day.weekday() == 6 and now.hour >= 6:
+    print(day)
+elif day.weekday() == 0:
+    print(day - datetime.timedelta(days=1))' "$TZNAME"
+}
+window_done() { [ "$(cat "$STAMP" 2>/dev/null || true)" = "$WINDOW" ]; }
+
 case "$ACTION" in
   install)
     for tool in git gh uv; do
@@ -162,6 +183,15 @@ PYEOF
     if [ -f "$LOGFILE" ]; then echo "Last log lines ($LOGFILE):"; tail -n 8 "$LOGFILE" | sed 's/^/  /'; fi
     exit 0 ;;
   run-now)
+    WINDOW=$(open_window)
+    if [ -z "$WINDOW" ]; then
+      echo "Not started: the scheduled job runs only from Sunday 06:00 to Monday 23:59 ($TZNAME) and does nothing now. For a run outside that window, run this script with no --scheduled."
+      exit 0
+    fi
+    if window_done; then
+      echo "Not started: the job is already done for the week of $WINDOW, so the scheduled job does nothing until next Sunday. To run it again, delete $STAMP and run --run-now again."
+      exit 0
+    fi
     launchctl kickstart "$DOMAIN/$LABEL" || { echo "Not installed. Install it with --install (or make install in the books)." >&2; exit 1; }
     echo "Started. Follow it with: tail -f $LOGFILE"
     exit 0 ;;
@@ -191,7 +221,6 @@ fi
 
 # Dates are Denver dates throughout, so the branch name and the cloud run agree.
 export TZ=$TZNAME
-if [ -n "${CFO_PYTHON:-}" ]; then PY=("$CFO_PYTHON" -I); else PY=(uv run --no-project -q --python 3.12 python -I); fi
 
 W=$(mktemp -d)
 B="$W/books"
@@ -210,7 +239,6 @@ fail() {
   exit 1
 }
 trap 'fail "line $LINENO exited $?"' ERR
-py() { "${PY[@]}" -c "$@"; }
 
 # macOS calls any wake without Graphics a dark wake, whether it lasts seconds or days. A brief one goes
 # back to sleep on its own; one that has lasted DARK_WAKE_HELD_S is being held awake. An answer that
@@ -226,21 +254,10 @@ brief_dark_wake() {
   [ $(($(date +%s) - woke)) -lt "$DARK_WAKE_HELD_S" ]
 }
 
-STAMP="${CFO_STATE_DIR:-$HOME/Library/Application Support/agent-kit}/cfo-claude-code.done"
-WINDOW=""
 if [ "$SCHEDULED" = 1 ]; then
-  WINDOW=$(py '
-import datetime, os, sys
-from zoneinfo import ZoneInfo
-now = os.environ.get("CFO_NOW")
-now = datetime.datetime.fromisoformat(now) if now else datetime.datetime.now(ZoneInfo(sys.argv[1]))
-day = now.date()
-if day.weekday() == 6 and now.hour >= 6:
-    print(day)
-elif day.weekday() == 0:
-    print(day - datetime.timedelta(days=1))' "$TZNAME")
+  WINDOW=$(open_window)
   [ -n "$WINDOW" ] || exit 0
-  [ "$(cat "$STAMP" 2>/dev/null || true)" != "$WINDOW" ] || exit 0
+  ! window_done || exit 0
   if brief_dark_wake; then echo "cfo-claude-code: brief dark wake ($CAPS); trying again next hour"; exit 0; fi
 fi
 echo "cfo-claude-code: $(date -u +%FT%TZ) repo $REPO dry_run $DRY_RUN"

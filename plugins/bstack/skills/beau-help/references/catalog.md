@@ -74,7 +74,7 @@
 - subagent `beau-agent` (Claude Code)
 - subagent `comment-sicko` (Claude Code)
 
-## cfo 0.9.2
+## cfo 0.9.3
 
 - `cfo-books`: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions).
 - `cfo-brief`: Weekly CFO routine: collect receipts, check spend against budget, find waste and renewals, write a brief.
