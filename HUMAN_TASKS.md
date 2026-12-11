@@ -9,16 +9,16 @@ legal choices, and judgment calls. **🚧 BLOCKER** items block other work (list
 | H1 | Create and publish the GitHub repo | **Done** |
 | H2 | Confirm the license | **Done** |
 | H3 | Turn on GitHub Actions and branch protection | **Done** |
-| H4 | Verify installs in each tool you use | To do: Codex CLI and Cursor skills **done** by R1 (2026-11-27); the rest are yours |
+| H4 | Verify installs in each tool you use | To do: Codex CLI and Cursor skills **done** by R1 (2026-11-27); the Cursor app and the Codex app are yours. Copilot, pi and OpenCode were dropped 2026-12-10 |
 | H5 | Decide what is public, and keep employer content separate | **Done** |
-| H6 | Review the example skills | To do |
-| H7 | Review beau-mode and unslop for your voice | To do |
+| H6 | Review the example skills | **Skipped** (2026-12-10): dropped, nothing waits on it |
+| H7 | Review beau-mode and unslop for your voice | **Skipped** (2026-12-10): dropped, H8 and `/reflect` cover it |
 | H8 | Dogfood beau-mode on real tasks | **Done** (2026-11-27): real runs in Claude Code and Cursor, and `/reflect` in each |
 | H9 | Share the Poteto posts | **Done** (the pstack guide parts 1 and 2) |
 | H10 | Review and merge the bstack branch | **Done** |
 | H11 | Review and merge the verification and planning branch | **Done** |
-| H12 | Create a verification skill in one real app | Steps 1 and 2 **done** (R27); steps 3 and 4 to do |
-| H13 | Protect workflow files and checker pins | Fix A **done**, step 1 **done**; steps 2 to 7 are yours |
+| H12 | Create a verification skill in one real app | **Done**: steps 1 and 2 (R27). Step 4, the daily schedule, was dropped 2026-12-10 |
+| H13 | Protect workflow files and checker pins | Fix A **done**, step 1 **done**; steps 2 and 3 are yours; steps 4 to 6 parked 2026-12-10 |
 | H14 | Allow bstack to ship R32's hooks | Yes, and R32 shipped in observe; step 3: `stop-checks` enforced 2026-12-08, `commit-gate` stays in observe and its decision is open |
 | H15 | Allow a weekly job to read local transcripts for skill use | **Done** (yes) |
 | H16 | Decide where the change record check enforces | **Done**: all four repos enforce |
@@ -55,6 +55,10 @@ frontmatter, then `make gen`.
 `validate` check to pass.
 
 ### H4. Verify installs in each tool you use — To do
+**Narrowed (2026-12-10):** only the Cursor app (step 1) and the Codex app (step 2) are left. Beau
+accepted dropping steps 3 to 5 in the queue review of that day: pi and OpenCode are not installed
+on the first Mac, and Copilot goes unless he starts using it. A tool he adds later gets its row in
+the Tested installs table then.
 **Why a human:** Needs your logged-in apps, and some tools aren't installed on the agent's
 machine. R1 checked Codex CLI 0.172.0 (skills and MCP) and Cursor CLI (skills from a local
 clone). The results are in [docs/INSTALL.md, Tested installs](docs/INSTALL.md#tested-installs).
@@ -93,13 +97,19 @@ Employer-specific skills (internal systems, process docs, customer details) belo
 separate private repo built from this same template (`kit.yaml` + `tools/`). Leadership
 signed off on publishing standard engineering capabilities.
 
-### H6. Review the example skills
+### H6. Review the example skills — Skipped
+**Dropped (2026-12-10):** Beau accepted dropping it in the queue review of that day. It had been
+open since 2026-10-09 and no roadmap entry waits on it. A skill that reads wrong in use gets fixed
+through `/reflect` or a flag.
 **Why a human:** They were written by Claude as useful starting points. Read
 `design-review`, `interview-kit`, `commit-message`, `handoff-notes`, and `library-docs`
 and adjust them to how you actually work (for example, your real interview loop and
 competencies, and your team's RFC template).
 
-### H7. Review beau-mode and unslop for your voice
+### H7. Review beau-mode and unslop for your voice — Skipped
+**Dropped (2026-12-10):** Beau accepted dropping it in the queue review of that day. It had been
+open since 2026-10-09 and no roadmap entry waits on it. H8's real runs and the `/reflect` rounds
+since have changed these files from use, which is the review this task asked for.
 **Why a human:** They encode personal style, and they were written from pstack plus what
 you have said, not from watching you work.
 **What to check:**
@@ -134,7 +144,11 @@ they add anything beyond the guide, paste them the same way.
 ### H11. Review and merge the verification and planning branch — Done
 Merged 2026-10-11 as pull requests 4 and 5. agentfiles' lock has moved past it since.
 
-### H12. Create a verification skill in one real app — steps 1 and 2 done
+### H12. Create a verification skill in one real app — Done
+**Closed (2026-12-10):** Beau accepted dropping step 4 in the queue review of that day. A daily
+`/maintain-verification-skill` run per repo would open pull requests for him to read. Run it by
+hand when a feature map looks stale. Step 3 has happened: the three skills have been in use since
+2026-11-21.
 **Why a human:** It runs against your app, its dev setup and its test accounts, and you decide
 which app goes first.
 **Steps:**
@@ -152,6 +166,11 @@ schedule for each, is yours and was not confirmed when this was written. R18 no 
 this task: its own trigger is two apps with verification skills and local lanes colliding.
 
 ### H13. Protect workflow files and checker pins
+**Narrowed (2026-12-10):** steps 2 and 3 are the open chores. Read from GitHub that day: the
+finances and agent-ledger rulesets still do not require `change-record`, and agentfiles' requires
+no check. Beau accepted parking steps 4 to 6 in the queue review of that day. Raise step 4 again
+when anyone other than Beau gets write access, or when agents run under an account of their own.
+Step 7 is a note, not a task.
 **Status (2026-11-22):** Fix A is done. Run `2026-11-22-protect-gates` (its charter and ledger
 are in the quality repo) moved `books` (quality, finances) and `change-record` (quality, finances,
 agent-ledger, agent-kit) to run only `main`'s workflow and checker on a pull request, through
