@@ -15,7 +15,7 @@ help:
 	@echo "make validate         portability lint for skills and plugins"
 	@echo "make versions         fail if a plugin changed since BASE (default origin/main) without a version bump"
 	@echo "make claude-validate  run 'claude plugin validate --strict' on every plugin and the marketplace"
-	@echo "make unit             unit tests the change since TESTS_BASE (default origin/main) can break; all of them on main or with TESTS_BASE= (QUALITY_FULL_SEEDS=1 runs every property-test seed)"
+	@echo "make unit             unit tests the change since TESTS_BASE (default origin/main) can break; all of them on main or with TESTS_BASE=, after waiting for the machine's one heavy test slot (QUALITY_FULL_SEEDS=1 runs every property-test seed)"
 	@echo "make record           the same tests through the quality recorder; writes per-test time and outcome to RECORD_OUT (CI: weekly only)"
 	@echo "make all              gen + validate + claude-validate"
 

@@ -1,7 +1,9 @@
 """Tests for tools/affected_tests.py, which picks the test modules a change needs."""
 import contextlib
+import fcntl
 import importlib.util
 import io
+import os
 import shutil
 import subprocess
 import sys
@@ -97,7 +99,7 @@ class TableTest(unittest.TestCase):
 PASSING = "import unittest\n{extra}class T(unittest.TestCase):\n    def test_ran(self):\n        print('ran {name}', flush=True)\n"
 
 
-class RunTest(unittest.TestCase):
+class TempRepo(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
@@ -118,7 +120,7 @@ class RunTest(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@example.com",
                         "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
 
-    def run_tool(self, base="main"):
+    def run_tool(self, base="main", slot=None):
         seen = self.root.parent / f"{self.root.name}.log"
         self.addCleanup(seen.unlink, missing_ok=True)
         script = ("import subprocess, sys\n"
@@ -126,10 +128,13 @@ class RunTest(unittest.TestCase):
                   f"open({str(seen)!r}, 'w').write(r.stdout)\n"
                   "sys.exit(r.returncode)\n")
         with contextlib.redirect_stderr(io.StringIO()):
-            code = affected.main(["--base", base, "--", sys.executable, "-c", script, "{tests}"], root=self.root)
+            code = affected.main(["--base", base, "--", sys.executable, "-c", script, "{tests}"], root=self.root,
+                                 slot=slot or self.root.parent / f"{self.root.name}.slot")
         self.assertEqual(code, 0)
         return sorted(line.split()[1] for line in seen.read_text().splitlines() if line.startswith("ran "))
 
+
+class RunTest(TempRepo):
     def test_an_uncommitted_change_runs_only_its_modules(self):
         self.write("plugins/cfo/skills/cfo-books/scripts/books.py", "x = 1\n")
         self.assertEqual(self.run_tool(), ["test_books", "test_cases"])
@@ -148,6 +153,76 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.run_tool(base="no-such-ref"), everything)
         self.git("checkout", "-q", "main")
         self.assertEqual(self.run_tool(), everything)
+
+
+class HeavySlotTest(TempRepo):
+    def setUp(self):
+        super().setUp()
+        self.slot = self.root.parent / f"{self.root.name}.slot"
+        for path in (self.slot, self.slot.with_suffix(".ci-waiting")):
+            self.addCleanup(path.unlink, missing_ok=True)
+        self.holder = self.slot.open("a+")
+        self.addCleanup(self.holder.close)
+        fcntl.flock(self.holder, fcntl.LOCK_EX)
+
+    def waits(self):
+        """How many times the tool slept before its run; the holder lets go at the third."""
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            if len(slept) == 3:
+                fcntl.flock(self.holder, fcntl.LOCK_UN)
+
+        real = affected.heavy_slot
+        affected.heavy_slot = lambda path: real(path, sleep=sleep)
+        self.addCleanup(setattr, affected, "heavy_slot", real)
+        return slept
+
+    def test_a_full_run_waits_for_the_slot_and_then_runs(self):
+        slept = self.waits()
+        self.assertEqual(self.run_tool(base=""), ["test_books", "test_cases", "test_quality"])
+        self.assertEqual(len(slept), 3, "it ran before the holder let go, or went on waiting after")
+        self.assertIn(f"pid {os.getpid()}", self.slot.read_text())
+        self.assertNotIn(affected.SLOT_ENV, os.environ, "the next run in this process must wait too")
+
+    def test_a_run_of_selected_modules_does_not_wait(self):
+        slept = self.waits()
+        self.write("plugins/cfo/skills/cfo-books/scripts/books.py", "x = 1\n")
+        self.assertEqual(self.run_tool(), ["test_books", "test_cases"])
+        self.assertEqual(slept, [])
+
+    def test_a_full_run_started_by_a_slot_holder_does_not_wait(self):
+        slept = self.waits()
+        os.environ[affected.SLOT_ENV] = "held"
+        self.addCleanup(os.environ.pop, affected.SLOT_ENV, None)
+        self.assertEqual(self.run_tool(base=""), ["test_books", "test_cases", "test_quality"])
+        self.assertEqual(slept, [])
+
+    def test_a_full_run_stands_back_while_a_ci_run_is_waiting(self):
+        fcntl.flock(self.holder, fcntl.LOCK_UN)
+        with self.slot.with_suffix(".ci-waiting").open("a+") as ci:
+            fcntl.flock(ci, fcntl.LOCK_EX)
+            slept = []
+
+            def sleep(seconds):
+                slept.append(seconds)
+                if len(slept) == 2:
+                    fcntl.flock(ci, fcntl.LOCK_UN)
+
+            real = affected.heavy_slot
+            affected.heavy_slot = lambda path: real(path, sleep=sleep)
+            self.addCleanup(setattr, affected, "heavy_slot", real)
+            self.run_tool(base="")
+        self.assertEqual(len(slept), 2, "it took the free slot while a CI run was still waiting")
+
+    def test_a_home_that_cannot_hold_the_slot_runs_without_it(self):
+        blocked = self.root / "a-file"
+        blocked.write_text("")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "file")
+        self.assertEqual(self.run_tool(base="", slot=blocked / "sub" / "slot.lock"),
+                         ["test_books", "test_cases", "test_quality"])
 
 
 if __name__ == "__main__":

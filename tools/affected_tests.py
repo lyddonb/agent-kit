@@ -8,15 +8,22 @@ modules. The change is everything since the branch left BASE, uncommitted and un
 included. The run is full when BASE is empty or unreadable, on main, when nothing changed, and
 when any changed path is not covered below.
 
+A full run takes minutes, so it waits for the one slot that heavy test runs share on this
+machine (~/.cache/heavy-test-run.lock, which other repos' test runs take too) and says who holds
+it. A run of selected modules does not wait.
+
 Standard library only.
 """
 import argparse
+import contextlib
+import fcntl
 import fnmatch
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -136,7 +143,56 @@ def _run(root, command, tests_dir, env=None):
     return subprocess.run([tests_dir if a == "{tests}" else a for a in command], cwd=root, env=env).returncode
 
 
-def main(argv=None, root=ROOT):
+SLOT = Path.home() / ".cache" / "heavy-test-run.lock"
+SLOT_ENV = "HEAVY_TEST_SLOT"
+
+
+@contextlib.contextmanager
+def heavy_slot(path, sleep=time.sleep, every=1.0):
+    """Hold the machine's one slot for heavy test runs, waiting for it first. A run started by a
+    holder does not wait again, and a home that cannot hold the file runs without the slot.
+    While `<slot>.ci-waiting` beside it is locked, a CI run is waiting and goes first."""
+    if os.environ.get(SLOT_ENV) == "held":
+        yield
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        held, ahead = path.open("a+"), path.with_suffix(".ci-waiting").open("a+")
+    except OSError as e:
+        print(f"affected_tests: running without the heavy test slot: {e}", file=sys.stderr, flush=True)
+        yield
+        return
+    with held, ahead:
+        waited = 0.0
+        while not _try_slot(held, ahead):
+            if waited % 60 < every:
+                held.seek(0)
+                print(f"affected_tests: waiting for the heavy test slot ({int(waited)}s so far), held by "
+                      f"{held.read().strip() or 'another run'}", file=sys.stderr, flush=True)
+            sleep(every)
+            waited += every
+        held.seek(0)
+        held.truncate()
+        held.write(f"pid {os.getpid()} in {Path.cwd()} since {time.strftime('%H:%M:%S')}\n")
+        held.flush()
+        os.environ[SLOT_ENV] = "held"
+        try:
+            yield
+        finally:
+            del os.environ[SLOT_ENV]
+
+
+def _try_slot(held, ahead):
+    try:
+        fcntl.flock(ahead, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        fcntl.flock(ahead, fcntl.LOCK_UN)
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+def main(argv=None, root=ROOT, slot=SLOT):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--base", default="origin/main", help="compare with this ref; empty runs everything")
     ap.add_argument("command", nargs="+", help="the test command, with {tests} where the folder goes")
@@ -151,7 +207,8 @@ def main(argv=None, root=ROOT):
         chosen, why = select(changed, sources, generated)
     if chosen is None:
         print(f"affected_tests: running all {len(sources)} test modules: {why}", file=sys.stderr, flush=True)
-        return _run(root, args.command, "tests")
+        with heavy_slot(slot):
+            return _run(root, args.command, "tests")
     print(f"affected_tests: running {len(chosen)} of {len(sources)} test modules for "
           f"{len(changed)} changed paths: {' '.join(sorted(chosen))}", file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory(prefix="affected-tests-") as staged:
