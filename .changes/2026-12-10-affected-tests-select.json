@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "goal": "A change in agent-kit runs only the tests it can break, locally and in CI, instead of every plugin's tests.",
+  "changed": [
+    "make unit and make record pick test modules from the paths changed since origin/main, by the table in tools/affected_tests.py.",
+    "Main, the weekly run, shared tooling and paths the table doesn't know still run everything. make unit TESTS_BASE= forces that.",
+    "whats_new's hook tests no longer read the runner's stdin, which hung the run under an agent's shell."
+  ],
+  "claims": [
+    {
+      "claim": "A beau-mode-only change runs 12 of 58 test modules and none of the quality, CFO or architecture ones.",
+      "verdict": "VERIFIED",
+      "check": "make record TESTS_BASE=HEAD with one file added under beau-mode: 173 tests in about 8 s, exit 0; test_affected_tests holds a bstack pull request's file list to the same",
+      "commit": "d49c759",
+      "record": ".changes/2026-12-10-affected-tests-select/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "Every test module passes when run from the selector's linked folder.",
+      "verdict": "VERIFIED",
+      "check": "make record TESTS_BASE=HEAD with a file added under every path in TESTS_FOR: 2247 tests, exit 0",
+      "commit": "d49c759",
+      "record": ".changes/2026-12-10-affected-tests-select/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "The hook tests finish when the runner's stdin never closes.",
+      "verdict": "VERIFIED",
+      "check": "the new test fails after 60 s without the fix and passes with it",
+      "commit": "3dbb29d",
+      "record": ".changes/2026-12-10-affected-tests-select/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "A pull request in CI runs the selected tests and a push to main runs all of them.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "d49c759",
+      "record": "",
+      "remaining": "This pull request changes shared tooling, so its own CI run is full. The first plugin-only pull request after merge shows the selected path."
+    }
+  ],
+  "next": [
+    {
+      "item": "Have the quality summary keep partial pull request runs out of a repo's suite time",
+      "source": "inferred",
+      "why_now": "The summary takes a median over every recorded run, and pull request runs now cover only part of the suite",
+      "impact": "The weekly brief's suite time for agent-kit would read faster than the full suite is"
+    }
+  ],
+  "release": {
+    "note": "In agent-kit, make unit and CI now run only the tests a change can break."
+  }
+}
