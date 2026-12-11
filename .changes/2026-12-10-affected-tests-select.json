@@ -4,14 +4,15 @@
   "changed": [
     "make unit and make record pick test modules from the paths changed since origin/main, by the table in tools/affected_tests.py.",
     "Main, the weekly run, shared tooling and paths the table doesn't know still run everything. make unit TESTS_BASE= forces that.",
+    "CI records per-test time for the quality books on the weekly run only. Pull requests and main run the tests without recording.",
     "whats_new's hook tests no longer read the runner's stdin, which hung the run under an agent's shell."
   ],
   "claims": [
     {
-      "claim": "A beau-mode-only change runs 12 of 58 test modules, 173 of 2247 tests, and none of the quality, CFO, architecture or local-ci ones.",
+      "claim": "A beau-mode-only change runs 11 of 58 test modules, 172 tests, and none of the quality, CFO, architecture or local-ci ones.",
       "verdict": "VERIFIED",
-      "check": "make record and make unit with a file added under beau-mode, both exit 0; test_affected_tests holds a bstack pull request's file list to the exact module set",
-      "commit": "d49c759",
+      "check": "make unit with a file added under beau-mode, run in parallel, exit 0; test_affected_tests holds a bstack pull request's file list to the exact module set",
+      "commit": "602e6a8",
       "record": ".changes/2026-12-10-affected-tests-select/tests.txt",
       "remaining": ""
     },
@@ -21,7 +22,7 @@
       "check": "select() applied to each merged pull request's file list",
       "commit": "d0ebd60",
       "record": ".changes/2026-12-10-affected-tests-select/tests.txt",
-      "remaining": "It replays the selection, not whether a skipped test would have failed."
+      "remaining": "It replays the selection, not whether a skipped test would have failed. Replayed before the lifecycle doc test moved."
     },
     {
       "claim": "Every test module passes when run from the selector's linked folder.",
@@ -40,23 +41,39 @@
       "remaining": ""
     },
     {
+      "claim": "Without recording, tests still run in parallel and a failing test fails the run.",
+      "verdict": "VERIFIED",
+      "check": "make unit UNIT_WORKERS=4, once passing and once with a failing test added (exit 2)",
+      "commit": "602e6a8",
+      "record": ".changes/2026-12-10-affected-tests-select/tests.txt",
+      "remaining": ""
+    },
+    {
       "claim": "A pull request in CI runs the selected tests and a push to main runs all of them.",
       "verdict": "UNCHECKED",
       "check": "",
       "commit": "d49c759",
       "record": "",
       "remaining": "This pull request changes shared tooling, so its own CI run is full. The first plugin-only pull request after merge shows the selected path."
+    },
+    {
+      "claim": "The weekly scheduled run records every test and uploads the file.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "602e6a8",
+      "record": "",
+      "remaining": "The workflow parses with the intended conditions; the first scheduled run after merge is the proof."
     }
   ],
   "next": [
     {
-      "item": "Have the quality summary keep partial pull request runs out of a repo's suite time",
+      "item": "Have the quality summary say a repo's catches and flakes are not measured when only scheduled runs are recorded",
       "source": "inferred",
-      "why_now": "The summary takes its suite-time median over every recorded run, and its test count from the latest run; pull request runs now cover only part of the suite",
-      "impact": "The weekly brief would show agent-kit's suite as faster and smaller than it is"
+      "why_now": "It counts catches from pull_request and push records only, and finds flakes from two records of one commit; agent-kit now records neither",
+      "impact": "The weekly brief would show zero test catches for agent-kit, which could read as tests worth cutting"
     }
   ],
   "release": {
-    "note": "In agent-kit, make unit and CI now run only the tests a change can break."
+    "note": "In agent-kit, make unit and CI now run only the tests a change can break, and test times are recorded weekly."
   }
 }

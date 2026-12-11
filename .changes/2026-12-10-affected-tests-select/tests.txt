@@ -24,3 +24,9 @@ Python 3.12. Runs 1 to 3 at 4c56a5f, runs 4 and 5 at d0ebd60.
 
 5. The table applied to the file lists of the last 60 merged pull requests:
    51 select a subset (median 12 of 58 modules), 9 run everything.
+
+6. At 602e6a8, after the lifecycle doc test moved to the arch-books row and recording became weekly:
+   test_affected_tests (10 tests) and test_quality_audit (64 tests), OK.
+   make unit TESTS_BASE=HEAD UNIT_WORKERS=4 with one file added under beau-mode:
+   running 11 of 58 test modules, recorded 172 tests -> /dev/null, all OK.
+   The same with a failing test added: exit 2.
