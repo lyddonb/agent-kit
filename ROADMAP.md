@@ -872,7 +872,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** a test per message; `make check` fails when the lifecycle doc drifts from `TRANSITIONS`.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
-**Status (2026-12-03):** built in cfo 0.7.1 and architecture 0.7.1 on `feat/r68-books-messages`, in review.
+**Status (2026-12-10):** done in cfo 0.7.1 and architecture 0.7.1, merged in pull request 197. The architecture and finances books CI pins already include it.
 
 ### R69. beau-help's catalog is one short line per skill
 **What:** kitgen emits a short line per skill (a `short:` field, or the description's first sentence) for `beau-help/references/catalog.md`, which today restates every full description.
