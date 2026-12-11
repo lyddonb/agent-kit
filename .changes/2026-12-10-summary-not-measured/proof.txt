@@ -1,0 +1,11 @@
+Made-up books: the test fixture with every run's event changed to schedule.
+`quality.py summary` on it:
+
+  failed on a push: not measured; caught on a pull request: not measured; flaky: not measured; failed in other runs: 2
+
+NotMeasuredTest against the script before the fix: failed. After the fix: passed.
+Every test_quality*.py module, with QUALITY_FULL_SEEDS=1: passed.
+The brief-numbers eval case, one run on a copy with its rule removed: failed, as it should.
+`quality.py summary` on real books, read only, text and JSON: exit 0, and a week with only a
+scheduled run reads null for all three.
+The same made-up books before the fix: 0 for all three.
