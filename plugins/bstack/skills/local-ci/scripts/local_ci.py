@@ -7,7 +7,8 @@ status `local-ci` on the commit (PR checks show it). A failing run on a pull req
 one comment on the PR with the end of the log, edited in place on later runs.
 
 A job is (repo, sha, PR number or branch). Its status on GitHub is its state:
-none -> pending (posted when the run starts) -> success | failure | error. `error` means the run
+none -> pending (a run in progress, a run stopped for time, or a wait for load) -> success |
+failure | error. `error` means the run
 did not start (no scripts/ci, the checkout failed, or a PR head that conflicts with its base);
 `failure` means scripts/ci exited non-zero, or was stopped at the time limit TIME_LIMIT_RUNS times
 in a row. A tick skips a sha that already has a finished `local-ci` status, and re-runs one whose
@@ -15,9 +16,13 @@ in a row. A tick skips a sha that already has a finished `local-ci` status, and 
 
 The time limit. A run that reaches --timeout is killed. That says the machine was slow or the
 script hung, not that a test failed, so the status stays `pending` with a description that starts
-`stopped for time` and gives the machine's load, and the next tick runs the head again while it is
+`stopped for time` and gives the machine's load, and a later tick runs the head again while it is
 still the head. The count of stops since the sha's last verdict is read from its statuses on
 GitHub, so no tick has to remember it.
+
+The load. A tick starts no run while the five-minute load is over HOLD_LOAD_PER_CORE a core: the
+run would be stopped for time. A head waits at most HOLD_LIMIT, counted from its stop or from the
+`waiting for load` status the tick gives a head that has no stop. `run` typed by hand never waits.
 
 The queue. A tick runs one job at a time and reads the queue from GitHub again before each one:
 open PR heads, the oldest PR first, then the default branch head of every repo: someone waits
@@ -310,30 +315,53 @@ def load_limit() -> str:
     return f"at load {HOLD_LOAD_PER_CORE * cores:.0f} or less or after {HOLD_LIMIT // 3600}h"
 
 
+def hold_clock(job: Job) -> Optional[dict]:
+    """The status a head's wait counts from: its newest stop for time or wait for load since
+    its last verdict. None for a head that has neither."""
+    for status in statuses(job):
+        if status["state"] != "pending":
+            return None
+        if stopped_for_time(status) or waiting_for_load(status):
+            return status
+    return None
+
+
+def needs_no_run(job: Job) -> bool:
+    """A PR head that gets its answer without a run, because it conflicts with its base or is
+    no longer the head. It is not kept waiting for a quiet machine."""
+    if job.pr is None:
+        return False
+    try:
+        return not fetch_head(job) or conflicts(job)
+    except (RuntimeError, OSError, ValueError, KeyError):
+        return False
+
+
 def held_for_load(job: Job) -> Optional[str]:
     """Why a tick does not start this head's run yet: the machine is too busy, so the run would
-    use the slot for the whole time limit and be stopped. The head's latest status is the clock.
-    A stop for time or an earlier wait counts from when it was posted; a head with neither gets
-    one waiting status, once, so its wait has a start. None once the load is down, once that
-    status is HOLD_LIMIT old, and when the load, the status's age or the post fails: a wait
-    with no start could never end."""
+    use the slot for the whole time limit and be stopped. The wait counts from the head's
+    hold_clock. A head with none gets one waiting status, once, so its wait has a start. None
+    once the load is down, once the clock is HOLD_LIMIT old, for a head that needs no run, and
+    when the load, the clock's age or the post fails: a wait with no start could never end."""
     load = load_per_core()
     if load is None or load <= HOLD_LOAD_PER_CORE:
         return None
     why = f"the load is {load:.1f} a core, over {HOLD_LOAD_PER_CORE:.0f}; runs when it drops or"
-    latest = latest_status(job)
-    if latest is None or not (stopped_for_time(latest) or waiting_for_load(latest)):
+    clock = hold_clock(job)
+    if clock is None:
+        if needs_no_run(job):
+            return None
         try:
-            post_status(job, "pending", f"{WAITING_FOR_LOAD} on {host_name()} "
+            post_status(job, "pending", f"{WAITING_FOR_LOAD} on {host_name()[:40]} "
                         f"(load {load * (os.cpu_count() or 1):.0f}): runs while the head {load_limit()}")
         except GhError as e:
             print(f"{job.label}: the wait for load cannot be posted, not held: {e}", file=sys.stderr)
             return None
         return f"held: {why} {HOLD_LIMIT // 3600}h from now"
     try:
-        age = status_age(latest)
+        age = status_age(clock)
     except (KeyError, TypeError, ValueError, AttributeError) as e:
-        print(f"{job.label}: the time of its last status cannot be read, not held: {e!r}", file=sys.stderr)
+        print(f"{job.label}: the time its wait began cannot be read, not held: {e!r}", file=sys.stderr)
         return None
     if not 0 <= age < HOLD_LIMIT:
         return None
