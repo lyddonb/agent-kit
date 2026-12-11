@@ -1,0 +1,15 @@
+$ python -m unittest tests.test_affected_tests   (at 25bc85d)
+----------------------------------------------------------------------
+Ran 16 tests in 2.260s
+
+OK
+
+$ a process holds a scratch HOME's slot for 4 s; then: python3 tools/affected_tests.py --base '' -- echo ran with {tests}
+affected_tests: running all 58 test modules: no base to compare with
+affected_tests: waiting for the heavy test slot (0s so far), held by pid demo holder
+ran with tests
+
+$ make check validate versions
+kitgen: 29 generated files and 30 files with GENERATED blocks up to date
+validate: 46 skills in 8 plugins, 190 script commands, 0 errors, 0 warnings
+versions: 0 plugin(s) changed without a version bump

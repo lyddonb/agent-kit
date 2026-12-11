@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "goal": "\"now do the same for agent-runtime\": the Mac that runs every agent session sat at a load of 150 or more, and curator's heavy test runs now go one at a time through one slot. agent-kit's full run, about seven minutes of tests, should wait for the same slot.",
+  "changed": [
+    "`tools/affected_tests.py` waits for the machine's one heavy test slot before a full run, and prints who holds it while it waits. The slot is a lock on `~/.cache/heavy-test-run.lock`, the file curator's test runs take, so a full run here and a heavy run there no longer overlap.",
+    "A run of selected modules does not wait. Neither does a run started by a process that already holds the slot, nor one on a machine whose home cannot hold the file.",
+    "A full run stands back while `~/.cache/heavy-test-run.ci-waiting` is locked: curator's local-ci run holds that while it waits, since a pull request waits on it and it has a time limit."
+  ],
+  "claims": [
+    {
+      "claim": "A full run waits while another process holds the slot and runs once it is free; a selected run, a run started by a holder and a run with no writable home do not wait; a full run stands back while a CI run is waiting.",
+      "verdict": "VERIFIED",
+      "check": "tests.test_affected_tests HeavySlotTest, five tests that hold a real lock on a scratch slot and run the tool against a temporary repo; and the tool run by hand against a held slot in a scratch HOME",
+      "commit": "25bc85d",
+      "record": ".changes/2026-12-10-heavy-test-slot/proof.txt",
+      "remaining": "Not watched against a real curator run holding the real slot."
+    },
+    {
+      "claim": "The machine's load is lower with this change.",
+      "verdict": "UNCHECKED",
+      "check": "none",
+      "commit": "25bc85d",
+      "record": ".changes/2026-12-10-heavy-test-slot/proof.txt",
+      "remaining": "A full run here is one process, and since the affected-tests change most runs are a subset, so the gain is smaller than curator's. A bare `python -m unittest discover -s tests` does not go through the tool and takes no slot."
+    },
+    {
+      "claim": "The whole test suite passes.",
+      "verdict": "UNCHECKED",
+      "check": "tests.test_affected_tests (16 tests) with make check, validate and versions; the rest was not run locally",
+      "commit": "25bc85d",
+      "record": ".changes/2026-12-10-heavy-test-slot/proof.txt",
+      "remaining": "CI runs the tests this change selects on the pull request; tools/affected_tests.py is shared tooling, so that is all of them."
+    }
+  ],
+  "next": [
+    {
+      "item": "Refuse or route a bare `python -m unittest discover -s tests` from an agent session to `make unit`.",
+      "source": "inferred: session transcripts from the last two weeks show about 300 bare discover runs in agent-kit against about 450 through make",
+      "why_now": "Those runs skip both the affected-tests selection and the slot.",
+      "impact": "Beau, at his Mac: each one is a seven-minute single-core run he did not need."
+    }
+  ],
+  "release": {
+    "note": "In agent-kit, a full test run now waits its turn with other heavy test runs on the same machine."
+  }
+}
