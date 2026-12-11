@@ -61,7 +61,8 @@ validator already covers the spec's frontmatter rules.
 **Done 2026-12-10.** `make unit` and `make record` pick test modules from the paths changed since
 `origin/main`, by the table in `tools/affected_tests.py`. Main, the weekly run, shared tooling and
 any path the table doesn't know run everything. A new test module fails CI until it is in the
-table. The same change fixed a hang: `whats_new.py`'s hook tests read the runner's stdin.
+table. CI records per-test time for the quality books on the weekly run only. The same change
+fixed a hang: `whats_new.py`'s hook tests read the runner's stdin.
 **Why:** every change ran every plugin's tests, so a one-file bstack edit waited on the CFO,
 architecture and quality suites.
 

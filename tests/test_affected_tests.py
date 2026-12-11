@@ -45,6 +45,11 @@ class SelectionTest(unittest.TestCase):
         beau_mode = {"test_check_plan", "test_pr_ready", "test_role", "test_second_opinion", "test_sweep"}
         self.assertEqual(sorted(picked), sorted(beau_mode | set(affected.ALWAYS)),
                          "only beau-mode's tests and the repo-wide ones: no quality, CFO, architecture or local-ci")
+        self.assertNotIn("test_risk_lifecycle_doc", picked, "an architecture books test runs only when that skill changes")
+
+    def test_an_architecture_books_change_runs_its_lifecycle_doc_test(self):
+        self.assertIn("test_risk_lifecycle_doc",
+                      chosen("plugins/architecture/skills/arch-books/references/risk-lifecycle.md"))
 
     def test_a_cfo_script_change_runs_the_books_tests_and_not_the_quality_ones(self):
         picked = chosen("plugins/cfo/skills/cfo-books/scripts/books.py", "kit.yaml")

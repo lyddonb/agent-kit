@@ -27,14 +27,13 @@ ALWAYS = (
     "test_cases",
     "test_check_versions",
     "test_kitgen_catalog",
-    "test_risk_lifecycle_doc",
     "test_validate_commands",
     "test_whats_new",
 )
 
 # Source path prefix -> the test modules that read it, directly or through another skill's script.
 TESTS_FOR = {
-    "plugins/architecture/skills/arch-books/": ("test_arch_*", "test_brief_check"),
+    "plugins/architecture/skills/arch-books/": ("test_arch_*", "test_brief_check", "test_risk_lifecycle_doc"),
     "plugins/cfo/skills/cfo-books/": ("test_books*", "test_brief_check", "test_weekly_claude_code"),
     "plugins/bstack/hooks/": ("test_commit_gate", "test_leak_gate", "test_push_gate", "test_stop_checks"),
     "plugins/bstack/skills/beau-mode/": (
