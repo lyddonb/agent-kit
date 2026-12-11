@@ -201,7 +201,8 @@ tests-weekly.csv alone; without adopted books it exits 2.
 `summary` prints the numbers of one ISO week from books that pass `check`: the one place a
 report takes its numbers from. With --json it is one object with sorted keys and integer
 numbers only. Per repo, `by_kind` holds all four kinds, each with `tests`, `total_ms`, `caught_on_pr`
-and `failed_on_main` (the last two count distinct tests). A median of an even count is the lower of the two middle values.
+and `failed_on_main` (the last two count distinct tests). A catch count or list is null when the week has no
+run that could show one, and `failed_on_other_runs` lists the failures of runs that are neither. A median of an even count is the lower of the two middle values.
 
 With adopted job books (both files exist), each listed repo also has `lifecycle`: where the week's CI time went
 outside the test suite, from `jobs.csv` and `steps.csv`, or null when no run of the repo belongs to that week.
@@ -2942,8 +2943,9 @@ def _slowest(rows: list[WeeklyRow]) -> list[dict]:
             for w in ranked[:SLOWEST]]
 
 
-def _flaky(repo_runs: list[RunRow], repo_failures: list[FailureRow], week: str) -> list[dict]:
-    """Tests that failed in one run and not in another of the same commit, Python and event.
+def _flaky(repo_runs: list[RunRow], repo_failures: list[FailureRow], week: str) -> list[dict] | None:
+    """Tests that failed in one run and not in another of the same commit, Python and event. None when no
+    run of the week has a second run to compare with, because then no flake could show.
 
     A test is listed when it has a failure row this week. Its failing side is every failure row
     of that repo, sha, Python, event and test (any week); its passing side is every run in the books (any
@@ -2954,6 +2956,11 @@ def _flaky(repo_runs: list[RunRow], repo_failures: list[FailureRow], week: str) 
     only on 3.10 is a compatibility bug, not a flake. The event is part of it because a pull request
     branch can point at a commit that is already on main and report a failure that main never had.
     """
+    runs_of: dict[tuple[str, str, str], set[str]] = {}
+    for r in repo_runs:
+        runs_of.setdefault((r.sha, r.python, r.event), set()).add(r.evidence)
+    if not any(len(runs_of[(r.sha, r.python, r.event)]) > 1 for r in repo_runs if week_of(r.started) == week):
+        return None
     event_of = {(r.evidence, r.python): r.event for r in repo_runs}
     failed_in: dict[tuple[str, str, str, str], set[str]] = {}
     for f in repo_failures:
@@ -2963,7 +2970,7 @@ def _flaky(repo_runs: list[RunRow], repo_failures: list[FailureRow], week: str) 
     out = []
     for key in sorted(listed):
         test_id, sha, python, event = key
-        passed = {r.evidence for r in repo_runs if r.sha == sha and r.python == python and r.event == event} - failed_in[key]
+        passed = runs_of.get((sha, python, event), set()) - failed_in[key]
         if passed:
             out.append({"event": event, "failed_evidence": sorted(failed_in[key]), "passed_evidence": sorted(passed),
                         "python": python, "sha": sha, "test_id": test_id})
@@ -2997,15 +3004,19 @@ def kind_of(rules: dict[str, str], test_id: str) -> str:
     return DEFAULT_KIND
 
 
-def _by_kind(rules: dict[str, str], here: list[WeeklyRow], on_pr: Iterable[FailureRow], on_main: Iterable[FailureRow]) -> dict:
-    """Per kind, this week: tests, their total_ms, and the distinct tests that failed in a pull request run and on a push."""
-    out = {kind: {"caught_on_pr": set(), "failed_on_main": set(), "tests": set(), "total_ms": 0} for kind in KIND_NAMES}
+def _by_kind(rules: dict[str, str], here: list[WeeklyRow], on_pr: list[FailureRow] | None,
+             on_main: list[FailureRow] | None) -> dict:
+    """Per kind, this week: tests, their total_ms, and the distinct tests that failed in a pull request run and on a push.
+    A count is None when its failures are None: the week had no run of that event."""
+    caught = {"caught_on_pr": on_pr, "failed_on_main": on_main}
+    out = {kind: {**{key: None if failed is None else set() for key, failed in caught.items()}, "tests": set(), "total_ms": 0}
+           for kind in KIND_NAMES}
     for w in here:
         entry = out[kind_of(rules, w.test_id)]
         entry["tests"].add(w.test_id)
         entry["total_ms"] += w.total_ms
-    for key, failed in (("caught_on_pr", on_pr), ("failed_on_main", on_main)):
-        for f in failed:
+    for key, failed in caught.items():
+        for f in failed or ():
             out[kind_of(rules, f.test_id)][key].add(f.test_id)
     return {kind: {k: len(v) if isinstance(v, set) else v for k, v in entry.items()} for kind, entry in out.items()}
 
@@ -3112,18 +3123,27 @@ def _repo_summary(repo: str, week: str, runs: list[RunRow], failures: list[Failu
     earlier = [w.week for w in rows if w.week < week]
     before = {w.test_id for w in rows if w.week == max(earlier)} if earlier else None
     ids = {w.test_id for w in here}
-    on_pr = [f for f in sorted(fails, key=lambda f: (f.test_id, f.evidence, f.python))
-             if event_of.get((f.evidence, f.python)) == "pull_request"]
-    on_main = [f for f in sorted(fails, key=lambda f: (f.test_id, f.evidence, f.python))
-               if event_of.get((f.evidence, f.python)) == "push"]
+    events = {r.event for r in this}
+    ordered = sorted(fails, key=lambda f: (f.test_id, f.evidence, f.python))
+
+    def failed_in(event: str) -> list[FailureRow] | None:
+        if event not in events:
+            return None
+        return [f for f in ordered if event_of.get((f.evidence, f.python)) == event]
+
+    def row(f: FailureRow) -> dict:
+        return {"evidence": f.evidence, "outcome": f.outcome, "python": f.python, "sha": f.sha, "test_id": f.test_id}
+
+    on_pr, on_main = failed_in("pull_request"), failed_in("push")
+    others = [(f, event_of.get((f.evidence, f.python), "")) for f in ordered]
     out = {
         "by_kind": _by_kind(kind_rules, here, on_pr, on_main),
-        "caught_on_pr": {"count": len({f.test_id for f in on_pr}),
-                         "failures": [{"evidence": f.evidence, "outcome": f.outcome, "python": f.python, "sha": f.sha,
-                                       "test_id": f.test_id} for f in on_pr]},
+        "caught_on_pr": None if on_pr is None else {"count": len({f.test_id for f in on_pr}),
+                                                    "failures": [row(f) for f in on_pr]},
         "ci_wall_ms": sum(walls),
-        "failed_on_main": [{"evidence": f.evidence, "outcome": f.outcome, "python": f.python, "sha": f.sha,
-                            "test_id": f.test_id} for f in on_main],
+        "failed_on_main": None if on_main is None else [row(f) for f in on_main],
+        "failed_on_other_runs": [{**row(f), "event": event} for f, event in others
+                                 if event not in ("pull_request", "push")],
         "flaky": _flaky(mine, repo_failures, week),
         "over_threshold": this_median > SUITE_MEDIAN_THRESHOLD_MS,
         "red_runs": sum(r.exit_code != 0 for r in this),
@@ -3309,11 +3329,18 @@ def render_summary(s: dict) -> str:
                      f"{r['suite_ms']['median']} ms (max {r['suite_ms']['max']}), "
                      + ("no prior weeks" if change is None else f"{change:+d} ms vs the prior weeks")
                      + (", OVER THRESHOLD" if r["over_threshold"] else ""))
-        lines.append(f"  failed on a push: {len(r['failed_on_main'])}; caught on a pull request: "
-                     f"{r['caught_on_pr']['count']} tests; flaky: {len(r['flaky'])}; "
+        def measured(value: object, text: str) -> str:
+            return "not measured" if value is None else text.format(value)
+        main, pr, flaky = r["failed_on_main"], r["caught_on_pr"], r["flaky"]
+        lines.append(f"  failed on a push: {measured(None if main is None else len(main), '{}')}; caught on a pull request: "
+                     f"{measured(None if pr is None else pr['count'], '{} tests')}; "
+                     f"flaky: {measured(None if flaky is None else len(flaky), '{}')}; "
+                     f"failed in other runs: {len(r['failed_on_other_runs'])}; "
                      f"tests added {len(r['tests_added'])}, removed {len(r['tests_removed'])}; CI time {r['ci_wall_ms']} ms")
-        lines.append("  by kind: " + "; ".join(f"{kind} {k['tests']} tests {k['total_ms']} ms, caught {k['caught_on_pr']} on a pull request"
-                                                for kind, k in r["by_kind"].items()))
+        lines.append("  by kind: " + "; ".join(
+            f"{kind} {k['tests']} tests {k['total_ms']} ms, caught "
+            + ("on a pull request: not measured" if k["caught_on_pr"] is None else f"{k['caught_on_pr']} on a pull request")
+            for kind, k in r["by_kind"].items()))
         for t in r["slowest_tests"][:3]:
             lines.append(f"  slow: {printable(t['test_id'])} mean {t['mean_ms']} ms over {t['runs']} runs")
         if r.get("lifecycle"):
@@ -6511,7 +6538,7 @@ uv run --python 3.12 <skill dir>/scripts/quality.py summary BOOKS_DIR [--week 20
 `--week` defaults to the latest week in `runs.csv`, which is safe because `started` comes from GitHub. Books that fail `check` are refused. Without `--json` it prints a short readable version. With `--json` it is one object, keys sorted, every number an integer (milliseconds and counts, no floats), the same bytes on every run:
 
 - `week`, `generated_from` (`runs`, `failures`, `weekly_rows`: rows in each file), `thresholds` (`suite_median_ms`: 300000).
-- `repos.<repo>`: `runs`, `red_runs` (`exit_code` not 0), `tests` (the latest run's count), `suite_ms` (`median`, `max`, `by_python`), `suite_ms_prior4` (`median` and `weeks`) and `suite_ms_change`, `ci_wall_ms`, `slowest_tests` (top 10 by `mean_ms`, which is `total_ms // runs`), `failed_on_main`, `caught_on_pr`, `by_kind`, `flaky`, `tests_added`, `tests_removed`, `over_threshold`.
+- `repos.<repo>`: `runs`, `red_runs` (`exit_code` not 0), `tests` (the latest run's count), `suite_ms` (`median`, `max`, `by_python`), `suite_ms_prior4` (`median` and `weeks`) and `suite_ms_change`, `ci_wall_ms`, `slowest_tests` (top 10 by `mean_ms`, which is `total_ms // runs`), `failed_on_main`, `caught_on_pr`, `failed_on_other_runs`, `by_kind`, `flaky`, `tests_added`, `tests_removed`, `over_threshold`.
 - `slowest_tests` across all repos, each with `repo`.
 - `repos.<repo>.lifecycle`, only when the job books are adopted (both `jobs.csv` and `steps.csv` exist): where the week's CI time went outside the test suite. Without the two files the key is absent and the output is what it always was. It is `null` for a recorded repo when no run of it belongs to the week.
 - `repos.<repo>.recorded`, only when the job books are adopted: `true` or `false`, which of the two shapes below the repo is.
@@ -6535,7 +6562,11 @@ Lifecycle numbers have one second resolution (`resolution_ms` is 1000). A run is
 - `slowest_steps` (up to 5, each `step`, `steps`, `median`, `p95`): the steps of the week's timed jobs, grouped by step name across jobs and runs, only steps with a `ms`; `steps` is the number of step rows in the group (a three-job matrix gives 3). Ordered by median, then p95 (both largest first), then name.
 - `failed_steps` (each `step`, `count`): for the week's jobs with a `failed_step_number`, whatever their timing, the name of that step, counted. Ordered by count (largest first), then name.
 
-A suite's time is a run's `wall_ms`. A median of an even count is the lower of the two middle values, so it is always a time one run had. `suite_ms_prior4` pools the runs of the four calendar ISO weeks before the week (only those that have runs; `weeks` says how many) and is `null` with none. `over_threshold` is true when the suite median is above 300000 ms (300 seconds): exactly 300000 is not over. `tests_added` and `tests_removed` compare this week's tests with the previous week that has rows for the repo, and are empty with no such week. `failed_on_main` lists this week's failures in runs whose `event` is `push`; `fetch` books only pushes to the default branch, so these are failures on main, at most 200 per run record (`red_runs` counts runs by `exit_code`, never by failure rows). `caught_on_pr` is the same listing for runs whose `event` is `pull_request`: `failures` holds the rows (same keys as `failed_on_main`, so each carries its `evidence` link) and `count` is the number of distinct tests among them, so a test that fails in two Python versions or two runs counts once. A test that failed on a pull request and on main is in both lists. `by_kind` always has all four kinds (`unit`, `e2e`, `property`, `differential`), each with integers only: `tests` (this week's tests of that kind, from `tests-weekly.csv`), `total_ms` (their `total_ms` this week, the figure `slowest_tests` ranks by), `caught_on_pr` and `failed_on_main` (distinct tests of that kind with a failure row this week in a `pull_request` or a `push` run). The four kinds' `tests` and `total_ms` add up to the repo's weekly rows. Kinds come from `books/kinds.csv`; without it everything is `unit`. The kinds describe tests; they do not say what to propose.
+A suite's time is a run's `wall_ms`. A median of an even count is the lower of the two middle values, so it is always a time one run had. `suite_ms_prior4` pools the runs of the four calendar ISO weeks before the week (only those that have runs; `weeks` says how many) and is `null` with none. `over_threshold` is true when the suite median is above 300000 ms (300 seconds): exactly 300000 is not over. `tests_added` and `tests_removed` compare this week's tests with the previous week that has rows for the repo, and are empty with no such week. `failed_on_main` lists this week's failures in runs whose `event` is `push`; `fetch` books only pushes to the default branch, so these are failures on main, at most 200 per run record (`red_runs` counts runs by `exit_code`, never by failure rows). `caught_on_pr` is the same listing for runs whose `event` is `pull_request`: `failures` holds the rows (same keys as `failed_on_main`, so each carries its `evidence` link) and `count` is the number of distinct tests among them, so a test that fails in two Python versions or two runs counts once. A test that failed on a pull request and on main is in both lists. `failed_on_other_runs` lists this week's failures in runs of any other event, such as `schedule`: the same keys as `failed_on_main`, plus `event`.
+
+**Not measured is `null`, never 0 or empty.** `failed_on_main` is `null` when the week has no `push` run, and `caught_on_pr` is `null` when it has no `pull_request` run. `flaky` is `null` when no run of the week has another run to compare with (same repo, `sha`, `python` and `event`, any week). A repo that records only its scheduled runs usually has all three `null`: its books could not show a catch or a flake, so this says nothing about what its tests catch. Read `red_runs` and `failed_on_other_runs` for what did fail. An empty list or a `count` of 0 means such runs exist and showed nothing.
+
+`by_kind` always has all four kinds (`unit`, `e2e`, `property`, `differential`), each with: `tests` (this week's tests of that kind, from `tests-weekly.csv`), `total_ms` (their `total_ms` this week, the figure `slowest_tests` ranks by), `caught_on_pr` and `failed_on_main` (distinct tests of that kind with a failure row this week in a `pull_request` or a `push` run, each `null` when the repo's list of that name is `null`; the other two stay integers). The four kinds' `tests` and `total_ms` add up to the repo's weekly rows. Kinds come from `books/kinds.csv`; without it everything is `unit`. The kinds describe tests; they do not say what to propose.
 
 **Flaky** means a test with a failure row this week, for a `(repo, sha, python, event)` that has another run in the books (any week) of the same event with no failure row for that test. Each entry has an `event`: a pull request branch can point at a commit that is already on main, and its failure is not paired with main's pass. The entry lists the failing and the passing evidence links. A sha whose every run failed the test is not flaky. The Python version is part of the key, because a test that fails only on 3.10 is a compatibility bug. The books keep failures only, so a run in which the test was skipped or did not exist, or that is red for another test, counts as passing it: treat `flaky` as a lead to check in the run logs, never as proof.
 

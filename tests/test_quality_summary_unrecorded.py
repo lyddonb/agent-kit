@@ -2,8 +2,8 @@
 (plugins/bstack/skills/qualitydirector/scripts/quality.py).
 
 Every repo, test id, step name, sha and link here is made up. Books are written by hand (`Builder` of test_quality_visibility)
-and nothing reads the network, the clock or sleeps. The tests under UnchangedOutputTest hold literal or derived expectations that
-the script before this feature met too (run them with QUALITY_SCRIPT pointing at that script to see it).
+and nothing reads the network, the clock or sleeps. The tests under UnchangedOutputTest check that books without
+the optional files print no key those files add.
 """
 import copy
 import json

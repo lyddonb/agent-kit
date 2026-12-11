@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "goal": "Record agent-kit's test timings weekly without a brief reading its empty catch and flake fields as tests that catch nothing.",
+  "changed": [
+    "`quality.py summary` gives `caught_on_pr`, `failed_on_main` and `flaky` as `null` (\"not measured\" in text) when the week has no run that could show one, in the repo and in `by_kind`.",
+    "A new `failed_on_other_runs` list names the failures of scheduled and other runs.",
+    "The help text, the weekly brief reference, the speed ladder and the skill say a `null` is no evidence that a test catches nothing."
+  ],
+  "claims": [
+    {
+      "claim": "A repo with only scheduled runs reads \"not measured\" for catches, main failures and flakes, and still lists a failed scheduled run's tests.",
+      "verdict": "VERIFIED",
+      "check": "verify-work: the real `quality.py summary` on made-up books with only schedule runs, against the same command before the fix; NotMeasuredTest fails without the fix and passes with it; a read-only run on real books reads \"not measured\" for a week with only a scheduled run",
+      "commit": "a27df14",
+      "record": ".changes/2026-12-10-summary-not-measured/proof.txt",
+      "remaining": "Nothing known."
+    },
+    {
+      "claim": "The rebuilt rule-removed patch still removes the rule its eval case checks.",
+      "verdict": "VERIFIED",
+      "check": "one run of qualitydirector-brief-numbers on the rule-removed copy failed",
+      "commit": "a27df14",
+      "record": ".changes/2026-12-10-summary-not-measured/proof.txt",
+      "remaining": "The case was not run with the rule in place."
+    },
+    {
+      "claim": "A weekly brief written from the new summary says \"not measured\" where a value is null.",
+      "verdict": "UNCHECKED",
+      "check": "none: no brief was written from the new reference",
+      "commit": "a27df14",
+      "record": ".changes/2026-12-10-summary-not-measured/proof.txt",
+      "remaining": "The books' own brief template wins over the skill's reference and does not mention a null catch value yet."
+    }
+  ],
+  "next": [
+    {
+      "item": "Say in the books' brief template that a null catch or flaky value is written \"not measured\".",
+      "source": "inferred: the unchecked claim in this record",
+      "why_now": "The next weekly brief is the first that can see a null.",
+      "impact": "Whoever reads the brief sees \"not measured\" instead of a blank or \"none\"."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.76.0"
+  }
+}

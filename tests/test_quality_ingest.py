@@ -1616,7 +1616,7 @@ class KindsSummaryTest(SummaryCase):
         return weekly_row(test_id=test_id, total_ms=total_ms, max_ms=total_ms, **kw)
 
     def by_kind(self, kinds=(), weekly=(), runs=None, failures=(), *, books_kinds=None, repo="demo") -> dict:
-        runs = [run_row(1)] if runs is None else runs
+        runs = [run_row(1), run_row(9, event="pull_request", sha=SHA_B)] if runs is None else runs
         write_books(self.books, runs, failures, weekly)
         (self.books / quality.WATCHED).write_text(HEADERS[WATCHED] + watch_rows(("demo", "other")))
         if kinds is not None:
@@ -1715,7 +1715,8 @@ class KindsSummaryTest(SummaryCase):
 
     def test_catches_of_an_earlier_week_are_not_counted(self):
         old = run_row(2, event="pull_request", started="2026-11-05T10:00:00Z")
-        got = self.by_kind([], [], [run_row(1), old], [failure_row(old, "t.a")])
+        now = run_row(3, event="pull_request", sha=SHA_B)
+        got = self.by_kind([], [], [run_row(1), old, now], [failure_row(old, "t.a")])
         self.assertEqual(got["unit"]["caught_on_pr"], 0)
 
     def test_the_existing_keys_do_not_move_when_kinds_are_added(self):
@@ -1738,7 +1739,8 @@ class KindsSummaryTest(SummaryCase):
         self.assertIn("no summary from unchecked books", out)
 
     def test_the_human_summary_has_one_by_kind_line(self):
-        write_books(self.books, [run_row(1)], (), [self.wr(test_id="t.A.x", total_ms=30)])
+        runs = [run_row(1), run_row(2, event="pull_request", sha=SHA_B)]
+        write_books(self.books, runs, (), [self.wr(test_id="t.A.x", total_ms=30)])
         (self.books / quality.KINDS).write_text("repo,prefix,kind\ndemo,t.A,property\n")
         code, out = cli("summary", self.books, "--week", "2026-W46")
         self.assertEqual(code, 0)
@@ -1994,6 +1996,56 @@ class CaughtOnPrTest(SummaryCase):
         self.assertEqual([(g["python"], g["outcome"]) for g in got], [("3.12", "fail")])
 
 
+class NotMeasuredTest(SummaryCase):
+    """A repo that records only its scheduled run has nothing that could show a catch: that reads null, never 0."""
+
+    def scheduled(self, *numbers, **kw) -> list[dict]:
+        return [run_row(n, event="schedule", sha=sha, **kw) for n, sha in zip(numbers, (SHA_A, SHA_B))]
+
+    def test_a_repo_with_only_scheduled_runs_has_no_catch_counts(self):
+        got = self.repo(self.scheduled(1, 2))
+        self.assertEqual((got["caught_on_pr"], got["failed_on_main"], got["flaky"]), (None, None, None))
+        self.assertEqual({(k["caught_on_pr"], k["failed_on_main"]) for k in got["by_kind"].values()}, {(None, None)})
+
+    def test_a_failed_scheduled_run_is_still_listed(self):
+        red = run_row(1, event="schedule", exit_code=1)
+        got = self.repo([red], [failure_row(red)])
+        self.assertEqual(got["red_runs"], 1)
+        self.assertEqual(got["failed_on_other_runs"], [
+            {"event": "schedule", "evidence": ev(1), "outcome": "fail", "python": "3.12", "sha": SHA_A,
+             "test_id": "t.A.test_a"}])
+
+    def test_pull_request_and_push_failures_are_not_listed_as_other_runs(self):
+        runs = [run_row(1, event="pull_request", exit_code=1), run_row(2, exit_code=1)]
+        self.assertEqual(self.repo(runs, [failure_row(r) for r in runs])["failed_on_other_runs"], [])
+
+    def test_each_count_needs_its_own_kind_of_run(self):
+        pr = self.repo([run_row(1, event="pull_request")])
+        self.assertEqual((pr["caught_on_pr"], pr["failed_on_main"]), ({"count": 0, "failures": []}, None))
+        self.assertEqual((pr["by_kind"]["unit"]["caught_on_pr"], pr["by_kind"]["unit"]["failed_on_main"]), (0, None))
+        push = self.repo([run_row(1)])
+        self.assertEqual((push["caught_on_pr"], push["failed_on_main"]), (None, []))
+
+    def test_a_run_from_another_week_does_not_make_this_week_measured(self):
+        old = run_row(1, event="pull_request", started="2026-10-01T10:00:00Z")
+        self.assertIsNone(self.repo([old, run_row(2, event="schedule")])["caught_on_pr"])
+
+    def test_two_scheduled_runs_of_one_commit_can_show_a_flake(self):
+        red, green = run_row(1, event="schedule", exit_code=1), run_row(2, event="schedule")
+        self.assertEqual(len(self.repo([red, green], [failure_row(red)])["flaky"]), 1)
+        self.assertEqual(self.repo([red, green])["flaky"], [])
+
+    def test_the_text_says_not_measured_and_counts_the_scheduled_failure(self):
+        red = run_row(1, event="schedule", exit_code=1)
+        write_books(self.books, [red], [failure_row(red)], [weekly_row()])
+        code, out = cli("summary", self.books, "--week", "2026-W46")
+        self.assertEqual(code, 0, out)
+        self.assertIn("failed on a push: not measured; caught on a pull request: not measured; flaky: not measured; "
+                      "failed in other runs: 1;", out)
+        self.assertIn("caught on a pull request: not measured", out.split("by kind: ")[1])
+        self.assertNotIn("caught 0", out)
+
+
 class FlakyTest(SummaryCase):
     def flaky(self, runs, failures) -> list[dict]:
         return self.repo(runs, failures)["flaky"]
@@ -2006,7 +2058,7 @@ class FlakyTest(SummaryCase):
 
     def test_a_failing_pull_request_run_is_not_paired_with_the_passing_push_run_of_the_same_commit(self):
         red, green = run_row(1, event="pull_request", exit_code=1), run_row(2, event="push")
-        self.assertEqual(self.flaky([red, green], [failure_row(red)]), [])
+        self.assertIsNone(self.flaky([red, green], [failure_row(red)]))
         green_pr = run_row(3, event="pull_request")
         got = self.flaky([red, green, green_pr], [failure_row(red)])
         self.assertEqual([(g["event"], g["failed_evidence"], g["passed_evidence"]) for g in got], [("pull_request", [ev(1)], [ev(3)])])
@@ -2023,7 +2075,7 @@ class FlakyTest(SummaryCase):
 
     def test_a_single_failing_run_of_a_sha_is_not_flaky(self):
         a = run_row(1, exit_code=1)
-        self.assertEqual(self.flaky([a], [failure_row(a)]), [])
+        self.assertIsNone(self.flaky([a], [failure_row(a)]))
 
     def test_the_passing_run_may_be_from_any_week(self):
         red, green = run_row(2, exit_code=1), run_row(1, started="2026-10-01T10:00:00Z")
@@ -2035,11 +2087,11 @@ class FlakyTest(SummaryCase):
 
     def test_another_sha_does_not_make_a_failure_flaky(self):
         red, green = run_row(1, exit_code=1), run_row(2, sha=SHA_B)
-        self.assertEqual(self.flaky([red, green], [failure_row(red)]), [])
+        self.assertIsNone(self.flaky([red, green], [failure_row(red)]))
 
     def test_another_python_does_not_make_a_failure_flaky(self):
         red, green = run_row(1, exit_code=1, python="3.10"), run_row(2, python="3.12")
-        self.assertEqual(self.flaky([red, green], [failure_row(red)]), [])
+        self.assertIsNone(self.flaky([red, green], [failure_row(red)]))
 
     def test_the_same_python_on_a_different_attempt_does(self):
         red, retry = run_row(1, exit_code=1, python="3.10"), dict(run_row(1, python="3.10"), evidence=ev(1, attempt=2))
@@ -2085,7 +2137,7 @@ class RefusalAndShapeTest(SummaryCase):
         self.assertEqual(first[1], json.dumps(data, sort_keys=True, indent=2) + "\n")
         keys = set(data["repos"]["demo"])
         self.assertEqual(keys, {"runs", "red_runs", "tests", "suite_ms", "suite_ms_prior4", "suite_ms_change", "ci_wall_ms",
-                                "slowest_tests", "failed_on_main", "caught_on_pr", "flaky", "tests_added", "tests_removed",
+                                "slowest_tests", "failed_on_main", "failed_on_other_runs", "caught_on_pr", "flaky", "tests_added", "tests_removed",
                                 "over_threshold", "by_kind"})
         self.assertEqual(set(data), {"week", "generated_from", "repos", "slowest_tests", "thresholds"})
 
@@ -2262,11 +2314,21 @@ def oracle(artifacts, week=None, kinds=()) -> dict:
             if e["week"] == week:
                 by_kind[oracle_kind(kinds, repo, e["test_id"])]["tests"] += 1
                 by_kind[oracle_kind(kinds, repo, e["test_id"])]["total_ms"] += e["total"]
+        events = {r["event"] for r in this}
         for key, event in (("caught_on_pr", "pull_request"), ("failed_on_main", "push")):
             for test_id in {f["test_id"] for f in this_failures if f["event"] == event}:
                 by_kind[oracle_kind(kinds, repo, test_id)][key] += 1
+            if event not in events:
+                for counts in by_kind.values():
+                    counts[key] = None
+        comparable = any(o["evidence"] != r["evidence"] and (o["sha"], o["python"], o["event"]) == (r["sha"], r["python"], r["event"])
+                         for r in this for o in mine)
         repos[repo] = {
             "by_kind": by_kind,
+            "failed_on_other_runs": sorted(({"test_id": f["test_id"], "sha": f["sha"], "python": f["python"], "outcome": f["outcome"],
+                                             "evidence": f["evidence"], "event": f["event"]}
+                                            for f in this_failures if f["event"] not in ("push", "pull_request")),
+                                           key=lambda d: (d["test_id"], d["evidence"], d["python"])),
             "runs": len(this), "red_runs": sum(r["verdict"] != 0 for r in this), "tests": latest["tests"],
             "suite_ms": {"median": median, "max": max(walls), "by_python": {
                 py: {"runs": len([r for r in this if r["python"] == py]),
@@ -2291,6 +2353,12 @@ def oracle(artifacts, week=None, kinds=()) -> dict:
             "tests_removed": sorted(old_ids - now_ids) if earlier else [],
             "over_threshold": median > 300000,
         }
+        if "push" not in events:
+            repos[repo]["failed_on_main"] = None
+        if "pull_request" not in events:
+            repos[repo]["caught_on_pr"] = None
+        if not comparable:
+            repos[repo]["flaky"] = None
     all_week = [dict(test_id=k[2], repo=k[1], runs=c["runs"], total=c["total"], max=c["max"])
                 for k, c in weekly.items() if k[0] == week and k[1] in repos]
     return {"week": week, "generated_from": {"runs": len(runs), "failures": len(failures), "weekly_rows": len(weekly)},

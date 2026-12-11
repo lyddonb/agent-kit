@@ -3,6 +3,12 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.76.0 (2026-12-10)
+
+- The quality summary says "not measured" where it used to say zero. Tests caught on pull requests need a pull-request run that week, failures on main need a push run, and flaky tests need two runs of one commit; without them the value is `null`, so a repo that records only a weekly run no longer looks like its tests catch nothing.
+- Failures from scheduled and other runs are listed in `failed_on_other_runs`, so a red weekly run still names its tests.
+- Try: `Ask "quality summary for the week" and read a repo's catch line.`
+
 ## bstack 0.75.0 (2026-12-10)
 
 - local-ci starts no run while the machine is too busy to finish one. Until now only the retry of a stopped run waited; a first run still started, used the slot for the whole time limit and was stopped. A head now runs once the five-minute load average is at or under 8 for each core, or after it has waited two hours.

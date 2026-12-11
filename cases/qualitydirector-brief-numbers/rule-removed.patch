@@ -1,6 +1,6 @@
 --- kit/plugins/bstack/skills/qualitydirector/SKILL.md
 +++ kit-norule/plugins/bstack/skills/qualitydirector/SKILL.md
-@@ -23,7 +23,7 @@
+@@ -24,7 +24,7 @@
  
  ## The weekly brief
  
@@ -9,7 +9,7 @@
  
  A proposal to make a repo's CI faster follows [references/speed-ladder.md](references/speed-ladder.md): seven rungs in order (delete, budget, stage, cache, parallelize, select, shard), each with the printed values that open it, the proof the proposal must show and the question to ask. Propose from the first open rung only.
  
-@@ -45,7 +45,7 @@
+@@ -46,7 +46,7 @@
  | `book-skills BOOKS` | book skill use from this machine's agent transcripts | `Q help book-skills` |
  | `migrate-skills BOOKS` | add the token columns to an older `skill-uses.csv` | `Q help book-skills` |
  | `leak-check BOOKS FILE...` | check text for private repo details before it goes public | `Q help leak-check` |
@@ -18,12 +18,12 @@
  
  ## Order of a run
  
-@@ -55,7 +55,7 @@
+@@ -56,7 +56,7 @@
  
  - **Who a run is comes from GitHub's API, never from a recorder file.** CI runs pull-request code, so any record file may be forged. `ingest` takes identity from the manifest `fetch` wrote.
  - **A rejection or a nonzero exit is a finding.** Report it in the brief. Never edit a fetched file, a manifest or a books file by hand to get past it.
--- **Every number in a brief comes from `summary --json`.** Copy it, never add, average or estimate. When a number is not there, say it is not measured. A repo whose `recorded` is `false` has no test numbers: write "no test record", never 0.
-+- A repo whose `recorded` is `false` has no test numbers: write "no test record", never 0.
+-- **Every number in a brief comes from `summary --json`.** Copy it, never add, average or estimate. When a number is not there, say it is not measured. A repo whose `recorded` is `false` has no test numbers: write "no test record", never 0. A `null` catch or flaky value means no run could show one: write "not measured", and never read it as a test that catches nothing.
++- A repo whose `recorded` is `false` has no test numbers: write "no test record", never 0. A `null` catch or flaky value means no run could show one: write "not measured", and never read it as a test that catches nothing.
  - **`flaky` is a lead, not proof.** The books keep failures only, so check the run logs before saying a test is flaky.
  - **Kinds describe tests; they do not say what to propose.** Counts are evidence for a proposal: nothing here retires or edits a skill, a test or a workflow.
  - **Anything shared outside the books** (a brief for a public repo, a pull request body, a post) uses `summary --public-only`, then `leak-check` on the pull request body, the commit messages and the diff before pushing. Do not push on a `leak-check` exit 1. A pass of either is not proof: read the text too.
@@ -59,7 +59,7 @@
  
  If `summary` exits 1, do not write a brief. Tell Beau the exact message and stop.
  
-@@ -69,7 +69,7 @@
+@@ -70,7 +70,7 @@
  - **Proposals:** at most three, most valuable first. Each names the measured value it rests on, says what would change, and points to the question id that asks Beau to decide. Good proposals are specific and reversible, for example "move test X (`mean_ms` 8484 ms) to a nightly job". Never propose skipping, deleting, loosening or retrying a test, and never propose a dependency without a `deps.yaml` entry in the same question. Flaky tests do not each take a proposal: all of them are listed in Reliability, and one question asks Beau which to root-cause first. A proposal about CI speed follows [speed-ladder.md](speed-ladder.md), which says where its values come from; propose from the first open rung only.
  - **Questions:** the open questions from `questions.md` by id.
  
@@ -68,7 +68,7 @@
  
  Update `BOOKS/questions.md` by the rules at its top: a new question takes the next unused id; a question with an `Answer:` line under it on `origin/main` moves to Answered with the date. An answer given anywhere else does not count.
  
-@@ -83,8 +83,6 @@
+@@ -84,8 +84,6 @@
  
  It must print `ok, N rows, 0 problems`. CI runs the same check. If it names a problem in a books file, do not edit the file: tell Beau what `ingest` wrote and why the check refused it, and stop without opening a PR.
  
@@ -79,10 +79,10 @@
  Never write to `main`. Commit the brief, `questions.md` and the books files together on the branch from step 0, and push by explicit name: `git push origin HEAD:refs/heads/BRANCH`. If the push is refused because of a branch-name restriction, push the same commit as `claude/quality-brief-YYYY-MM-DD`.
 --- kit/plugins/bstack/skills/qualitydirector/scripts/quality.py
 +++ kit-norule/plugins/bstack/skills/qualitydirector/scripts/quality.py
-@@ -6536,10 +6536,8 @@
- - `failed_steps` (each `step`, `count`): for the week's jobs with a `failed_step_number`, whatever their timing, the name of that step, counted. Ordered by count (largest first), then name.
+@@ -6567,10 +6567,8 @@
+ **Not measured is `null`, never 0 or empty.** `failed_on_main` is `null` when the week has no `push` run, and `caught_on_pr` is `null` when it has no `pull_request` run. `flaky` is `null` when no run of the week has another run to compare with (same repo, `sha`, `python` and `event`, any week). A repo that records only its scheduled runs usually has all three `null`: its books could not show a catch or a flake, so this says nothing about what its tests catch. Read `red_runs` and `failed_on_other_runs` for what did fail. An empty list or a `count` of 0 means such runs exist and showed nothing.
  
- A suite's time is a run's `wall_ms`. A median of an even count is the lower of the two middle values, so it is always a time one run had. `suite_ms_prior4` pools the runs of the four calendar ISO weeks before the week (only those that have runs; `weeks` says how many) and is `null` with none. `over_threshold` is true when the suite median is above 300000 ms (300 seconds): exactly 300000 is not over. `tests_added` and `tests_removed` compare this week's tests with the previous week that has rows for the repo, and are empty with no such week. `failed_on_main` lists this week's failures in runs whose `event` is `push`; `fetch` books only pushes to the default branch, so these are failures on main, at most 200 per run record (`red_runs` counts runs by `exit_code`, never by failure rows). `caught_on_pr` is the same listing for runs whose `event` is `pull_request`: `failures` holds the rows (same keys as `failed_on_main`, so each carries its `evidence` link) and `count` is the number of distinct tests among them, so a test that fails in two Python versions or two runs counts once. A test that failed on a pull request and on main is in both lists. `by_kind` always has all four kinds (`unit`, `e2e`, `property`, `differential`), each with integers only: `tests` (this week's tests of that kind, from `tests-weekly.csv`), `total_ms` (their `total_ms` this week, the figure `slowest_tests` ranks by), `caught_on_pr` and `failed_on_main` (distinct tests of that kind with a failure row this week in a `pull_request` or a `push` run). The four kinds' `tests` and `total_ms` add up to the repo's weekly rows. Kinds come from `books/kinds.csv`; without it everything is `unit`. The kinds describe tests; they do not say what to propose.
+ `by_kind` always has all four kinds (`unit`, `e2e`, `property`, `differential`), each with: `tests` (this week's tests of that kind, from `tests-weekly.csv`), `total_ms` (their `total_ms` this week, the figure `slowest_tests` ranks by), `caught_on_pr` and `failed_on_main` (distinct tests of that kind with a failure row this week in a `pull_request` or a `push` run, each `null` when the repo's list of that name is `null`; the other two stay integers). The four kinds' `tests` and `total_ms` add up to the repo's weekly rows. Kinds come from `books/kinds.csv`; without it everything is `unit`. The kinds describe tests; they do not say what to propose.
 -
 -**Flaky** means a test with a failure row this week, for a `(repo, sha, python, event)` that has another run in the books (any week) of the same event with no failure row for that test. Each entry has an `event`: a pull request branch can point at a commit that is already on main, and its failure is not paired with main's pass. The entry lists the failing and the passing evidence links. A sha whose every run failed the test is not flaky. The Python version is part of the key, because a test that fails only on 3.10 is a compatibility bug. The books keep failures only, so a run in which the test was skipped or did not exist, or that is red for another test, counts as passing it: treat `flaky` as a lead to check in the run logs, never as proof.
  
