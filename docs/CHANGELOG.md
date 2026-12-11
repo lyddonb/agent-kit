@@ -3,6 +3,13 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.74.0 (2026-12-10)
+
+- local-ci starts no run while the machine is too busy to finish one. Until now only the retry of a stopped run waited; a first run still started, used the slot for the whole time limit and was stopped. A head now runs once the five-minute load average is at or under 8 for each core, or after it has waited two hours.
+- A waiting commit says so: its status is `waiting for load`, with the load and when it runs. `run --pr N` runs it now, and a default branch head whose files already passed still takes that pass at once.
+- Each line of `results.jsonl` has `start_load_per_core`, the load its run started at, so the limit can be set from runs that passed and runs that were stopped. `RETRY_LOAD_PER_CORE` and `RETRY_HOLD_LIMIT` are now `HOLD_LOAD_PER_CORE` and `HOLD_LIMIT`.
+- Try: `On a busy machine, open a pull request in a watched repo and read its `local-ci` status: `waiting for load`, then `running` once the load is down.`
+
 ## bstack 0.73.0 (2026-12-09)
 
 - local-ci no longer retries a run that was stopped at the time limit while the machine is still busy. The head runs again once the five-minute load average is at or under 8 for each core, or two hours after the stop, so one long busy spell does not stop the same commit twice and turn it red.
