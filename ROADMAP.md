@@ -567,8 +567,9 @@ pull requests called ready; the same day an agent called two pull requests with 
 ready to merge.
 **Prioritize when:** now. The prose rule was broken within hours of being written.
 **Status (2026-11-28):** built in bstack 0.64.0: `pr_ready.py` in beau-mode's `scripts/`,
-run by Opening a PR's step 10, with `tests/test_pr_ready.py` on recorded `gh` output. Done when
-its pull request merges.
+run by Opening a PR's step 10, with `tests/test_pr_ready.py` on recorded `gh` output.
+**Status (2026-12-10):** Done. Pull request 166 merged 2026-11-29, and its change record marks
+both halves of "Done when" verified.
 
 ## P2
 
@@ -863,6 +864,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** replayed over the repo's merged history with the false-failure rate written in the PR first; a commit with a typed-in `Verified:` line set apart from the trailer block fails.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+**Status (2026-12-10):** built and merged in pull request 187 (2026-12-04): the lint runs in `debrief.py check`, and a `Verified:` line outside the trailer block fails. Still open: its change record marks the replay's claim, that no failing commit obeyed the rule, as unchecked.
 
 ### R66. `role.py` answers which model a role uses
 **What:** A script prints a role's entry for the current tool (a model, `inherit`, or a `cli:` spec) from the project's and the user's `roles.yaml`. The roles snippet that beau-mode and every skill with subagents inline shrinks to one line naming the script.
@@ -879,7 +881,7 @@ this repo arrive as their own entries.
 **Depends on:** R62 (done).
 **Playbook:** Feature.
 **Done when:** the size test fails on today's `SKILL.md` and passes after; every command the skill names runs as written.
-**Status (2026-12-03):** built in bstack 0.69.1, PR open: `quality.py help TOPIC` holds the reference, `SKILL.md` is under 7 KB, and `tests/test_quality_skill_budget.py` holds the 20 KB budget and the flag check.
+**Status (2026-12-10):** Done in bstack 0.69.1; pull request 188 merged 2026-12-04. `quality.py help TOPIC` holds the reference, `SKILL.md` is under 7 KB, and `tests/test_quality_skill_budget.py` holds the 20 KB budget and the flag check.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
 
 ### R68. cfo and arch skills: the books snippet once, error messages that name the fix
@@ -898,6 +900,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** `make check` passes and the catalog is under a third of its current size.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+**Status (2026-12-10):** Done. Pull request 202 merged 2026-12-06; its change record shows the catalog under a third of its old size and `make check` failing on a stale catalog.
 
 ### R70. One command for what's next; leak-check runs in the gates
 **What:** `next.py` runs waiting, inflight and the roadmap reader in order and prints one report, so a workspace's agent file names one command, not three with their flags. `quality.py leak-check` runs from commit-gate and push-gate on a public repo, in observe mode.
@@ -906,11 +909,12 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** `next.py` output equals the three commands' output on a fixture workspace; the gate's replay over 30 days of pushes stays under a 2% fire rate, written in the PR before the replay.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
+**Status (2026-12-10):** Done. Pull request 194 merged 2026-12-06; its change record marks the fixture equality and the replay's fire rate verified.
 
 ### R71. Every number in a brief comes from the summary
 **What:** A `brief-check` in `quality.py`, `books.py` and `arch.py`: each number in a brief appears in the `summary --json` it embeds, and proposals are capped as the role's rules say. `books.py vercel --week MONDAY` computes the Pacific week's bounds and DST offset that a brief prompt now explains in prose. The books repos' agent files then point at the checks.
 **Where:** the three scripts, tests; the books repos' workflows call the check (their own PRs).
-**Status:** built in pull request 203 (bstack 0.71.0, cfo 0.8.0, architecture 0.8.0), draft until merged. The check is manual until the books repos call it in their own pull requests.
+**Status (2026-12-10):** Done in bstack 0.71.0, cfo 0.8.0 and architecture 0.8.0; pull request 203 merged 2026-12-06, and its change record marks "Done when" verified. Whether each books repo calls the check in CI is that repo's own roadmap line.
 **Depends on:** R62 (done).
 **Playbook:** Feature.
 **Done when:** the check fails on 7b9617f's parent, the brief before hand arithmetic was removed.
