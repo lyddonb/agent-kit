@@ -66,6 +66,14 @@ fixed a hang: `whats_new.py`'s hook tests read the runner's stdin.
 **Why:** every change ran every plugin's tests, so a one-file bstack edit waited on the CFO,
 architecture and quality suites.
 
+### R74. The quality summary says when catches are not measured
+**Done 2026-12-10.** In `quality.py summary`, `caught_on_pr`, `failed_on_main` and `flaky` are
+`null` ("not measured") when the week has no run that could show one, and
+`failed_on_other_runs` lists the failures of scheduled and other runs. The help text and the
+weekly brief reference say a `null` is no evidence that a test catches nothing.
+**Why:** since R73, agent-kit records only its weekly run, so all three read empty and a brief
+could take that as tests worth cutting.
+
 ## P2
 
 ### R5. Codex and Cursor overlays

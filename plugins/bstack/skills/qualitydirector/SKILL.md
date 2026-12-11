@@ -56,7 +56,7 @@ The weekly run is `fetch`, `ingest`, `summary --json`, write the brief, `check`,
 
 - **Who a run is comes from GitHub's API, never from a recorder file.** CI runs pull-request code, so any record file may be forged. `ingest` takes identity from the manifest `fetch` wrote.
 - **A rejection or a nonzero exit is a finding.** Report it in the brief. Never edit a fetched file, a manifest or a books file by hand to get past it.
-- **Every number in a brief comes from `summary --json`.** Copy it, never add, average or estimate. When a number is not there, say it is not measured. A repo whose `recorded` is `false` has no test numbers: write "no test record", never 0.
+- **Every number in a brief comes from `summary --json`.** Copy it, never add, average or estimate. When a number is not there, say it is not measured. A repo whose `recorded` is `false` has no test numbers: write "no test record", never 0. A `null` catch or flaky value means no run could show one: write "not measured", and never read it as a test that catches nothing.
 - **`flaky` is a lead, not proof.** The books keep failures only, so check the run logs before saying a test is flaky.
 - **Kinds describe tests; they do not say what to propose.** Counts are evidence for a proposal: nothing here retires or edits a skill, a test or a workflow.
 - **Anything shared outside the books** (a brief for a public repo, a pull request body, a post) uses `summary --public-only`, then `leak-check` on the pull request body, the commit messages and the diff before pushing. Do not push on a `leak-check` exit 1. A pass of either is not proof: read the text too.

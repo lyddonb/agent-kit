@@ -41,7 +41,7 @@ Each rung has three parts. **Opens when** is a test on values the tools print. *
 ## 3. Stage: run each check where it pays
 
 - **Opens when:** `audit-ci` shows a job whose `matrix.combinations` is above 1 and whose `matrix.full_on_pull_request` is `yes`.
-- **Proof:** `lifecycle.billed_ms` beside `lifecycle.run_ms.median`, and, from the briefs so far, every `failed_on_main`, `caught_on_pr.failures` and `flaky` entry for a test that failed in one `python` only. The cost is plain: a bug that shows in one version is found after merge, not before. If the books hold fewer than four briefs, say the history is too short to judge that cost.
+- **Proof:** `lifecycle.billed_ms` beside `lifecycle.run_ms.median`, and, from the briefs so far, every `failed_on_main`, `caught_on_pr.failures` and `flaky` entry for a test that failed in one `python` only. The cost is plain: a bug that shows in one version is found after merge, not before. If the books hold fewer than four briefs, say the history is too short to judge that cost. If any of the three is `null` in those briefs, it was not measured: say the cost cannot be judged from it.
 - **Ask:** "Run JOB of REPO on one version for pull requests and on all of them for pushes to the default branch and weekly?"
 
 ## 4. Cache: stop rebuilding the same environment
