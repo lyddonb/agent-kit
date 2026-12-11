@@ -9,6 +9,12 @@
 
 - date: 2026-12-10
   plugin: bstack
+  version: 0.74.0
+  changes:
+    - "beau-mode no longer has agents run the full test suite locally. They run the tests for the code they changed and anything CI can't cover, and the push's CI run is the full-suite check. Large work item units follow the same rule."
+
+- date: 2026-12-10
+  plugin: bstack
   version: 0.73.1
   changes:
     - "beau-help lists cfo 0.9.3, whose weekly job's `--run-now` says when it will do nothing."
