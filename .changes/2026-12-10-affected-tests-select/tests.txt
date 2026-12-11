@@ -1,0 +1,32 @@
+Python 3.12. Runs 1 to 3 at 4c56a5f, runs 4 and 5 at d0ebd60.
+
+1. test_hook_tests_finish_when_the_runner_stdin_never_closes, before the fix:
+   AssertionError: a hook test read the runner's own stdin and waited for it to close
+   FAILED (failures=1), at the test's timeout.
+   After the fix: test_whats_new, 16 tests, OK.
+
+2. A change under plugins/bstack/skills/beau-mode/ only, stdin an open socket:
+   make record TESTS_BASE=HEAD RECORD_WORKERS=4
+   affected_tests: running 12 of 58 test modules for 1 changed paths: test_affected_tests test_cases
+   test_check_plan test_check_versions test_kitgen_catalog test_pr_ready test_risk_lifecycle_doc
+   test_role test_second_opinion test_sweep test_validate_commands test_whats_new
+   recorded 173 tests, exit 0
+
+3. A change under every path in TESTS_FOR, so every module runs from the linked folder,
+   stdin an open socket:
+   make record TESTS_BASE=HEAD RECORD_WORKERS=8
+   recorded 2247 tests, exit 0
+
+4. A change under beau-mode and tests/fixtures/pr_ready/:
+   make unit TESTS_BASE=HEAD
+   affected_tests: running 12 of 58 test modules for 2 changed paths
+   Ran 173 tests, OK
+
+5. The table applied to the file lists of the last 60 merged pull requests:
+   51 select a subset (median 12 of 58 modules), 9 run everything.
+
+6. At 602e6a8, after the lifecycle doc test moved to the arch-books row and recording became weekly:
+   test_affected_tests (10 tests) and test_quality_audit (64 tests), OK.
+   make unit TESTS_BASE=HEAD UNIT_WORKERS=4 with one file added under beau-mode:
+   running 11 of 58 test modules, recorded 172 tests -> /dev/null, all OK.
+   The same with a failing test added: exit 2.

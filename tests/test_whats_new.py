@@ -5,6 +5,9 @@ import importlib.util
 import io
 import json
 import os
+import socket
+import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -46,7 +49,7 @@ class WhatsNewTest(unittest.TestCase):
 
     def run_script(self, *args):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), unittest.mock.patch.object(sys, "stdin", io.StringIO("{}")):
             self.assertEqual(whats_new.main(list(args), today=TODAY), 0)
         return out.getvalue()
 
@@ -104,6 +107,19 @@ class WhatsNewTest(unittest.TestCase):
         self.changes.write_text("broken")
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.run_script("--hook"), "")
+
+
+class InheritedStdinTest(unittest.TestCase):
+    def test_hook_tests_finish_when_the_runner_stdin_never_closes(self):
+        held_open, stdin = socket.socketpair()
+        self.addCleanup(held_open.close)
+        self.addCleanup(stdin.close)
+        try:
+            done = subprocess.run([sys.executable, "-m", "unittest", "test_whats_new.WhatsNewTest"],
+                                  cwd=ROOT / "tests", stdin=stdin.fileno(), capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("a hook test read the runner's own stdin and waited for it to close")
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class CheckChangesTest(unittest.TestCase):
