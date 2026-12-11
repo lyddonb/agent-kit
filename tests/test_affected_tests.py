@@ -38,17 +38,13 @@ def chosen(*paths):
     return affected.select(paths, SOURCES, GENERATED)[0]
 
 
-def owned_by_another_plugin(modules):
-    return sorted(m for m in modules if m.startswith(("test_quality", "test_books", "test_arch_")))
-
-
 class SelectionTest(unittest.TestCase):
     def test_a_bstack_pull_request_skips_the_quality_cfo_and_architecture_modules(self):
         picked = chosen(*BSTACK_PR)
         self.assertIsNotNone(picked, "version and changelog files must not force a full run")
-        self.assertEqual(owned_by_another_plugin(picked), [])
-        self.assertIn("test_pr_ready", picked, "beau-mode's own tests must still run")
-        self.assertNotIn("test_local_ci", picked)
+        beau_mode = {"test_check_plan", "test_pr_ready", "test_role", "test_second_opinion", "test_sweep"}
+        self.assertEqual(sorted(picked), sorted(beau_mode | set(affected.ALWAYS)),
+                         "only beau-mode's tests and the repo-wide ones: no quality, CFO, architecture or local-ci")
 
     def test_a_cfo_script_change_runs_the_books_tests_and_not_the_quality_ones(self):
         picked = chosen("plugins/cfo/skills/cfo-books/scripts/books.py", "kit.yaml")

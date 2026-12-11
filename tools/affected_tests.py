@@ -53,6 +53,8 @@ TESTS_FOR = {
     "plugins/bstack/skills/waiting-on-me/": (
         "test_arch_survey", "test_inflight", "test_next", "test_roadmap", "test_waiting"),
     ".agents/checklist.json": ("test_checklist",),
+    "tests/fixtures/briefs/": ("test_brief_check",),
+    "tests/fixtures/pr_ready/": ("test_pr_ready",),
 }
 
 # Paths only the ALWAYS modules read. Files listed in .generated and Markdown under plugins/
