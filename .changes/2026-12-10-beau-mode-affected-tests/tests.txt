@@ -1,0 +1,37 @@
+test_catalog_on_disk_is_not_stale (tests.test_kitgen_catalog.CatalogTest) ... ok
+test_description_is_cut_to_its_first_sentence (tests.test_kitgen_catalog.CatalogTest) ... ok
+test_first_sentence_does_not_split_after_abbreviations (tests.test_kitgen_catalog.CatalogTest) ... ok
+test_first_sentence_ends_at_etc_and_at_a_closing_quote (tests.test_kitgen_catalog.CatalogTest) ... ok
+test_first_sentence_keeps_a_description_with_no_stop (tests.test_kitgen_catalog.CatalogTest) ... ok
+test_short_field_replaces_the_description (tests.test_kitgen_catalog.CatalogTest) ... ok
+test_stale_catalog_fails_check (tests.test_kitgen_catalog.CatalogTest) ... ok
+test_a_flaky_test_leads_to_qualitydirector (tests.test_kitgen_catalog.RepoCatalogTest) ... ok
+test_catalog_is_under_a_third_of_the_full_descriptions_it_replaced (tests.test_kitgen_catalog.RepoCatalogTest) ... ok
+test_every_skill_line_says_what_it_is_for (tests.test_kitgen_catalog.RepoCatalogTest) ... ok
+test_a_list_fails (tests.test_kitgen_catalog.ShortFieldValidationTest) ... ok
+test_a_number_fails (tests.test_kitgen_catalog.ShortFieldValidationTest) ... ok
+test_a_string_over_160_characters_fails (tests.test_kitgen_catalog.ShortFieldValidationTest) ... ok
+test_a_string_within_the_limit_passes (tests.test_kitgen_catalog.ShortFieldValidationTest) ... ok
+test_an_empty_string_fails (tests.test_kitgen_catalog.ShortFieldValidationTest) ... ok
+test_bumped_version_without_entry_fails (tests.test_whats_new.CheckChangesTest) ... ok
+test_entries_must_be_newest_first (tests.test_whats_new.CheckChangesTest) ... ok
+test_entry_newer_than_kit_fails (tests.test_whats_new.CheckChangesTest) ... ok
+test_repo_changes_cover_every_plugin (tests.test_whats_new.CheckChangesTest) ... ok
+test_unknown_key_fails (tests.test_whats_new.CheckChangesTest) ... ok
+test_valid_history_passes (tests.test_whats_new.CheckChangesTest) ... ok
+test_yaml_mapping_in_changes_fails (tests.test_whats_new.CheckChangesTest) ... ok
+test_after_hook_marks_seen_asking_still_shows_recent (tests.test_whats_new.WhatsNewTest) ... ok
+test_corrupt_state_counts_as_first_run (tests.test_whats_new.WhatsNewTest) ... ok
+test_cursor_hook_uses_additional_context (tests.test_whats_new.WhatsNewTest) ... ok
+test_first_run_shows_recent_only_then_nothing (tests.test_whats_new.WhatsNewTest) ... ok
+test_hook_never_fails_session_start (tests.test_whats_new.WhatsNewTest) ... ok
+test_hook_reports_once_per_plugin_and_then_stays_silent (tests.test_whats_new.WhatsNewTest) ... ok
+test_new_release_shows_only_unseen (tests.test_whats_new.WhatsNewTest) ... ok
+test_peek_does_not_mark_seen (tests.test_whats_new.WhatsNewTest) ... ok
+test_a_changed_transition_makes_check_fail_on_the_doc (tests.test_risk_lifecycle_doc.RiskLifecycleDocTest) ... ok
+test_the_committed_doc_matches_transitions (tests.test_risk_lifecycle_doc.RiskLifecycleDocTest) ... ok
+
+----------------------------------------------------------------------
+Ran 32 tests in 4.558s
+
+OK
