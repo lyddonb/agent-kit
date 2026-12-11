@@ -114,7 +114,8 @@ class Harness(unittest.TestCase):
         self.write_state({"branches": {"main": self.main_sha}, "pulls": [], "statuses": {},
                           "comments": []})
         self.env = dict(os.environ, LOCAL_CI_GH=str(gh), STUB_STATE=str(self.state),
-                        LOCAL_CI_STATE=str(self.tmp / "ci-state"), LOCAL_CI_HOST="testhost")
+                        LOCAL_CI_STATE=str(self.tmp / "ci-state"), LOCAL_CI_HOST="testhost",
+                        LOCAL_CI_LOAD_PER_CORE="0")
 
     def commit(self, ci_body, branch, ref=None):
         """Commit a scripts/ci whose body is ci_body on `branch` and push it (to `ref` if given)."""
@@ -709,8 +710,8 @@ class TimeLimitTest(Harness):
         self.assertEqual(self.states(sha), ["pending", "pending"], "no red status: the run gave no verdict")
         said = self.read_state()["statuses"][sha][-1]["description"]
         self.assertIn("stopped for time after 1s on testhost", said)
-        self.assertRegex(said, r"load \d+ on \d+ cores", "the status says how busy the machine was")
-        self.assertIn("runs again", said)
+        self.assertRegex(said, r"\(load \d+\): runs again while the head at load \d+ or less or after 2h",
+                         "the status says how busy the machine was and when the head runs again")
         self.assertIn("run 1 of 2", said)
         self.assertLessEqual(len(said), 140, "GitHub cuts a description at 140 characters")
         self.assertEqual(self.read_state()["comments"], [], "a stop for time opens no comment")
@@ -748,6 +749,111 @@ class TimeLimitTest(Harness):
         last = self.read_state()["statuses"][sha][-1]
         self.assertEqual(last["state"], "pending", "one stop after a verdict is the first of a new series")
         self.assertIn("run 1 of 2", last["description"])
+
+    def stop_once(self, number):
+        sha = self.add_pr(number, self.slow_unless_fast)
+        self.run_ci("tick", "--timeout", "1")
+        self.assertEqual(self.states(sha), ["pending", "pending"])
+        self.fast.touch()
+        return sha
+
+    def test_a_stopped_head_is_not_run_again_while_the_machine_is_still_busy(self):
+        sha = self.stop_once(4)
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
+        p = self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started(), [sha], "the retry waits: the run would be stopped again")
+        self.assertEqual(self.states(sha), ["pending", "pending"], "a held head gets no new status")
+        self.assertIn("held", p.stdout)
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "1"
+        p = self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.states(sha)[-1], "success", "once the load is down the head runs again")
+
+    def test_a_held_head_runs_again_after_the_hold_limit_whatever_the_load(self):
+        sha = self.stop_once(5)
+        st = self.read_state()
+        st["statuses"][sha][-1]["updated_at"] = "2000-01-01T00:00:00Z"
+        self.write_state(st)
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.states(sha)[-1], "success", "a machine that never calms down still gets a verdict")
+
+    def test_a_run_typed_by_hand_is_never_held(self):
+        sha = self.stop_once(6)
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
+        p = self.run_ci("run", "--pr", "6", "--timeout", "120")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(self.states(sha)[-1], "success")
+
+    def test_a_head_that_was_not_stopped_runs_whatever_the_load(self):
+        held = self.stop_once(7)
+        other = self.add_pr(8, "echo ok")
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
+        p = self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.started().count(held), 1)
+        self.assertEqual(self.final(other)[-1]["state"], "success", "only the retry of a stopped head waits")
+        self.assertEqual(self.states(held), ["pending", "pending"])
+
+    def test_a_load_that_cannot_be_read_holds_nothing(self):
+        for number, load in ((9, "not a number"), (10, "nan"), (11, "inf"), (12, "-3")):
+            with self.subTest(load=load):
+                self.fast.unlink(missing_ok=True)
+                self.env["LOCAL_CI_LOAD_PER_CORE"] = "0"
+                sha = self.stop_once(number)
+                self.env["LOCAL_CI_LOAD_PER_CORE"] = load
+                self.run_ci("tick", "--timeout", "120")
+                self.assertEqual(self.states(sha)[-1], "success")
+
+    def test_a_stop_whose_time_cannot_be_trusted_is_not_held(self):
+        for number, when in ((13, "2999-01-01T00:00:00Z"), (14, "yesterday")):
+            with self.subTest(updated_at=when):
+                self.fast.unlink(missing_ok=True)
+                self.env["LOCAL_CI_LOAD_PER_CORE"] = "0"
+                sha = self.stop_once(number)
+                st = self.read_state()
+                st["statuses"][sha][-1]["updated_at"] = when
+                self.write_state(st)
+                self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
+                p = self.run_ci("tick", "--timeout", "120")
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertEqual(self.states(sha)[-1], "success", "a hold with no end is worse than a retry")
+
+    def test_a_run_that_died_is_run_again_whatever_the_load(self):
+        sha = self.add_pr(15, "echo ok")
+        st = self.read_state()
+        half_an_hour_ago = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 1800))
+        st["statuses"][sha] = [{"state": "pending", "context": "local-ci", "description": "running on testhost",
+                                "updated_at": half_an_hour_ago}]
+        self.write_state(st)
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.states(sha)[-1], "success", "only a stop for time is held, not every old pending")
+
+    def test_a_held_default_branch_head_still_takes_a_pass_of_the_same_files(self):
+        pr = self.add_pr(16, "echo ok")
+        self.run_ci("tick", "--timeout", "120")
+        merged = self.land(pr)
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        st = self.read_state()
+        st["statuses"][merged] = [{"state": "pending", "context": "local-ci", "updated_at": now,
+                                   "description": "stopped for time after 30m00s on testhost"}]
+        self.write_state(st)
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "20"
+        p = self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.states(merged)[-1], "success", "a verdict that takes no run does not wait for the load")
+        self.assertNotIn(merged, self.started())
+
+    def test_the_hold_starts_just_over_the_load_limit(self):
+        sha = self.stop_once(17)
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "8.1"
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.states(sha), ["pending", "pending"], "8.1 a core is over the limit of 8")
+        self.env["LOCAL_CI_LOAD_PER_CORE"] = "8"
+        self.run_ci("tick", "--timeout", "120")
+        self.assertEqual(self.states(sha)[-1], "success", "at the limit the head runs")
 
     def test_a_default_branch_head_stopped_for_time_runs_again_too(self):
         sha = self.move_main(self.slow_unless_fast)

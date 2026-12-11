@@ -1,0 +1,39 @@
+== Before the change (tests added, code unchanged): the stopped head is retried at a high load
+.F.....F.
+======================================================================
+FAIL: test_a_head_that_was_not_stopped_runs_whatever_the_load (tests.test_local_ci.TimeLimitTest)
+----------------------------------------------------------------------
+AssertionError: 2 != 1
+======================================================================
+FAIL: test_a_stopped_head_is_not_run_again_while_the_machine_is_still_busy (tests.test_local_ci.TimeLimitTest)
+----------------------------------------------------------------------
+AssertionError: Lists differ: ['5a3[20 chars]9740b96885a95262f', '5a305da504557a56ffba8179740b96885a95262f'] != ['5a3[20 chars]9740b96885a95262f']
+First list contains 1 additional elements.
+First extra element 1:
+'5a305da504557a56ffba8179740b96885a95262f'
+----------------------------------------------------------------------
+Ran 9 tests in 74.439s
+FAILED (failures=2)
+
+== At 5f1b5d6: every local-ci test (python3 -m unittest tests.test_local_ci)
+Ran 79 tests in 510.588s
+OK
+
+== At b615901, after the review fixes: TimeLimitTest, SameFilesTest and QueueTest
+Ran 40 tests in 207.975s
+OK
+
+== Mutations on a copy of the code, one test method each (the first three by a reviewer at 5f1b5d6)
+retry_held call removed from next_job: test_a_stopped_head_is_not_run_again_while_the_machine_is_still_busy FAILS
+hold limit clause removed: test_a_held_head_runs_again_after_the_hold_limit_whatever_the_load FAILS
+cmd_run made to consult the hold: test_a_run_typed_by_hand_is_never_held FAILS
+every pending head held, not only a stopped one (run on a copy of d043bde): test_a_run_that_died_is_run_again_whatever_the_load FAILS, 'pending' != 'success'
+
+== make check validate versions at b615901
+kitgen: 29 generated files and 30 files with GENERATED blocks up to date
+validate: 46 skills in 8 plugins, 190 script commands, 0 errors, 0 warnings
+versions: 0 plugin(s) changed without a version bump
+
+== At d043bde: the died-run test and tests.test_local_ci_replay
+Ran 18 tests in 4.381s
+OK
