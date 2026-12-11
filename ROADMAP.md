@@ -57,6 +57,14 @@ sessions.
 validator already covers the spec's frontmatter rules.
 **Prioritize when:** the spec changes (new required fields or constraints).
 
+### R73. A change runs only the tests it can break
+**Done 2026-12-10.** `make unit` and `make record` pick test modules from the paths changed since
+`origin/main`, by the table in `tools/affected_tests.py`. Main, the weekly run, shared tooling and
+any path the table doesn't know run everything. A new test module fails CI until it is in the
+table. The same change fixed a hang: `whats_new.py`'s hook tests read the runner's stdin.
+**Why:** every change ran every plugin's tests, so a one-file bstack edit waited on the CFO,
+architecture and quality suites.
+
 ## P2
 
 ### R5. Codex and Cursor overlays
