@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "goal": "R61: the CFO weekly job runs git and uv where a books repo cannot configure them.",
+  "changed": [
+    "weekly-claude-code.sh: every git command goes through one function with the user's and the system's configuration off, hooks and fsmonitor off, gh's login as the only credential helper and the job's own commit identity. The same switches are exported for the git that books.py and quality.py start.",
+    "The clones go over https through that function, not gh repo clone. uv runs with --no-config, and the job works from its own empty folder and passes each clone by path.",
+    "A commit whose file list is not exactly the one file the pass writes fails the run before the push.",
+    "Commits are authored by agent-kit cfo weekly job, not by the user's git identity.",
+    "cfo 0.10.0 and a bstack patch release. ROADMAP R61 says the code landed and what is still open."
+  ],
+  "claims": [
+    {
+      "claim": "With a hostile user git configuration (a filter the books select, a hooks path into the books, an fsmonitor program), no program runs and the rows are still pushed, in the cfo pass and in the skill-use pass.",
+      "verdict": "VERIFIED",
+      "check": "four new tests failed before the fix and pass after",
+      "commit": "a5183f9",
+      "record": ".changes/2026-12-10-r61-weekly-job-tools/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "With the real uv, a uv.toml in the books cannot move uv's cache and one with an unknown key does not fail the run.",
+      "verdict": "VERIFIED",
+      "check": "two new tests ran with the real uv, failed before the fix and pass after",
+      "commit": "a5183f9",
+      "record": ".changes/2026-12-10-r61-weekly-job-tools/tests.txt",
+      "remaining": "They skip where uv or its Python 3.12 is missing."
+    },
+    {
+      "claim": "A commit that holds a file the job never staged is not pushed, in either pass, and the commits carry the job's identity whatever the user's configuration says.",
+      "verdict": "VERIFIED",
+      "check": "three new tests failed before the fix and pass after",
+      "commit": "a5183f9",
+      "record": ".changes/2026-12-10-r61-weekly-job-tools/tests.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "The new clone path works against the real books repos with the real git, gh and uv.",
+      "verdict": "VERIFIED",
+      "check": "a hand --dry-run with the installed agent's options exited 0 after both passes",
+      "commit": "a5183f9",
+      "record": ".changes/2026-12-10-r61-weekly-job-tools/tests.txt",
+      "remaining": "A dry run pushes nothing, so the push over https is unseen on the real repos."
+    },
+    {
+      "claim": "The installed agent still pushes one real week's rows.",
+      "verdict": "NOT VERIFIED",
+      "check": "none; it needs a real scheduled run",
+      "commit": "a5183f9",
+      "record": "",
+      "remaining": "The next scheduled window opens Sunday 2026-12-13. R61 stays open until that push lands."
+    }
+  ],
+  "next": [
+    {
+      "item": "Confirm the first scheduled run after this change pushed its rows, then mark R61 done",
+      "source": "ROADMAP.md R61, the last clause of Done when",
+      "why_now": "The next window opens Sunday 2026-12-13 and is the first real push through the new git path.",
+      "impact": "If the push fails, the week's usage rows are missing from the brief until someone reads the job's log."
+    }
+  ],
+  "release": {
+    "note": "The CFO weekly job runs git and uv where a books repo cannot configure them, and its commits are authored by agent-kit cfo weekly job."
+  }
+}
