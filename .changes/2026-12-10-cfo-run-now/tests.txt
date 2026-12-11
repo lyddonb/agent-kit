@@ -1,0 +1,10 @@
+Before the fix (the tests-only commit): -k run_now
+FAIL: test_run_now_says_so_outside_the_window (both cases)
+FAIL: test_run_now_says_so_when_the_week_is_already_done
+PASS: test_run_now_starts_the_agent_inside_an_unfinished_window
+PASS: test_run_now_starts_the_agent_the_week_after_a_done_week
+
+After the fix: the same tests, plus -k install -k plist -k dark_wake -k window -k retried
+PASS: all of them
+
+The full suite runs in CI.

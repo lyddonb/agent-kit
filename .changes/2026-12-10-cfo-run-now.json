@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "goal": "Port the --run-now message to the CFO weekly job: say when the scheduled job will do nothing.",
+  "changed": [
+    "weekly-claude-code.sh: --run-now starts nothing and says why outside the Sunday 06:00 to Monday 23:59 window or once the week's stamp is written. It used to print Started either way.",
+    "The window and stamp checks are two functions the scheduled run and --run-now share.",
+    "cfo 0.9.3 and a bstack patch release."
+  ],
+  "claims": [
+    {
+      "claim": "--run-now starts nothing and says so outside the window; on a done week it names the stamp file; inside an unfinished window, the week after a done one, and after the stamp is deleted as its message says, it starts the agent.",
+      "verdict": "VERIFIED",
+      "check": "the new tests failed before the fix and pass after, with a stub launchctl and a temp home",
+      "commit": "56b8950",
+      "record": ".changes/2026-12-10-cfo-run-now/tests.txt",
+      "remaining": "Not run against the installed agent."
+    },
+    {
+      "claim": "The scheduled run's window, stamp and dark-wake behavior is unchanged by the move into functions.",
+      "verdict": "VERIFIED",
+      "check": "the existing scheduled-run tests pass on the fix",
+      "commit": "56b8950",
+      "record": ".changes/2026-12-10-cfo-run-now/tests.txt",
+      "remaining": ""
+    }
+  ],
+  "next": [
+    {
+      "item": "R61: run the weekly job's tools where the books cannot configure them",
+      "source": "ROADMAP.md R61",
+      "why_now": "Its trigger is a change to weekly-claude-code.sh, and this is the second since it was written.",
+      "impact": "A file committed to the books can no longer steer uv or git in a job that runs unwatched and pushes on the owner's login."
+    }
+  ],
+  "release": {
+    "note": "weekly-claude-code.sh --run-now says when the scheduled job will do nothing, and starts nothing."
+  }
+}
