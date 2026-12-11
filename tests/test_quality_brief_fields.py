@@ -20,7 +20,7 @@ SUMMARY = {
     "slowest_tests": [{"repo": "alpha", "test_id": "t.Slow.test_a", "mean_ms": 900, "max_ms": 1500}],
     "repos": {
         "alpha": {
-            "runs": 14, "red_runs": 2, "tests": 120, "suite_ms": {"median": 41200}, "suite_ms_change": -300,
+            "runs": 14, "red_runs": 2, "tests": 120, "over_threshold": False, "suite_ms": {"median": 41200}, "suite_ms_change": -300,
             "by_kind": {"unit": {"tests": 120, "total_ms": 5000, "caught_on_pr": None, "failed_on_main": 0}},
             "lifecycle": {"with_suite": {"outside_suite_ms": 7000, "job_ms": 9000, "runs": 13},
                           "slowest_steps": [{"step": "Install | build", "steps": 14, "median": 3000, "p95": 4000}]},
@@ -130,6 +130,20 @@ class TableTest(Case):
 
     def test_a_declaration_with_no_table_fails(self):
         self.fails(f"{REPOS}\n\nNo table here.", "no table")
+
+    def test_a_column_naming_a_true_or_false_field_fails_without_a_crash(self):
+        self.fails("<!-- fields repos.{1}: - | over_threshold -->\n| Repo | Over |\n|---|---|\n| alpha | 14 |", "over_threshold")
+
+    def test_a_column_number_the_table_lacks_fails(self):
+        for template in ("repos.{0}", "repos.{9}"):
+            self.fails(f"<!-- fields {template}: - | runs -->\n| Repo | Runs |\n|---|---|\n| alpha | 14 |", "column")
+
+    def test_an_empty_column_entry_fails(self):
+        self.fails("<!-- fields repos.{1}: - |  -->\n| Repo | Runs |\n|---|---|\n| alpha | 14 |", "-")
+
+    def test_a_drop_written_in_words_is_the_negative_value(self):
+        self.passes("<!-- fields repos.{1}: - | suite_ms_change -->\n| Repo | Change |\n|---|---|\n| alpha | 300 ms lower |")
+        self.passes("`suite_ms_change` 300 ms lower")
 
     def test_an_undeclared_table_is_checked_as_before(self):
         self.passes(f"{REPOS_HEAD}\n| alpha | 2 | 14 | 120 | 41200 ms | -300 ms |")

@@ -6672,7 +6672,22 @@ Without uv, use any Python 3.10 or later. The script uses only the standard libr
 uv run --python 3.12 <skill dir>/scripts/quality.py brief-check BRIEF [--summary FILE]
 ```
 
-Exit 1 for each number in the prose that is not in the summary: the fenced JSON blocks of the brief with the summary's top-level keys (`week` and `repos`, or `uses` and `by_skill`), or `--summary FILE`. Signs count. Skipped: dates, times, week ids, `#` ids, URLs, code, version labels such as `Python 3.12`, and numbers of ten digits or more. Exit 1 also for more than three items in the Proposals sections, or no such heading. Exit 2: unreadable, or no summary.''',
+Exit 1 for each number in the prose that is not in the summary: the fenced JSON blocks of the brief with the summary's top-level keys (`week` and `repos`, or `uses` and `by_skill`), or `--summary FILE`. Signs count. Skipped: dates, times, week ids, `#` ids, URLs, code, version labels such as `Python 3.12`, and numbers of ten digits or more. Exit 1 also for more than three items in the Proposals sections, or no such heading. Exit 2: unreadable, or no summary.
+
+A number must also be its own field's:
+
+- A number with a unit no summary field has (KB, MB, GB, seconds, minutes, hours, days) fails.
+- A number written straight after a field name in backticks (`red_runs` 2, `red_runs` is 2) must be a value of a field with that name, in any repo.
+- A table whose cells come from the summary says which fields they hold, in a comment line above it:
+
+```
+<!-- fields repos.{1}: - | runs | red_runs | suite_ms.median -->
+| Repo | Runs | Red runs | Median |
+```
+
+Before the colon is the part of the summary a row is about: `{1}` is the row's first cell (backticks and a trailing "(private)" dropped), and `list[key={2}]` picks the list item whose `key` equals the second cell, as in `slowest_tests[repo={1},test_id={2}]` or `by_skill[skill={1}]`. After it is one entry per column: `-` for a column that is not checked, a field name, or several names separated by spaces when one cell holds several numbers, in that order. A cell with no number is not checked. A cell with a number where the field is `null` fails. A fields line with no table under it, or with another number of columns, fails.
+
+A table with no fields line, and a number in a sentence with no field name, only has to be somewhere in the summary.''',
 }
 
 COMMAND_TOPICS = {
@@ -6822,7 +6837,7 @@ def brief_problems(text: str, summary: object, noun: str, cap: int | None) -> li
     return problems
 
 
-def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, cap: int | None, shapes: tuple, extra: object = None) -> int:
+def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, cap: int | None, shapes: tuple, extra: object = None, stricter: object = None) -> int:
     try:
         with open(brief, encoding="utf-8") as handle:
             text = handle.read()
@@ -6838,6 +6853,8 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, 
         print(f"{prog}: {brief} embeds no summary JSON block with the summary's top-level keys; give --summary FILE", file=sys.stderr)
         return 2
     problems = brief_problems(text, [summary, extra], noun, cap)
+    if stricter:
+        problems = stricter(text, [summary, extra]) + problems
     for problem in problems:
         print(problem)
     if problems:
@@ -6847,8 +6864,156 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, 
     return 0
 
 
+BRIEF_FOREIGN_UNIT = re.compile(r"(?<![\w.])\d+(?:,\d{3})*(?:\.\d+)?\s?(?:[KMGT]i?B|seconds?|secs?|minutes?|mins?|hours?|days?)\b")
+BRIEF_NAMED = re.compile(r"`(?P<field>[A-Za-z_][\w.]*)`(?:,| is| was| of)?\s+(?P<number>[-+]?\d+(?:,\d{3})*(?:\.\d+)?)(?!\w|\.\d|[:-]\d)")
+BRIEF_DROP = re.compile(r"\s*(?:ms|s|%)?\s*(?:\w+\s+)?(?:lower|less|faster|shorter|smaller|fewer)\b")
+BRIEF_TABLE = re.compile(r"^\s*<!--\s*fields\s+(?P<row>.+?):\s+(?P<columns>.*?)\s*-->\s*$")
+
+
+def brief_leaves(node: object, path: tuple = ()) -> "Iterator[tuple[tuple, str, object]]":
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from brief_leaves(value, path + (key,))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from brief_leaves(value, path[:-1] + (f"{path[-1]}[{index}]",) if path else (f"[{index}]",))
+    elif node is None or (isinstance(node, (int, float)) and not isinstance(node, bool)):
+        yield path, ".".join(path), node
+
+
+def brief_roots(summary: object) -> list[dict]:
+    if isinstance(summary, list):
+        return [root for item in summary for root in brief_roots(item)]
+    return [summary] if isinstance(summary, dict) else []
+
+
+def brief_signed(match: "re.Match[str]", token: str) -> Decimal:
+    value = Decimal(token.replace(",", "").rstrip("%"))
+    return -abs(value) if BRIEF_DROP.match(match.string, match.end()) else value
+
+
+def brief_unit_problems(text: str) -> list[str]:
+    return [f"line {n}: {m.group(0)}: no summary field is in that unit; say it in words"
+            for n, line in enumerate(brief_prose(text).splitlines(), 1)
+            for m in BRIEF_FOREIGN_UNIT.finditer(BRIEF_SKIP.sub(" ", line))]
+
+
+def brief_named_problems(text: str, leaves: list) -> list[str]:
+    """A number written straight after a backticked field name must be a value of a field of that name."""
+    problems = []
+    text = re.sub(r"<!--.*?-->", brief_blank, BRIEF_FENCE.sub(brief_blank, text), flags=re.S)
+    for n, line in enumerate(text.splitlines(), 1):
+        for m in BRIEF_NAMED.finditer(line):
+            wanted = tuple(m.group("field").split("."))
+            values = [value for path, _, value in leaves
+                      if tuple(re.sub(r"\[\d+\]$", "", part) for part in path[-len(wanted):]) == wanted]
+            number = brief_signed(m, m.group("number"))
+            if not values or any(value is not None and Decimal(str(value)) == number for value in values):
+                continue
+            held = [name for _, name, value in leaves if value is not None and Decimal(str(value)) == number]
+            problems.append(f"line {n}: {m.group('number')} is not a value of `{m.group('field')}`"
+                            + (f"; the summary holds it at {', '.join(held[:3])}" if held else ""))
+    return problems
+
+
+def brief_cells(line: str) -> list[str]:
+    inner = line.strip().removeprefix("|").removesuffix("|")
+    return [cell.strip() for cell in re.split(r"\|(?=(?:[^`]*`[^`]*`)*[^`]*$)", inner)]
+
+
+def brief_row(roots: list[dict], template: str, cells: list[str]) -> tuple[str, bool, object]:
+    """The part of the summary a table row is about: its path as written out, whether it exists, and its value."""
+    def fill(part: str) -> str:
+        return re.sub(r"\{(\d+)\}", lambda m: re.sub(r"\s*\(private\)$", "", cells[int(m.group(1)) - 1].replace("`", "")), part)
+
+    steps, shown = [], []
+    for name, selector in re.findall(r"([^.\[\]]+)(?:\[([^\]]*)\])?", template):
+        wanted = dict(pair.split("=", 1) for pair in selector.split(",") if "=" in pair)
+        wanted = {key: fill(value) for key, value in wanted.items()}
+        steps.append((fill(name), wanted))
+        shown.append(fill(name) + (f"[{','.join(f'{k}={v}' for k, v in wanted.items())}]" if wanted else ""))
+    for node in roots:
+        for name, wanted in steps:
+            if not isinstance(node, dict) or name not in node:
+                break
+            node = node[name]
+            if wanted:
+                matches = [item for item in node if isinstance(item, dict)
+                           and all(str(item.get(k)) == v for k, v in wanted.items())] if isinstance(node, list) else []
+                if not matches:
+                    break
+                node = matches[0]
+        else:
+            return ".".join(shown), True, node
+    return ".".join(shown), False, None
+
+
+def brief_cell_numbers(cell: str) -> list[Decimal]:
+    line = BRIEF_SKIP.sub(" ", brief_prose(cell))
+    return [brief_signed(m, m.group(0)) for m in BRIEF_NUMBER.finditer(line)]
+
+
+def brief_table_problems(text: str, roots: list[dict]) -> list[str]:
+    """Each cell of a table that declares its fields in a `<!-- fields ROW: COLUMN | COLUMN -->` line must hold them."""
+    problems = []
+    lines = BRIEF_FENCE.sub(brief_blank, text).splitlines()
+    for start, line in enumerate(lines):
+        declared = BRIEF_TABLE.match(line)
+        if not declared:
+            continue
+        columns = [column.split() for column in declared.group("columns").split("|")]
+        if not all(columns):
+            problems.append(f"line {start + 1}: the fields line has an empty column; write - for a column that is not checked")
+            continue
+        named = [int(n) for n in re.findall(r"\{(\d+)\}", declared.group("row"))]
+        if any(not 1 <= n <= len(columns) for n in named):
+            problems.append(f"line {start + 1}: the fields line names a column the table does not have")
+            continue
+        at = start + 1
+        while at < len(lines) and not lines[at].strip():
+            at += 1
+        if at + 1 >= len(lines) or not lines[at].lstrip().startswith("|"):
+            problems.append(f"line {start + 1}: this fields line has no table under it")
+            continue
+        for n in range(at + 2, len(lines)):
+            if not lines[n].lstrip().startswith("|"):
+                break
+            cells = brief_cells(lines[n])
+            if len(cells) != len(columns):
+                problems.append(f"line {n + 1}: the row has {len(cells)} columns and its fields line names {len(columns)}")
+                continue
+            checked = [(i, fields, brief_cell_numbers(cells[i])) for i, fields in enumerate(columns) if fields != ["-"]]
+            checked = [entry for entry in checked if entry[2]]
+            if not checked:
+                continue
+            path, found, row = brief_row(roots, declared.group("row"), cells)
+            if not found:
+                problems.append(f"line {n + 1}: the summary has no {path}")
+                continue
+            for i, fields, numbers in checked:
+                values = []
+                for field in fields:
+                    node = row
+                    for part in field.split("."):
+                        node = node.get(part) if isinstance(node, dict) else None
+                    values.append(node)
+                right = len(numbers) == len(values) and all(
+                    isinstance(v, (int, float)) and not isinstance(v, bool) and Decimal(str(v)) == number for v, number in zip(values, numbers))
+                if not right:
+                    held = ", ".join(f"{path}.{field} = {'null' if v is None else v}" for field, v in zip(fields, values))
+                    problems.append(f"line {n + 1}: column {i + 1} says {cells[i]}; the summary has {held}")
+    return problems
+
+
+def brief_field_problems(text: str, summary: object) -> list[str]:
+    roots = brief_roots(summary)
+    leaves = [leaf for root in roots for leaf in brief_leaves(root)]
+    return brief_unit_problems(text) + brief_named_problems(text, leaves) + brief_table_problems(text, roots)
+
+
 def cmd_brief_check(args: argparse.Namespace) -> int:
-    return brief_check_run("quality.py", args.brief, args.summary, "Proposal", 3, (frozenset({"week", "repos"}), frozenset({"uses", "by_skill"})))
+    return brief_check_run("quality.py", args.brief, args.summary, "Proposal", 3, (frozenset({"week", "repos"}), frozenset({"uses", "by_skill"})),
+                           stricter=brief_field_problems)
 
 
 def main(argv: list[str] | None = None) -> int:
