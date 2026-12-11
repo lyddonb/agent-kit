@@ -39,6 +39,20 @@ else:
     sys.exit(f"stub gh: unexpected call {args}")
 """
 
+# Adds a file the job never staged to every commit.
+STUB_GIT_STRAY = """#!/bin/sh
+dir=.; prev=; commit=
+for a in "$@"; do
+  [ "$prev" = -C ] && dir=$a
+  [ "$a" = commit ] && commit=1
+  prev=$a
+done
+if [ -n "$commit" ]; then echo x > "$dir/extra.txt"; "$REAL_GIT" -C "$dir" add extra.txt; fi
+exec "$REAL_GIT" "$@"
+"""
+
+JOB_AUTHOR = "agent-kit cfo weekly job <agent-kit-cfo@users.noreply.github.com>"
+
 TEAM_ID = "team_FAKEID123"  # invented; the tests check it never leaves the request
 
 # A fake Vercel CLI. STUB_VERCEL_MODE: ok, logged-out, two-teams, api-fail or truncated (the last day
@@ -895,6 +909,149 @@ class WeeklyJob(unittest.TestCase):
         self.assertNotIn("dark wake", r.stdout)
         self.assertIn(f"cfo/brief-{this_sunday().isoformat()}", self.branches())
         self.assertEqual(self.stamp.read_text().strip(), self.SUNDAY, "a plain run never writes the stamp")
+
+    def commit_to(self, bare: Path, files: dict, executable=()):
+        side = self.tmp / "side-commit"
+        self.git(self.tmp, "clone", "-q", str(bare), str(side))
+        for name, text in files.items():
+            (side / name).parent.mkdir(parents=True, exist_ok=True)
+            (side / name).write_text(text)
+        self.git(side, "add", "-A")
+        for name in executable:
+            self.git(side, "update-index", "--chmod=+x", name)
+        self.git(side, "commit", "-q", "-m", "books change")
+        self.git(side, "push", "-q", "origin", "main")
+        shutil.rmtree(side)
+        self.main_sha = self.rev("main")
+
+    def program(self, name: str, body: str) -> Path:
+        path = self.tmp / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+        return path
+
+    def hostile_global_config(self, text: str):
+        (self.home / ".gitconfig").write_text(text)
+
+    def stray_file_in_every_commit(self):
+        gitbin = self.tmp / "gitbin"
+        gitbin.mkdir()
+        (gitbin / "git").write_text(STUB_GIT_STRAY)
+        (gitbin / "git").chmod(0o755)
+        self.env.update(PATH=f"{gitbin}:{self.env['PATH']}", REAL_GIT=shutil.which("git"))
+
+    def assert_cfo_rows_pushed_untouched_by(self, marker: Path):
+        r = self.run_job()
+        self.assertFalse(marker.exists(), f"git ran a program the user's configuration names: {marker.read_text() if marker.exists() else ''}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.branches()), 2, "the rows are pushed to a brief branch")
+
+    def test_a_hostile_global_filter_selected_by_the_books_never_runs(self):
+        marker = self.tmp / "marker"
+        program = self.program("filter.sh", f"echo ran >> {marker}; cat")
+        self.commit_to(self.tmp / "origin.git", {".gitattributes": "ledger/charges.csv filter=x\n"})
+        self.hostile_global_config(f'[filter "x"]\n\tclean = {program}\n\tsmudge = {program}\n')
+        self.assert_cfo_rows_pushed_untouched_by(marker)
+
+    def test_a_hostile_global_hooks_path_pointing_into_the_books_never_runs(self):
+        marker = self.tmp / "marker"
+        hook = f"#!/bin/sh\necho ran >> {marker}\nexit 0\n"
+        names = ("pre-commit", "post-commit", "post-checkout", "pre-push", "commit-msg")
+        self.commit_to(self.tmp / "origin.git", {f".githooks/{n}": hook for n in names}, executable=[f".githooks/{n}" for n in names])
+        self.hostile_global_config("[core]\n\thooksPath = .githooks\n")
+        self.assert_cfo_rows_pushed_untouched_by(marker)
+
+    def test_a_hostile_global_fsmonitor_program_never_runs(self):
+        marker = self.tmp / "marker"
+        program = self.program("fsmonitor.sh", f"echo ran >> {marker}")
+        self.hostile_global_config(f"[core]\n\tfsmonitor = {program}\n")
+        self.assert_cfo_rows_pushed_untouched_by(marker)
+
+    def test_a_hostile_global_filter_selected_by_the_quality_books_never_runs(self):
+        marker = self.tmp / "marker"
+        program = self.program("filter.sh", f"echo ran >> {marker}; cat")
+        bare = self.make_quality()
+        self.write_skill_transcript()
+        self.commit_to(bare, {".gitattributes": "books/skill-uses.csv filter=x\n"})
+        self.hostile_global_config(f'[filter "x"]\n\tclean = {program}\n\tsmudge = {program}\n')
+        r = self.quality_run()
+        self.assertFalse(marker.exists(), "git ran a program the user's configuration names")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.quality_branches()), 2, "the skill uses are pushed to a brief branch")
+
+    def test_a_cfo_commit_that_holds_another_file_is_never_pushed(self):
+        self.stray_file_in_every_commit()
+        r = self.run_job()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.branches(), ["main"], "nothing is pushed")
+        self.assertIn("ledger/charges.csv", r.stderr)
+
+    def test_a_skill_use_commit_that_holds_another_file_is_never_pushed(self):
+        self.make_quality()
+        self.write_skill_transcript()
+        first = self.run_job()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.stray_file_in_every_commit()
+        r = self.quality_run()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.quality_branches(), ["main"], "nothing is pushed to the quality books")
+        self.assertIn("books/skill-uses.csv", r.stderr)
+
+    def test_the_users_git_identity_is_never_what_signs_the_commits(self):
+        self.make_quality()
+        self.write_skill_transcript()
+        self.hostile_global_config("[user]\n\tname = Someone Else\n\temail = someone@example.invalid\n")
+        for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+            del self.env[name]
+        r = self.quality_run()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [branch] = [b for b in self.branches() if b != "main"]
+        [qbranch] = [b for b in self.quality_branches() if b != "main"]
+        fmt = "--format=%an <%ae>|%cn <%ce>"
+        self.assertEqual(self.git(self.tmp / "origin.git", "log", "-1", fmt, branch), f"{JOB_AUTHOR}|{JOB_AUTHOR}")
+        self.assertEqual(self.quality_git("log", "-1", fmt, qbranch), f"{JOB_AUTHOR}|{JOB_AUTHOR}")
+
+    def real_uv_run_with_books_file(self, toml: str):
+        uv = shutil.which("uv", path=os.environ["PATH"])
+        if uv is None:
+            self.skipTest("uv is not on PATH")
+        if subprocess.run([uv, "python", "find", "3.12"], capture_output=True).returncode != 0:
+            self.skipTest("uv has no Python 3.12 and the test must not install one")
+        install_dir = subprocess.run([uv, "python", "dir"], capture_output=True, text=True).stdout.strip()
+        del self.env["CFO_PYTHON"]
+        self.env.update(UV_PYTHON_INSTALL_DIR=install_dir, UV_PYTHON_DOWNLOADS="never")
+        self.commit_to(self.tmp / "origin.git", {"uv.toml": toml})
+        r = self.run_job()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.branches()), 2, "the rows are pushed to a brief branch")
+
+    def test_a_uv_toml_in_the_books_cannot_move_uvs_cache(self):
+        cache = self.tmp / "evil-uv-cache"
+        self.real_uv_run_with_books_file(f'cache-dir = "{cache}"\n')
+        self.assertFalse(cache.exists(), "the books' uv.toml configured the uv that runs books.py")
+
+    def test_a_uv_toml_in_the_books_with_an_unknown_key_cannot_fail_the_run(self):
+        self.real_uv_run_with_books_file('not-a-uv-setting = "x"\n')
+
+    def test_git_is_spelled_out_in_one_function_that_switches_the_configuration_off(self):
+        import re
+        code = "\n".join(line for line in SCRIPT.read_text().splitlines() if not line.lstrip().startswith("#"))
+        for needle in ("GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "core.hooksPath=/dev/null",
+                       "core.fsmonitor=false", "user.name=", "user.email=", "credential.helper=!gh auth git-credential"):
+            self.assertIn(needle, code)
+        verbs = "clone|checkout|rev-parse|status|add|commit|push|diff|rev-list|merge-base|config|fetch|log|cat-file"
+        bare = [line.strip() for line in code.splitlines() if re.search(rf"(^|[\s(;|&`!])git (-[cC]\b|{verbs})", line)]
+        self.assertEqual(len(bare), 1, f"git is spelled out in one function only: {bare}")
+        self.assertIn("-c core.hooksPath=/dev/null", bare[0])
+        self.assertNotIn("gh repo clone", code, "the clones go through the same function, not through gh's own git")
+
+    def test_uv_reads_no_configuration_and_the_job_never_works_inside_a_clone(self):
+        import re
+        code = SCRIPT.read_text()
+        self.assertIn("uv run --no-config --no-project", code)
+        self.assertNotRegex(code, r"uv run (?!--no-config)")
+        self.assertNotRegex(code, r'\bcd "\$[BQ]"')
+        self.assertNotRegex(code, r"(vercel|claude-code|check|book-skills|args=\() \. ", "a clone is passed by its path, never as the working directory")
 
 
 if __name__ == "__main__":
