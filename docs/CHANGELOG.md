@@ -3,6 +3,20 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## cfo 0.10.1 (2026-12-10)
+
+- No change in what `brief-check` accepts here: its shared code gained an option that only the quality brief uses.
+
+## architecture 0.8.2 (2026-12-10)
+
+- No change in what `brief-check` accepts here: its shared code gained an option that only the quality brief uses.
+
+## bstack 0.77.0 (2026-12-10)
+
+- A quality brief's numbers are held to their own fields. A table says which field each column holds in a `<!-- fields ... -->` line above it, and a number written after a field name must be that field's; before, any number found anywhere in the summary passed.
+- A number with a unit no summary field has, such as megabytes or minutes, now fails `brief-check`.
+- Try: `Swap two cells in a brief's table that has a fields line, then run `brief-check`.`
+
 ## bstack 0.76.0 (2026-12-10)
 
 - The quality summary says "not measured" where it used to say zero. Tests caught on pull requests need a pull-request run that week, failures on main need a push run, and flaky tests need two runs of one commit; without them the value is `null`, so a repo that records only a weekly run no longer looks like its tests catch nothing.

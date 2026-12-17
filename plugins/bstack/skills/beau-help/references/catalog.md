@@ -23,7 +23,7 @@
 
 - `principles`: Named engineering principles (prove it works, fix root causes, subtract before you add, build the lever, and 20 more) that steer how an agent designs, builds and verifies.
 
-## bstack 0.76.0
+## bstack 0.77.0
 
 - `architect`: Design before code: sketch two structurally different shapes, pick one; for /architect and "design this".
 - `arena`: Run N candidates at one task, score them with a judge on another model, graft the best; "arena this".
@@ -74,14 +74,14 @@
 - subagent `beau-agent` (Claude Code)
 - subagent `comment-sicko` (Claude Code)
 
-## cfo 0.10.0
+## cfo 0.10.1
 
 - `cfo-books`: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions).
 - `cfo-brief`: Weekly CFO routine: collect receipts, check spend against budget, find waste and renewals, write a brief.
 - `estimate-run`: Estimate what an agent run, a charter or a whole project will cost before it starts, in both cash and API-equivalent terms, with a typical and a high figure based on past runs where the books have them.
 - `spend-snapshot`: Answer "what am I spending" on AI, cloud and developer tools, by provider and by project, with month-to-date spend against the budget, renewals coming up, and anything unknown.
 
-## architecture 0.8.1
+## architecture 0.8.2
 
 - `arch-books`: Check, summarize and survey the Head of Architecture's private risk register, the append-only list of risks to your systems' stability.
 

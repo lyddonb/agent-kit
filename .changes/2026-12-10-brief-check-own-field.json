@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "goal": "Make brief-check require each number in a quality brief to match its own field, not any value anywhere in the summary.",
+  "changed": [
+    "A table can declare the summary field each column holds, and every cell is then held to it.",
+    "A number written after a field name must be that field's, and a number with a unit no summary field has fails."
+  ],
+  "claims": [
+    {
+      "claim": "Swapped table cells and a quoted size cap, which passed before, now fail and name the fields involved.",
+      "verdict": "VERIFIED",
+      "check": "brief-check before and after on an invented brief",
+      "commit": "f83b0ed",
+      "record": ".changes/2026-12-10-brief-check-own-field/proof.txt",
+      "remaining": "A bare number in a sentence, and a table with no fields line, still only has to be somewhere in the summary, so removing a fields line is not noticed. A number after a field name matches that name in any repo."
+    },
+    {
+      "claim": "A scheduled weekly run copies the template's fields lines and its brief passes.",
+      "verdict": "UNCHECKED",
+      "check": "none: no brief has been written from the new instructions",
+      "commit": "f83b0ed",
+      "record": "",
+      "remaining": "Add the fields lines to the books repo's template, then read the next weekly brief."
+    }
+  ],
+  "next": [
+    {
+      "item": "Add a fields line above each table in the books repo's brief template and move its checker pin to this release.",
+      "source": "follow-up of this change",
+      "why_now": "Tables are only held to their fields once the template declares them, and the books repo's CI runs a pinned checker.",
+      "impact": "Until then a swapped cell in a weekly brief still passes."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.77.0"
+  }
+}

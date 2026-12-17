@@ -2867,7 +2867,7 @@ def brief_problems(text: str, summary: object, noun: str, cap: int | None) -> li
     return problems
 
 
-def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, cap: int | None, shapes: tuple, extra: object = None) -> int:
+def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, cap: int | None, shapes: tuple, extra: object = None, stricter: object = None) -> int:
     try:
         with open(brief, encoding="utf-8") as handle:
             text = handle.read()
@@ -2883,6 +2883,8 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, 
         print(f"{prog}: {brief} embeds no summary JSON block with the summary's top-level keys; give --summary FILE", file=sys.stderr)
         return 2
     problems = brief_problems(text, [summary, extra], noun, cap)
+    if stricter:
+        problems = stricter(text, [summary, extra]) + problems
     for problem in problems:
         print(problem)
     if problems:
