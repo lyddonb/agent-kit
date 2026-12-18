@@ -18,7 +18,7 @@ legal choices, and judgment calls. **🚧 BLOCKER** items block other work (list
 | H10 | Review and merge the bstack branch | **Done** |
 | H11 | Review and merge the verification and planning branch | **Done** |
 | H12 | Create a verification skill in one real app | **Done**: steps 1 and 2 (R27). Step 4, the daily schedule, was dropped 2026-12-10 |
-| H13 | Protect workflow files and checker pins | Fix A **done**, step 1 **done**; steps 2 and 3 are yours; steps 4 to 6 parked 2026-12-10 |
+| H13 | Protect workflow files and checker pins | Fix A **done**, steps 1 to 3 **done** (2026-12-17); steps 4 to 6 parked 2026-12-10 |
 | H14 | Allow bstack to ship R32's hooks | Yes, and R32 shipped in observe; step 3: `stop-checks` enforced 2026-12-08, `commit-gate` stays in observe and its decision is open |
 | H15 | Allow a weekly job to read local transcripts for skill use | **Done** (yes) |
 | H16 | Decide where the change record check enforces | **Done**: all four repos enforce |
@@ -166,6 +166,10 @@ schedule for each, is yours and was not confirmed when this was written. R18 no 
 this task: its own trigger is two apps with verification skills and local lanes colliding.
 
 ### H13. Protect workflow files and checker pins
+**Status (2026-12-17):** steps 2 and 3 are done, on Beau's word that day. Read back from GitHub
+after the change: finances requires `books`, `ledger-verify` and `change-record`; agent-ledger
+requires its three `test` jobs, `ledger-verify` and `change-record`; agentfiles requires `test`.
+Each is pinned to GitHub Actions. Nothing here is open until the trigger for step 4 fires.
 **Narrowed (2026-12-10):** steps 2 and 3 are the open chores. Read from GitHub that day: the
 finances and agent-ledger rulesets still do not require `change-record`, and agentfiles' requires
 no check. Beau accepted parking steps 4 to 6 in the queue review of that day. Raise step 4 again
@@ -182,10 +186,10 @@ approve a workflow change is yours.
 **Steps:**
 1. ~~**Require agent-kit's `change-record`.**~~ Done 2026-11-22: it is required, and the duplicate
    step left `validate.yml` (agent-kit PR 99).
-2. **Require `change-record` in finances and agent-ledger.** It runs only from `main` there now
+2. ~~**Require `change-record` in finances and agent-ledger.**~~ Done 2026-12-17. It runs only from `main` there now
    and enforces (H16), but neither ruleset requires it, so a red run doesn't block a merge.
    quality and agent-kit already require it.
-3. **Require agentfiles' `test`.** Its ruleset requires no checks today, so a red run doesn't
+3. ~~**Require agentfiles' `test`.**~~ Done 2026-12-17. Its ruleset requires no checks today, so a red run doesn't
    block a merge.
 4. **Decide whether agents get a GitHub identity of their own.** Nothing else in this task can
    protect `validate`, `test` or the workflow files themselves, because agents act as you. With a
