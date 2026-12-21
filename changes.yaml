@@ -7,6 +7,14 @@
 # kitgen renders this into docs/CHANGELOG.md and into the beau-help skill, which shows
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
+- date: 2026-12-20
+  plugin: bstack
+  version: 0.78.0
+  changes:
+    - "The quality summary's test volume is no longer empty for the week still running. `volume` now gives the repo's latest counted week at or before the summary's week and names it in a new `week` key; before, it was `null` unless that exact week had a row, and a week is counted only after it ends, so the weekly brief never showed one."
+    - "The text summary says `volume, latest row WEEK:` when the row is for an earlier week."
+  try: "Ask \"quality summary for the week\" and read which week each repo's volume line is for."
+
 - date: 2026-12-10
   plugin: cfo
   version: 0.10.1
