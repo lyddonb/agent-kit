@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "goal": "Roadmap R14: the older bstack files (principles, reflect, unslop) take upstream pstack's distilled wording from commit 00b14f1 wherever it cuts words and keeps the meaning, so the next round of beau-mode tuning edits current text.",
+  "changed": [
+    "unslop, reflect's three reviewer prompts and its synthesizer use 00b14f1's shorter wording. The reviewer prompts keep our tool-neutral test for whether a skill was used.",
+    "Eight principles (build-the-lever, encode-lessons-in-structure, explain-the-number, minimize-reader-load, model-the-domain, never-block-on-the-human, subtract-before-you-add, type-system-discipline) and the benchmark checklist use it too. type-system-discipline folds its closing tests into the patterns they checked.",
+    "Skipped: reflect's SKILL.md, which was rewritten tool-neutral here so upstream's hunks have no text to land on, and redesign-from-first-principles, whose upstream change cut no words. test-behavior-not-implementation already had upstream's later rewrite.",
+    "Each changed file's upstream marker moves to 00b14f1, docs/UPSTREAM.md says what is adopted and what is left, and R14 is marked done. bstack 0.78.1, principles 0.2.1."
+  ],
+  "claims": [
+    {
+      "claim": "The kit's own checks pass with the change: generated files are current, every skill validates, both plugins carry a version bump, Claude Code accepts every manifest, and the unit tests the change can break pass.",
+      "verdict": "VERIFIED",
+      "check": "make check, validate, versions, claude-validate and unit, run locally from the repo root",
+      "commit": "531ef46",
+      "record": ".changes/2026-12-20-r14-adopt-distillation/proof.txt",
+      "remaining": "make unit ran the 6 test modules the changed paths map to, not all of them. Pull request CI runs its own set."
+    },
+    {
+      "claim": "The edited files are shorter: 11060 words before, 10542 after, about 5% fewer.",
+      "verdict": "VERIFIED",
+      "check": "wc -w over unslop/SKILL.md, reflect/references and principles/references at origin/main and at the commit",
+      "commit": "531ef46",
+      "record": ".changes/2026-12-20-r14-adopt-distillation/proof.txt",
+      "remaining": "Words, not tokens. The count covers whole folders, so files this change did not touch are in both figures."
+    },
+    {
+      "claim": "No instruction was lost, and agents behave the same with the shorter text.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "No eval ran. Each edit was compared with upstream's diff by hand. The cuts drop the opening summary of explain-the-number, the reasons behind three principles (minimize-reader-load, never-block-on-the-human, subtract-before-you-add) and type-system-discipline's per-language type names, which are the likeliest places for a difference."
+    }
+  ],
+  "next": [
+    {
+      "item": "Move agentfiles' lock for pstack to the reviewed upstream commit.",
+      "source": "agentfiles HUMAN_TASKS H11",
+      "why_now": "H11's answer says the lock moves after R14's pull request lands, so `agentfiles update pstack --diff` stops showing 00b14f1.",
+      "impact": "Left undone, the next upstream review shows changes that were already decided."
+    },
+    {
+      "item": "Run the next R10 round: /reflect at the end of a real beau-mode session.",
+      "source": "ROADMAP.md R10",
+      "why_now": "R14's trigger was to land before that round, so its edits go on the current text.",
+      "impact": "R10 is the only open P0 that no human task holds. Beau runs it, since it needs a real session."
+    },
+    {
+      "item": "Review what 00b14f1 changed in how, figure-it-out, beau-mode's SKILL.md and its opening-a-pr playbook, before the lock moves.",
+      "source": "inferred",
+      "why_now": "The same upstream commit shortened all four and R14 names only principles, reflect and unslop. Moving the lock drops them from `agentfiles update pstack --diff`.",
+      "impact": "Small: four more prompts a little shorter. Left undone and with the lock moved, nothing will show them as unreviewed."
+    }
+  ],
+  "release": {"see": "changes.yaml bstack@0.78.1 and principles@0.2.1"}
+}

@@ -19,11 +19,11 @@
 - `library-docs`: Look up current, version-specific documentation and code examples for a library, framework, SDK, or API before writing or fixing code that uses it.
 - MCP servers: `context7`
 
-## principles 0.2.0
+## principles 0.2.1
 
 - `principles`: Named engineering principles (prove it works, fix root causes, subtract before you add, build the lever, and 20 more) that steer how an agent designs, builds and verifies.
 
-## bstack 0.78.0
+## bstack 0.78.1
 
 - `architect`: Design before code: sketch two structurally different shapes, pick one; for /architect and "design this".
 - `arena`: Run N candidates at one task, score them with a judge on another model, graft the best; "arena this".

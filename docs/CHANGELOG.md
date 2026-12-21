@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.78.1 (2026-12-20)
+
+- `unslop` and `reflect`'s three reviewer prompts and synthesizer are shorter, taking upstream pstack's distilled wording. Each edit was compared by hand with upstream's diff; no eval ran. unslop's rule numbers are unchanged.
+
+## principles 0.2.1 (2026-12-20)
+
+- Eight principles and the benchmark checklist are shorter: build-the-lever, encode-lessons-in-structure, explain-the-number, minimize-reader-load, model-the-domain, never-block-on-the-human, subtract-before-you-add and type-system-discipline take upstream pstack's distilled wording, compared by hand with upstream's diff. type-system-discipline folds its closing tests into the patterns they checked and drops the per-language lists of sum-type and newtype names.
+
 ## bstack 0.78.0 (2026-12-20)
 
 - The quality summary's test volume is no longer empty for the week still running. `volume` now gives the repo's latest counted week at or before the summary's week and names it in a new `week` key; before, it was `null` unless that exact week had a row, and a week is counted only after it ends, so the weekly brief never showed one.

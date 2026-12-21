@@ -181,6 +181,7 @@ R38 has four weeks of rows, or beau-mode's non-negotiables are about to change. 
 playbook comparison and the triggering cases stay here and draw their sessions from R38.
 
 ### R14. Adopt upstream's distillation in the older bstack files
+**Done 2026-12-20** in bstack 0.78.1 and principles 0.2.1 (this entry's pull request): `unslop`, `reflect`'s four reference prompts, eight principles and the benchmark checklist take 00b14f1's wording, with our tool-neutral text kept. Skipped: `reflect`'s `SKILL.md` (rewritten here, so upstream's hunks have nothing to land on) and redesign-from-first-principles (no cut). No eval ran: each edit was compared by hand with upstream's diff, and Beau's call of 2026-12-10 was to adopt without a separate review. Still open, in agentfiles: its lock moves to the new pstack commit once this merges (its HUMAN_TASKS H11).
 **What:** Upstream commit 00b14f1 tightened the prompts of principles, reflect, unslop and
 why. `why` came over already distilled (ported at 11713c6). Diff the rest against
 `agentfiles update pstack --diff` and adopt what keeps meaning while cutting words.
