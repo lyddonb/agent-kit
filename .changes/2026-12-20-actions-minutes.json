@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "goal": "Have the CFO's books record GitHub Actions usage every week: minutes and gross metered dollars by repo and workflow, the share of the plan's included usage used so far in the month, and a flag when the month is on course to run out before the reset on the 1st (finances roadmap P2.10). This change is the collector; nothing runs it weekly yet.",
+  "changed": [
+    "books.py actions-fetch reads every job of the account's repos with the gh CLI into a JSONL file, and probes the billing usage API so the report says which source worked.",
+    "books.py actions books closed ISO weeks of that file into a new book, ledger/actions.csv: minutes and gross metered dollars per repo, workflow and runner, split at the month boundary. A cut-off fetch or a week with a job still running is not booked.",
+    "summary has an actions section: the share of budgets.yaml's actions_included used in the month, a projection to month end, on_course_to_run_out and runs_out_on. Public repos and self-hosted runners count in minutes and stay out of the share.",
+    "check validates ledger/actions.csv and holds it append-only."
+  ],
+  "claims": [
+    {
+      "claim": "On fixtures, jobs round up per job, self-hosted and public-repo usage stays out of the share, a week splits at the month boundary, an incomplete fetch books nothing, and summary gives the share, the projection and the run-out date.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_books_actions.py with the other books tests, run with the command in the record",
+      "commit": "a9ed38f",
+      "record": ".changes/2026-12-20-actions-minutes/proof.txt",
+      "remaining": "The fetch is tested against a stub gh, not GitHub."
+    },
+    {
+      "claim": "With the access the weekly Mac job has, the fetch reads a real account's jobs and the rows pass check; the billing usage API answers 404 and per-job timing works.",
+      "verdict": "VERIFIED",
+      "check": "one real actions-fetch, actions, check and summary on a copy of the books, on the Mac",
+      "commit": "a9ed38f",
+      "record": ".changes/2026-12-20-actions-minutes/proof.txt",
+      "remaining": "Every real job ran on Linux or a self-hosted runner. No Windows or macOS hosted job was read."
+    },
+    {
+      "claim": "Gross dollars recomputed from job timing match what GitHub metered.",
+      "verdict": "VERIFIED",
+      "check": "the month before, recomputed and compared with a billing screenshot's gross figure and with the day GitHub said included usage ran out (the same day)",
+      "commit": "a9ed38f",
+      "record": ".changes/2026-12-20-actions-minutes/proof.txt",
+      "remaining": "One month, compared at two points. Repo visibility is read at fetch time, so a repo that changed visibility is priced as it is now."
+    },
+    {
+      "claim": "The run-out flag fires on real data before the included usage runs out.",
+      "verdict": "VERIFIED",
+      "check": "the month before, booked as it stood on three Mondays: off early in the month, on six days before GitHub's cut-off, on the day after it",
+      "commit": "a9ed38f",
+      "record": ".changes/2026-12-20-actions-minutes/proof.txt",
+      "remaining": "One month. The projection is a straight line from the days booked, so a burst late in a month is seen only at the next weekly import."
+    },
+    {
+      "claim": "The books record Actions usage every week without a person running it.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "The weekly Mac job (weekly-claude-code.sh) does not call actions-fetch or actions yet. Until it does, the commands are run by hand on the Mac."
+    }
+  ],
+  "next": [
+    {
+      "item": "Have the weekly Mac job run actions-fetch and actions, and commit ledger/actions.csv beside ledger/charges.csv.",
+      "source": "follow-up of this change (finances roadmap P2.10)",
+      "why_now": "The collector exists and the cloud brief cannot run it: its GitHub access covers two repos.",
+      "impact": "Beau gets the share and the run-out flag in every weekly brief without importing by hand; left undone, a week nobody imports is named in the brief as a source that could not be read."
+    },
+    {
+      "item": "Move the checker pin in the books repo's CI to this release.",
+      "source": "follow-up of this change",
+      "why_now": "The pinned checker does not know ledger/actions.csv, so it passes any row in it.",
+      "impact": "A malformed or rewritten Actions row would fail the books check on a pull request instead of merging."
+    },
+    {
+      "item": "After the owner grants the token the scope the billing usage API asks for, probe it again and compare its figures with the job-timing ones.",
+      "source": "the books repo's HUMAN_TASKS (H11)",
+      "why_now": "Only when the scope is granted.",
+      "impact": "The books could check their computed gross against GitHub's own figure each week."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml cfo 0.11.0"
+  }
+}
