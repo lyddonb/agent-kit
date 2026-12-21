@@ -3164,14 +3164,15 @@ def _repo_summary(repo: str, week: str, runs: list[RunRow], failures: list[Failu
 
 
 def _volume(repo: str, week: str, rows: list[VolumeRow]) -> dict | None:
-    """The repo's row for the week and the change in lines since its latest earlier row of the same rule, or None
-    when the week has no row (no push run that week, or not fetched). Integers only: the brief divides."""
+    """The repo's latest row at or before the week, with the week it is for, and the change in lines since its latest
+    earlier row of the same rule. None when the repo has no row that early. `fetch` counts a week only once it has
+    ended, so a summary of the week still running gets the row of the week before. Integers only: the brief divides."""
     mine = [r for r in rows if r.repo == repo]
-    this = next((r for r in mine if r.week == week), None)
+    this = max((r for r in mine if r.week <= week), key=lambda r: r.week, default=None)
     if this is None:
         return None
-    prior = max((r for r in mine if r.week < week and r.rule == this.rule), key=lambda r: r.week, default=None)
-    return {"evidence": this.evidence, "rule": this.rule, "sha": this.sha,
+    prior = max((r for r in mine if r.week < this.week and r.rule == this.rule), key=lambda r: r.week, default=None)
+    return {"week": this.week, "evidence": this.evidence, "rule": this.rule, "sha": this.sha,
             "source_files": this.source_files, "source_lines": this.source_lines,
             "test_files": this.test_files, "test_lines": this.test_lines,
             "prior_week": prior.week if prior else None,
@@ -3292,12 +3293,13 @@ def _render_lifecycle(lc: dict) -> list[str]:
     return lines
 
 
-def _render_volume(v: dict | None) -> list[str]:
+def _render_volume(v: dict | None, week: str) -> list[str]:
     if v is None:
-        return ["  volume: no row this week"]
+        return ["  volume: no row up to this week"]
     change = (f"; since {v['prior_week']}: test {v['test_lines_change']:+d}, source {v['source_lines_change']:+d}"
               if v["prior_week"] else "; no earlier week")
-    return [f"  volume: test {v['test_lines']} lines in {v['test_files']} files, source {v['source_lines']} lines in "
+    name = "volume" if v["week"] == week else f"volume, latest row {v['week']}"
+    return [f"  {name}: test {v['test_lines']} lines in {v['test_files']} files, source {v['source_lines']} lines in "
             f"{v['source_files']} files{change}"]
 
 
@@ -3320,7 +3322,7 @@ def render_summary(s: dict) -> str:
             lines.append(f"{repo}: no test record started this week")
             lines.extend(_render_lifecycle(r["lifecycle"]))
             if "volume" in r:
-                lines.extend(_render_volume(r["volume"]))
+                lines.extend(_render_volume(r["volume"], s["week"]))
             if "pulls" in r:
                 lines.extend(_render_pulls(r["pulls"]))
             continue
@@ -3346,7 +3348,7 @@ def render_summary(s: dict) -> str:
         if r.get("lifecycle"):
             lines.extend(_render_lifecycle(r["lifecycle"]))
         if "volume" in r:
-            lines.extend(_render_volume(r["volume"]))
+            lines.extend(_render_volume(r["volume"], s["week"]))
         if "pulls" in r:
             lines.extend(_render_pulls(r["pulls"]))
     if "skills" in s:
@@ -6543,7 +6545,7 @@ uv run --python 3.12 <skill dir>/scripts/quality.py summary BOOKS_DIR [--week 20
 - `repos.<repo>.lifecycle`, only when the job books are adopted (both `jobs.csv` and `steps.csv` exist): where the week's CI time went outside the test suite. Without the two files the key is absent and the output is what it always was. It is `null` for a recorded repo when no run of it belongs to the week.
 - `repos.<repo>.recorded`, only when the job books are adopted: `true` or `false`, which of the two shapes below the repo is.
 - `repos.<repo>.visibility`, only when `books/repos.csv` exists: `public` or `private` for every listed repo, by the one rule that decides who is private (so a repo with no row is `private`). Without the file the key is absent.
-- `repos.<repo>.volume`, only when `books/volume.csv` exists, for every listed repo, recorded or not: the week's row (`sha`, `rule`, `evidence`, `test_files`, `test_lines`, `source_files`, `source_lines`), plus `prior_week`, the repo's latest earlier week with a row of the same rule, and `test_lines_change` and `source_lines_change` since it. The last three are `null` when there is no earlier row. It is `null` when the week has no row. No ratio is given: every number is an integer, so the brief divides. The text output adds `  volume: test N lines in F files, source M lines in G files; since WEEK: test +X, source +Y`.
+- `repos.<repo>.volume`, only when `books/volume.csv` exists, for every listed repo, recorded or not: the repo's latest row at or before the week (`week`, the week that row is for, then `sha`, `rule`, `evidence`, `test_files`, `test_lines`, `source_files`, `source_lines`), plus `prior_week`, the repo's latest week before that row with a row of the same rule, and `test_lines_change` and `source_lines_change` since it. The last three are `null` when there is no earlier row. `fetch` counts a week only once it has ended, so a summary of the week still running gives the week before: read `week` and say which week the numbers are for. It is `null` when the repo has no row at or before the week. No ratio is given: every number is an integer, so the brief divides. The text output adds `  volume: test N lines in F files, source M lines in G files; since WEEK: test +X, source +Y`, starting `  volume, latest row WEEK:` when the row is for an earlier week.
 - `repos.<repo>.pulls`, only when `books/pulls.csv` exists, for every listed repo, recorded or not: `null` when no pull request of the repo was merged in the week (the ISO week of `merged`), else `count`, `no_checks` (rows with `checks` 0) and `open_ms`, `ci_ms`, `rework_ms` and `wait_ms`, each `{"p50", "p95"}`: the median (the lower middle value for an even count) and the nearest-rank p95, the same helpers as the lifecycle's, so each is a value one pull request had. There is no summed share: a few pull requests left open overnight would set it, and the parts of the p50 pull request need not add up to its open time. `open_ms` is `merged - opened`, and `rework_ms` is that minus `ci_ms` and `wait_ms` of the same pull request. The text output adds `  pulls: N merged (K without checks); open p50 X ms (p95 Y); ci ...; rework ...; wait ...`, or `  pulls: none merged this week`.
 
 **A repo in `repos` has one of two shapes.** A *recorded* repo has at least one `runs.csv` row in the week. It is the object described above, plus `recorded: true` when the job books are adopted. An *unrecorded* repo is listed only when the job books are adopted, it has no `runs.csv` row in the week and at least one of its runs (by the week rule below) belongs to the week. No test record of it started in the week, usually because its CI has no test recorder. Its `lifecycle.with_suite` is then all zeros. The one exception is a run that straddles the week boundary: its jobs began in this week and its test record started in the next, so the repo is unrecorded here and that run's suite time still counts in `with_suite`. It is exactly `{"lifecycle": {...}, "recorded": false}` (plus `visibility` when known, `volume` when `books/volume.csv` exists and `pulls` when `books/pulls.csv` exists) and has none of `runs`, `suite_ms`, `tests`, `flaky` and the other test keys: an empty value is never booked as a 0. Its `lifecycle` is never `null`. The weekly brief says of such a repo that its tests are not recorded, and quotes only the `lifecycle` numbers. Without the job books only recorded repos exist and the output has no `recorded` key. The top-level `slowest_tests` and `thresholds` are about recorded repos only.

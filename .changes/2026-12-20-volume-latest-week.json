@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "goal": "Make the weekly quality brief's test volume table show numbers: the summary gave no volume for the week still running, which is the week every brief is for (quality books question Q21, answered yes on 2026-12-20).",
+  "changed": [
+    "summary's volume for a repo is its latest row at or before the summary's week, with a new week key naming the week the row is for. It was the row of that exact week, or null.",
+    "The text summary starts the line with 'volume, latest row WEEK:' when the row is for an earlier week, and says 'no row up to this week' when the repo has none.",
+    "The weekly-brief run guide and 'quality.py help volume' tell the writer to say which week the numbers are for."
+  ],
+  "claims": [
+    {
+      "claim": "A summary of a week with no volume row gives the latest earlier row, names its week, and measures the change from the row before that one; a later week's row is never used.",
+      "verdict": "VERIFIED",
+      "check": "the new test in tests/test_quality_volume.py, which fails at the test commit and passes with the fix",
+      "commit": "37195fc",
+      "record": ".changes/2026-12-20-volume-latest-week/proof.txt",
+      "remaining": "On pull request CI the affected tests run; in the session that wrote this, the 19 tests of test_leak_gate fail with and without the change, so they say nothing about it."
+    },
+    {
+      "claim": "A weekly brief written from the new summary shows a volume row and passes brief-check.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "No brief has been written from it. The books repo's template still has no column for the row's week, and its CI checks briefs with a pinned checker."
+    }
+  ],
+  "next": [
+    {
+      "item": "In the books repo, add the row's week to the brief template's volume table and move the checker pin in its books workflow to this release.",
+      "source": "follow-up of this change",
+      "why_now": "The weekly run takes quality.py from agent-kit's default branch, so its next summary has a volume the template does not yet describe.",
+      "impact": "Without it the next brief still gets the numbers, but nothing tells the writer to say which week they are for."
+    }
+  ],
+  "release": {
+    "note": "The quality summary's test volume now gives each repo's latest counted week and names it, so the weekly brief shows a volume row where it showed none."
+  }
+}

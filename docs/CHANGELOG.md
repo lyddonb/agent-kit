@@ -3,6 +3,12 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.78.0 (2026-12-20)
+
+- The quality summary's test volume is no longer empty for the week still running. `volume` now gives the repo's latest counted week at or before the summary's week and names it in a new `week` key; before, it was `null` unless that exact week had a row, and a week is counted only after it ends, so the weekly brief never showed one.
+- The text summary says `volume, latest row WEEK:` when the row is for an earlier week.
+- Try: `Ask "quality summary for the week" and read which week each repo's volume line is for.`
+
 ## cfo 0.10.1 (2026-12-10)
 
 - No change in what `brief-check` accepts here: its shared code gained an option that only the quality brief uses.

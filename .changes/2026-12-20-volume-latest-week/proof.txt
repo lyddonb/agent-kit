@@ -1,0 +1,11 @@
+tests/test_quality_volume.py SummaryVolumeTest, at the test commit (before the fix) and at 37195fc (with it)
+
+before the fix (c5a1a73):
+ERROR: test_a_week_without_a_row_gives_the_latest_earlier_row_and_names_its_week (test_quality_volume.SummaryVolumeTest.test_a_week_without_a_row_gives_the_latest_earlier_row_and_names_its_week)
+FAIL: test_the_week_row_and_its_change_since_the_latest_earlier_row (test_quality_volume.SummaryVolumeTest.test_the_week_row_and_its_change_since_the_latest_earlier_row)
+Ran 4 tests
+FAILED (failures=1, errors=1)
+
+with the fix (37195fc):
+Ran 25 tests
+OK (skipped=1)
