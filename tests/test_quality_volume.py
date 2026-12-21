@@ -351,11 +351,22 @@ class SummaryVolumeTest(tv.TempCase):
         s = self.summary()
         self.assertEqual(s["repos"]["open-lib"]["volume"], {
             "evidence": tv.link("acme/open-lib", 9), "rule": "v1", "sha": SHA_B, "test_files": 2, "test_lines": 10,
-            "source_files": 3, "source_lines": 7, "prior_week": W44, "test_lines_change": 6, "source_lines_change": 2})
+            "source_files": 3, "source_lines": 7, "week": "2026-W46", "prior_week": W44, "test_lines_change": 6,
+            "source_lines_change": 2})
         self.assertIsNone(s["repos"]["secret-app"]["volume"])
         text = tf.cli("summary", self.books, "--week", "2026-W46")[1]
         self.assertIn("  volume: test 10 lines in 2 files, source 7 lines in 3 files; since 2026-W44: test +6, source +2\n", text)
-        self.assertIn("  volume: no row this week\n", text)
+        self.assertIn("  volume: no row up to this week\n", text)
+
+    def test_a_week_without_a_row_gives_the_latest_earlier_row_and_names_its_week(self):
+        self.books_with([["2026-W47", "open-lib", SHA_B, "v1", 9, 99, 9, 99, tv.link("acme/open-lib", 10)],
+                         [W45, "open-lib", SHA_B, "v1", 2, 10, 3, 7, tv.link("acme/open-lib", 9)],
+                         [W44, "open-lib", SHA_A, "v1", 1, 4, 2, 5, tv.link("acme/open-lib", 7)]])
+        v = self.summary()["repos"]["open-lib"]["volume"]
+        self.assertEqual((v["week"], v["sha"], v["test_lines"], v["source_lines"]), (W45, SHA_B, 10, 7))
+        self.assertEqual((v["prior_week"], v["test_lines_change"], v["source_lines_change"]), (W44, 6, 2))
+        self.assertIn("  volume, latest row 2026-W45: test 10 lines in 2 files, source 7 lines in 3 files; since 2026-W44: test +6, source +2\n",
+                      tf.cli("summary", self.books, "--week", "2026-W46")[1])
 
     def test_a_first_row_has_no_change(self):
         self.books_with([["2026-W46", "open-lib", SHA_B, "v1", 2, 10, 3, 7, tv.link("acme/open-lib", 9)]])
