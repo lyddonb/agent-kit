@@ -1,0 +1,19 @@
+Checks run on 531ef46, from the repo root.
+
+$ make check
+kitgen: 29 generated files and 30 files with GENERATED blocks up to date
+$ make validate
+validate: 46 skills in 8 plugins, 190 script commands, 0 errors, 0 warnings
+$ make versions
+versions: 0 plugin(s) changed without a version bump
+$ make claude-validate
+9 manifests: Validation passed
+$ make unit
+----------------------------------------------------------------------
+Ran 87 tests in 4.706s
+
+OK
+
+Words in unslop/SKILL.md, reflect/references/*.md and principles/references/**/*.md:
+origin/main: 11060
+531ef46:     10542
