@@ -1,13 +1,13 @@
 ---
 name: cfo-books
-description: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions). Checks find schema errors, forbidden content such as card numbers, account IDs and API keys, and rewritten ledger history. Use before committing or opening a PR against the books, to add ledger rows, to book sealed agent-ledger runs (estimate beside actual), to see how far past estimates were from actuals, to get a month's spend numbers, when a books CI check fails, or when asked to "check the books", "validate the ledger" or "summarize the month".
+description: Check, append to and summarize the CFO's private books (ledger, projects, budgets, renewals, questions). Checks find schema errors, forbidden content such as card numbers, account IDs and API keys, and rewritten ledger history. Use before committing or opening a PR against the books, to add ledger rows, to book sealed agent-ledger runs (estimate beside actual), to book GitHub Actions minutes and see whether the month's included usage will last, to see how far past estimates were from actuals, to get a month's spend numbers, when a books CI check fails, or when asked to "check the books", "validate the ledger" or "summarize the month".
 license: MIT
 metadata:
   author: lyddonb
   version: "0.1.0"
 ---
 
-# CFO books: check, append, summary, forecast, claude-code, vercel, runs, history
+# CFO books: check, append, summary, forecast, claude-code, vercel, actions, runs, history
 
 Run the checker before you commit anything to the books. The other cfo skills do this before they commit.
 
@@ -18,6 +18,7 @@ Run the checker before you commit anything to the books. The other cfo skills do
 |---|---|
 | `ledger/charges.csv` | One row per charge: `charge_date, period_start, period_end, provider, service, charge_type, billed_cost, currency, api_equivalent_cost, project, status, source, evidence` (FOCUS-style) |
 | `ledger/runs.csv` | One row per sealed agent-ledger run, written by `books.py runs`: the charter's estimate and budget beside the run's recorded spend. API-equivalent, never cash. Created on the first import |
+| `ledger/actions.csv` | One row per week, repo, workflow and runner of GitHub Actions usage, written by `books.py actions`: minutes and gross metered dollars, and whether the row draws on the plan's included usage. Gross is never cash. Created on the first import |
 | `projects.yaml` | Which project each provider resource belongs to; new ones are `state: proposed` until confirmed |
 | `budgets.yaml` | The monthly envelope and alert rules; `status: proposed` until the user confirms |
 | `renewals.yaml` | Upcoming renewals and vendor changes to watch |
@@ -56,6 +57,8 @@ The forbidden-content scan skips the `evidence` column of `ledger/charges.csv` f
 | a row field message | `charge_date` and `period_start` need `YYYY-MM-DD`; `period_end` is empty or a date on or after `period_start`; `charge_type`, `status` and `currency` take known values; `billed_cost` is empty exactly when `status` is `unknown`; `evidence` is never empty; `project` is a key in `projects.yaml` or `unassigned`. |
 | `questions.md` problem | Each question is `- **Q<n> (YYYY-MM-DD) <title>.** text`, under `## Open` or `## Answered`. Ids are unique across both sections. An answered one carries `**Answered YYYY-MM-DD:**`. An `Answer:` line under an Open question is fine; it means answered, not yet moved. |
 | `missing top-level key` or `unsupported YAML` | The YAML files use a small subset (block maps, lists, flow maps, quoted strings, `>-`). Rewrite the named line in that style. |
+| a `ledger/actions.csv` message | The header is the 12 columns under "Import GitHub Actions usage". Dates are `YYYY-MM-DD`, and one row sits inside one month and one ISO week. `visibility` is `public` or `private`, `included` is `yes` or `no`, `jobs` and `minutes` are whole numbers. `gross_usd` is a non-negative decimal, empty only for an `unpriced:` runner. `evidence` is `gh-actions:YYYY-Www:fetched-YYYY-MM-DD` and names the week of `period_start`. A period, repo, workflow and runner appear once. A booked row is never rewritten. |
+| a `budgets.yaml` `actions_included` message | `usd` is a dollar amount above 0 and under 1,000,000,000, in whole cents, like `api_equivalent_cap.usd`. |
 | a `ledger/runs.csv` message | The header is the 17 columns under "Book agent runs"; `sealed_date` is a date; `source` is a repo name; `run_id` is an agent-ledger run id; a `run` row has non-negative amounts and whole-number counts, and a source and run id appear in one `run` row only; an `adjustment` row follows its run's row, sets `actual_usd` (and optionally `actual_tokens`) and leaves the other run columns empty. |
 
 ## Append rows
@@ -64,7 +67,7 @@ The forbidden-content scan skips the `evidence` column of `ledger/charges.csv` f
 uv run --python 3.12 <skill dir>/scripts/books.py append BOOKS_DIR ROWS_CSV
 ```
 
-`ROWS_CSV` has a header with any of the 13 ledger columns in any order, and at least `evidence`. With `--book runs` it takes `ledger/runs.csv`'s columns instead and appends there, for an `adjustment` row (see "Book agent runs"). A column you leave out stays empty; nothing is filled in for you. An unknown column is an error (exit 2).
+`ROWS_CSV` has a header with any of the 13 ledger columns in any order, and at least `evidence`. With `--book runs` it takes `ledger/runs.csv`'s columns instead and appends there, for an `adjustment` row (see "Book agent runs"). With `--book actions` it takes `ledger/actions.csv`'s columns, and a row repeats an earlier one when its `period_start`, `repo`, `workflow` and `runner` match (a week's rows share one `evidence`). A column you leave out stays empty; nothing is filled in for you. An unknown column is an error (exit 2).
 
 A row whose `evidence` is already in the ledger, or repeats an earlier row in `ROWS_CSV`, is skipped. Before writing, the whole check runs on the ledger as it would be after the append. If the books already had a problem, or the new rows add one, it prints the problems and `refused, ledger unchanged` (exit 1) and the file is byte-identical. Otherwise it writes atomically and prints `added N, skipped M (evidence already in the ledger)`. With nothing to add it does not touch the file.
 
@@ -74,7 +77,7 @@ A row whose `evidence` is already in the ledger, or repeats an earlier row in `R
 uv run --python 3.12 <skill dir>/scripts/books.py summary BOOKS_DIR --month YYYY-MM [--as-of YYYY-MM-DD] [--json]
 ```
 
-It runs the checks first and prints the problems (exit 1) instead of numbers if the books are not clean. `--as-of` defaults to today and sets the renewals window, so briefs and tests are repeatable. Text output has sections in this order: Cash, Envelope, Monthly equivalent, Renewals, Unknown amounts, API-equivalent, Agent runs.
+It runs the checks first and prints the problems (exit 1) instead of numbers if the books are not clean. `--as-of` defaults to today and sets the renewals window, so briefs and tests are repeatable. Text output has sections in this order: Cash, Envelope, Monthly equivalent, Renewals, Unknown amounts, API-equivalent, Agent runs, GitHub Actions.
 
 Rules behind the numbers:
 - **Cash** is the `verified` rows with a `charge_date` in the month, adjustments included. `usage-equivalent` rows never count. A yearly charge is cash in its month only.
@@ -84,6 +87,7 @@ Rules behind the numbers:
 - **Unknown** lists every `unknown` row in the whole ledger, with its line number, until it is resolved.
 - **API-equivalent** sums `api_equivalent_cost` for the month and is never added to cash. `claude_code_latest_week` is the newest week of `claude-code` rows anywhere in the ledger, so a brief can say how old the Claude Code numbers are.
 - **Runs** lists the `ledger/runs.csv` runs whose `sealed_date` is in the month, each actual with every adjustment for that run applied. `actual_total` adds their actuals; `compared` adds estimate and actual over only the runs that have both. Runs are never added to cash or to API-equivalent: the weekly Claude Code rows already price the same sessions.
+- **Actions** reports the `ledger/actions.csv` rows whose period starts in the month. Gross is what GitHub meters at list rates, never cash and never added to it. `included.used` adds only the rows that draw on the plan's included usage: hosted runners in private repos. Public repos and self-hosted runners stay out of the share. `included` needs `actions_included: {usd, basis}` in `budgets.yaml`. The daily rate is `used` over `covered_days`, the days the month's rows cover, and `projected` is `used` plus that rate for each day left after `through`. `runs_out_on` is `through` plus the whole days the rate needs to spend what is left, or `null` when that day falls after the month ends. `partial_month` is true when the rows do not run unbroken from the 1st to `through`, so a projection from a gap is read with care. `null` when the book has no rows.
 
 `--json` money values are strings with two decimals (exact, no floats). Other skills read these keys:
 
@@ -99,6 +103,12 @@ api_equivalent: total, by_project{}, claude_code_latest_week   (e.g. "2026-W43",
 runs: count, actual_total, compared{runs, estimate, actual},
       rows[{source, run_id, sealed_date, tier, estimate_usd, actual_usd, estimate_tokens, actual_tokens,
             spend_entries, estimated_entries, adjustments, line}]   (missing figures are null)
+actions: latest_week, through, covered_days, partial_month,
+         minutes{total, included, public, self_hosted}, gross{total, included}, unpriced_minutes,
+         included{usd, used, pct, projected, projected_pct, used_up, on_course_to_run_out, runs_out_on},
+         by_repo[{repo, visibility, minutes, gross}], by_workflow[{repo, workflow, runner, minutes, gross}]
+         (the whole key is null with no rows; `included` is null with no actions_included or no rows in the month;
+         latest_week and through are text like "2026-W51" and a date; by_workflow gross is null for an unpriced runner)
 ```
 
 ## Forecast from drivers
@@ -164,6 +174,37 @@ Run `--dry-run` first. Standard library only; Python 3.10 or later, through uv.
 - One row per project whose week rounds to $0.01 or more (service "Vercel usage"). If none does, one $0.00 row with service "usage read" and project `shared`, so the books show the week was read. A project whose week is not zero but rounds to under $0.01 is listed in the report (`below_one_cent`, with its exact cost), not booked. A week total of -$0.01 or less (a credit) is booked as `usage` with a negative `billed_cost`; the books check allows it.
 - Rows are `usage`, `verified`, source `vercel-focus`, evidence `vercel-focus:2026-W44:project`. They go through the same path as `append`, so the full check runs first. A week that already has any `vercel-focus` row is skipped whole: a rerun adds nothing, and a late change never splits a recorded week. To correct one, add `adjustment` rows.
 - Only dates, service, project key, cost and currency are kept. Team, project and account ids are never written or printed. Non-USD input is an error naming the line.
+
+## Import GitHub Actions usage
+
+GitHub's billing usage API answers 404 to the weekly job's access, and a run's timing endpoint reports zero billable time. So the source is the per-job timing of every run, read with the `gh` CLI. Two commands: one reads, one books.
+
+```sh
+uv run --python 3.12 <skill dir>/scripts/books.py actions-fetch --since MONDAY --out FILE [--until MONDAY] [--owner LOGIN] [--gh PATH]
+uv run --python 3.12 <skill dir>/scripts/books.py actions BOOKS_DIR FILE [--through YYYY-MM-DD] [--dry-run] [--json]
+```
+
+Run `--dry-run` first. Standard library only; Python 3.10 or later, through uv.
+
+`actions-fetch` reads no books and needs a `gh` that is logged in. It probes `users/OWNER/settings/billing/usage` and records only whether that worked (`ok` or its HTTP status). It then lists the repos `user/repos?affiliation=owner` returns and, for each, the runs created from seven days before `--since` to the day before `--until`, and every job of every attempt of each run. `--since` and `--until` are Mondays, and `--until` is the Monday of the current UTC week by default. The output is JSONL (a `fetch` line, then `repo`, `run` and `job` lines, then an `end` line with the counts), written whole to a temp file and renamed, so a failure leaves no file. Any `gh` call that fails fails the fetch (exit 2), because a repo that answers 404 cannot be told from a repo with Actions off. Pages are read 100 at a time. A runs search stops at 1,000 results: a repo that reports 1,000 or more is read one day at a time, and a single day of 1,000 fails the fetch. A run last updated before `--since` is not opened. The seven-day lead catches reruns of older runs; a rerun of a run more than seven days old is missed.
+
+`actions` runs the books checks first, then validates the file. A file with no `fetch` line first or no `end` line last, or whose run, repo or end counts do not match its lines, exits 2 and books nothing. It writes only closed weeks and sorts each into one of three states:
+- Recorded: the book already holds a `gh-actions:` row for the week. The week is skipped whole, so a rerun adds nothing and a late job never splits a week. This is tested first.
+- Incomplete: a runner took a job in the week and the job's status is not `completed`. The week is not written and the command exits 1 after writing the others, so the weekly run notices and refetches.
+- Closed and complete: written. Closed means `--through` (today in UTC by default) is the next Monday or later. Days are UTC days, so no extra day is needed.
+
+A booked row is never changed, and the book has no adjustment row. `books.py append BOOKS_DIR ROWS_CSV --book actions` adds a row a recorded week is missing, such as a late rerun; a row whose period, repo, workflow and runner are already booked is skipped.
+
+Rules behind the numbers:
+- A job counts `ceil(seconds / 60)` whole minutes, as GitHub rounds. It counts 0 when it was skipped, has no start or end time, or no runner was assigned. It belongs to the UTC date of its start. Every attempt counts.
+- Weeks are ISO weeks. A week that crosses the 1st is two segments, one per month, and each gets rows. A segment with no minutes gets one `usage read` row (repo `-`, public, 0 minutes), so the week reads as recorded.
+- One row per segment, repo, workflow and runner. `workflow` is the run's workflow path. `runner` is a rate SKU when the job's labels name exactly one SKU in `scripts/actions-rates.json`; `self-hosted:<other labels>` when `self-hosted` is a label; otherwise `unpriced:<labels>`. A label is never guessed: an unpriced runner has minutes and an empty `gross_usd`, and the report lists it. Add the label to `actions-rates.json` to price it.
+- `gross_usd` is minutes times the SKU rate as an exact decimal, never rounded per row (0 for self-hosted). It is what GitHub would meter at list rates. For a public repo that is not a charge: standard hosted runners are free there, so those rows are `included` `no` and are covered at 100%. `included` is `yes` only for hosted runners in private repos, the usage that draws on the plan's included amount. Self-hosted runners are free and use none.
+- `actions-rates.json` carries `source` and `as_of`. Refresh the rates from the source when GitHub changes them. The report states the date.
+- Rows are `source` `gh-actions-jobs`, evidence `gh-actions:2026-W51:fetched-2026-12-21`. They go through the same path as `append`, so the full check runs first. No run or job id is written to the book, and the fetch file that holds them stays outside it.
+- The report names the source line (`per-job timing (billing usage API: HTTP 404)`, from the fetch's first line), the weeks covered, recorded and incomplete, the jobs counted, unpriced runners with their minutes, and the rows added and skipped. `--dry-run` also prints the rows.
+
+Put the plan's included amount in `budgets.yaml` as `actions_included: {usd: 3, basis: "..."}` to get the share and the run-out date in `summary`.
 
 ## Check a brief
 

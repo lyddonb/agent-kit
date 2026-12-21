@@ -1,0 +1,30 @@
+{
+  "as_of": "2026-12-20",
+  "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing",
+  "rates": {
+    "actions_linux_slim": "0.002",
+    "actions_linux": "0.006",
+    "actions_linux_arm": "0.005",
+    "actions_windows": "0.010",
+    "actions_windows_arm": "0.010",
+    "actions_macos": "0.062"
+  },
+  "labels": {
+    "ubuntu-latest": "actions_linux",
+    "ubuntu-24.04": "actions_linux",
+    "ubuntu-22.04": "actions_linux",
+    "ubuntu-slim": "actions_linux_slim",
+    "ubuntu-24.04-arm": "actions_linux_arm",
+    "ubuntu-22.04-arm": "actions_linux_arm",
+    "windows-latest": "actions_windows",
+    "windows-2025": "actions_windows",
+    "windows-2022": "actions_windows",
+    "windows-11-arm": "actions_windows_arm",
+    "macos-latest": "actions_macos",
+    "macos-26": "actions_macos",
+    "macos-15": "actions_macos",
+    "macos-14": "actions_macos",
+    "macos-13": "actions_macos",
+    "macos-15-intel": "actions_macos"
+  }
+}

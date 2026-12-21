@@ -3,6 +3,17 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.78.2 (2026-12-20)
+
+- beau-help lists cfo 0.11.0, whose books record GitHub Actions minutes.
+
+## cfo 0.11.0 (2026-12-20)
+
+- The books can record GitHub Actions usage. `books.py actions-fetch` reads every job of your repos with the `gh` CLI, and `books.py actions` books closed weeks into a new `ledger/actions.csv`: minutes and gross metered dollars by repo, workflow and runner.
+- `summary` gains an `actions` section: the share of the plan's included usage used so far in the month, a projection to month end, and whether the month is on course to run out before the reset. Set the included amount as `actions_included` in `budgets.yaml`. Public repos and self-hosted runners are counted in minutes and kept out of the share.
+- `check` validates the new book and holds it append-only, like the other ledgers.
+- Try: `Run `books.py actions-fetch --since <a Monday> --out /tmp/actions.jsonl`, then `books.py actions BOOKS_DIR /tmp/actions.jsonl --dry-run`.`
+
 ## bstack 0.78.1 (2026-12-20)
 
 - `unslop` and `reflect`'s three reviewer prompts and synthesizer are shorter, taking upstream pstack's distilled wording. Each edit was compared by hand with upstream's diff; no eval ran. unslop's rule numbers are unchanged.
