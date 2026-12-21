@@ -25,8 +25,14 @@ skills ported at 11713c6 and, since R14, in `unslop`, `reflect`'s reference prom
 principles and the benchmark checklist. Left alone: `reflect`'s `SKILL.md`, which was rewritten
 tool-neutral here, so upstream's hunks have no text to land on, and
 redesign-from-first-principles, whose upstream change moved words without cutting any.
-test-behavior-not-implementation already had upstream's later rewrite. 00b14f1 also touched `how`,
-`figure-it-out`, poteto-mode's `SKILL.md` and its opening-a-pr playbook; those are not reviewed yet.
+test-behavior-not-implementation already had upstream's later rewrite.
+
+00b14f1 also touched `how`, `figure-it-out`, poteto-mode's `SKILL.md` and its opening-a-pr
+playbook. Reviewed 2026-12-20 and skipped: all four were rewritten here, and none of the
+sentences upstream cut or reworded is in our text. `how` already has the collapsed step list
+upstream moved to. One idea is left for R25, because it changes beau-mode's always-on text and
+needs that item's eval: upstream dropped the skill id after each principle and the file path
+after each playbook, and gave a naming rule instead. With this, all of 00b14f1 is reviewed.
 
 Last reviewed through `246bc50` (2026-11-10). Adopted: interrogate's run-proven adversaries, the
 rewritten test-behavior, fix-root-causes, attack-the-premise and make-operations-idempotent
