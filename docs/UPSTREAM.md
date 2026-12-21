@@ -20,8 +20,13 @@ improvements on purpose instead of drifting apart silently.
 
 Not ported yet (see [ROADMAP.md](../ROADMAP.md)): `automate-me`, `blast-radius`, `tdd`, `ketchup`,
 and the babysit, shipping, orchestrate, autopilot, hillclimb, forensics, visual-parity and
-worktree-cleanup playbooks. Upstream's prompt distillation (00b14f1) is adopted only in the
-skills ported at 11713c6; the files still marked `@ ccb5507` predate it.
+worktree-cleanup playbooks. Upstream's prompt distillation (00b14f1) is adopted in the
+skills ported at 11713c6 and, since R14, in `unslop`, `reflect`'s reference prompts, eight
+principles and the benchmark checklist. Left alone: `reflect`'s `SKILL.md`, which was rewritten
+tool-neutral here, so upstream's hunks have no text to land on, and
+redesign-from-first-principles, whose upstream change moved words without cutting any.
+test-behavior-not-implementation already had upstream's later rewrite. 00b14f1 also touched `how`,
+`figure-it-out`, poteto-mode's `SKILL.md` and its opening-a-pr playbook; those are not reviewed yet.
 
 Last reviewed through `246bc50` (2026-11-10). Adopted: interrogate's run-proven adversaries, the
 rewritten test-behavior, fix-root-causes, attack-the-premise and make-operations-idempotent
@@ -90,15 +95,15 @@ only what is still unreviewed.
 | `plugins/bstack/skills/no-comments/SKILL.md` | `pstack no-comments @ 2f87c85` |
 | `plugins/bstack/skills/recall/SKILL.md` | `pstack recall @ 11713c6` |
 | `plugins/bstack/skills/reflect/SKILL.md` | `pstack reflect @ ccb5507, plugin-cache rule from 246bc50` |
-| `plugins/bstack/skills/reflect/references/divergent-reviewer.md` | `pstack/skills/reflect/references/divergent-reviewer.md @ ccb5507` |
-| `plugins/bstack/skills/reflect/references/judgment-reviewer.md` | `pstack/skills/reflect/references/judgment-reviewer.md @ ccb5507` |
-| `plugins/bstack/skills/reflect/references/synthesizer.md` | `pstack/skills/reflect/references/synthesizer.md @ ccb5507` |
-| `plugins/bstack/skills/reflect/references/tooling-reviewer.md` | `pstack/skills/reflect/references/tooling-reviewer.md @ ccb5507` |
+| `plugins/bstack/skills/reflect/references/divergent-reviewer.md` | `pstack/skills/reflect/references/divergent-reviewer.md @ 00b14f1` |
+| `plugins/bstack/skills/reflect/references/judgment-reviewer.md` | `pstack/skills/reflect/references/judgment-reviewer.md @ 00b14f1` |
+| `plugins/bstack/skills/reflect/references/synthesizer.md` | `pstack/skills/reflect/references/synthesizer.md @ 00b14f1` |
+| `plugins/bstack/skills/reflect/references/tooling-reviewer.md` | `pstack/skills/reflect/references/tooling-reviewer.md @ 00b14f1` |
 | `plugins/bstack/skills/show-me-your-work/SKILL.md` | `pstack show-me-your-work @ ccb5507` |
 | `plugins/bstack/skills/swarm/SKILL.md` | `pstack swarm @ 11713c6` |
 | `plugins/bstack/skills/teach/SKILL.md` | `pstack teach @ 11713c6` |
 | `plugins/bstack/skills/technical-writing/SKILL.md` | `pstack technical-writing @ 11713c6` |
-| `plugins/bstack/skills/unslop/SKILL.md` | `pstack unslop @ ccb5507` |
+| `plugins/bstack/skills/unslop/SKILL.md` | `pstack unslop @ 00b14f1` |
 | `plugins/bstack/skills/why/SKILL.md` | `pstack why @ 11713c6` |
 | `plugins/essentials/skills/grilling/SKILL.md` | `mattpocock/skills skills/productivity/grilling/SKILL.md @ 95249b0` |
 | `plugins/essentials/skills/sharpen/SKILL.md` | `pstack sharpen @ 246bc50` |
@@ -106,9 +111,9 @@ only what is still unreviewed.
 | `plugins/principles/skills/principles/SKILL.md` | `pstack @ ccb5507` |
 | `plugins/principles/skills/principles/references/attack-the-premise.md` | `pstack/skills/principle-attack-the-premise @ 246bc50` |
 | `plugins/principles/skills/principles/references/boundary-discipline.md` | `pstack/skills/principle-boundary-discipline @ ccb5507` |
-| `plugins/principles/skills/principles/references/build-the-lever.md` | `pstack/skills/principle-build-the-lever @ ccb5507` |
-| `plugins/principles/skills/principles/references/checklists/benchmark.md` | `pstack/skills/benchmark-checklist @ ccb5507` |
-| `plugins/principles/skills/principles/references/encode-lessons-in-structure.md` | `pstack/skills/principle-encode-lessons-in-structure @ ccb5507` |
+| `plugins/principles/skills/principles/references/build-the-lever.md` | `pstack/skills/principle-build-the-lever @ 00b14f1` |
+| `plugins/principles/skills/principles/references/checklists/benchmark.md` | `pstack/skills/benchmark-checklist @ 00b14f1` |
+| `plugins/principles/skills/principles/references/encode-lessons-in-structure.md` | `pstack/skills/principle-encode-lessons-in-structure @ 00b14f1` |
 | `plugins/principles/skills/principles/references/exhaust-the-design-space.md` | `pstack/skills/principle-exhaust-the-design-space @ ccb5507` |
 | `plugins/principles/skills/principles/references/experience-first.md` | `pstack/skills/principle-experience-first @ ccb5507` |
 | `plugins/principles/skills/principles/references/explain-the-number.md` | `pstack/skills/principle-explain-the-number @ 246bc50` |
@@ -118,16 +123,16 @@ only what is still unreviewed.
 | `plugins/principles/skills/principles/references/laziness-protocol.md` | `pstack/skills/principle-laziness-protocol @ ccb5507` |
 | `plugins/principles/skills/principles/references/make-operations-idempotent.md` | `pstack/skills/principle-make-operations-idempotent @ 246bc50` |
 | `plugins/principles/skills/principles/references/migrate-callers-then-delete-legacy-apis.md` | `pstack/skills/principle-migrate-callers-then-delete-legacy-apis @ ccb5507` |
-| `plugins/principles/skills/principles/references/minimize-reader-load.md` | `pstack/skills/principle-minimize-reader-load @ ccb5507` |
-| `plugins/principles/skills/principles/references/model-the-domain.md` | `pstack/skills/principle-model-the-domain @ ccb5507` |
-| `plugins/principles/skills/principles/references/never-block-on-the-human.md` | `pstack/skills/principle-never-block-on-the-human @ ccb5507` |
+| `plugins/principles/skills/principles/references/minimize-reader-load.md` | `pstack/skills/principle-minimize-reader-load @ 00b14f1` |
+| `plugins/principles/skills/principles/references/model-the-domain.md` | `pstack/skills/principle-model-the-domain @ 00b14f1` |
+| `plugins/principles/skills/principles/references/never-block-on-the-human.md` | `pstack/skills/principle-never-block-on-the-human @ 00b14f1` |
 | `plugins/principles/skills/principles/references/outcome-oriented-execution.md` | `pstack/skills/principle-outcome-oriented-execution @ ccb5507` |
 | `plugins/principles/skills/principles/references/prove-it-works.md` | `pstack/skills/principle-prove-it-works @ ccb5507` |
 | `plugins/principles/skills/principles/references/redesign-from-first-principles.md` | `pstack/skills/principle-redesign-from-first-principles @ ccb5507` |
 | `plugins/principles/skills/principles/references/separate-before-serializing-shared-state.md` | `pstack/skills/principle-separate-before-serializing-shared-state @ ccb5507` |
 | `plugins/principles/skills/principles/references/sequence-verifiable-units.md` | `pstack/skills/principle-sequence-verifiable-units @ ccb5507` |
-| `plugins/principles/skills/principles/references/subtract-before-you-add.md` | `pstack/skills/principle-subtract-before-you-add @ ccb5507` |
+| `plugins/principles/skills/principles/references/subtract-before-you-add.md` | `pstack/skills/principle-subtract-before-you-add @ 00b14f1` |
 | `plugins/principles/skills/principles/references/test-behavior-not-implementation.md` | `pstack/skills/principle-test-behavior-not-implementation @ 246bc50` |
-| `plugins/principles/skills/principles/references/type-system-discipline.md` | `pstack/skills/principle-type-system-discipline @ ccb5507` |
+| `plugins/principles/skills/principles/references/type-system-discipline.md` | `pstack/skills/principle-type-system-discipline @ 00b14f1` |
 | `plugins/video/skills/explainer-video/SKILL.md` | `h14h/explainers .agents/skills/promo/SKILL.md @ 314eb13` |
 <!-- END GENERATED: upstream-files -->
