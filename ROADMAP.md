@@ -839,6 +839,7 @@ anything changes. Full analysis: the Agent Kit project's `plans/context-clutter.
 | The first audit's cuts in this repo: wrong facts, six checks that replace prose, then the ablation | R64 to R72 | One charter run (Beau approved 2026-12-03); units land as separate PRs |
 | The curator learns from PR trails, not docs | A line here until lyddonb/curator is in the workspace | curator's roadmap (knowledge factory K2) |
 | Rejections and flags name what misled the agent | R23 (edited in place) | agent-ledger's `rejection` type |
+| An ablation scores only replicates that used the text under test, and reports where same-condition replicates disagree | R76, R77 | Feeds R13 and R25; agent-ledger's `harness_lab` could report split assertions the same way (not committed) |
 
 Both evals need a judge model. Beau allowed one for these two only (H17, 2026-11-26):
 `cli:cursor-agent:gpt-5.6-sol-high`, run through R11.
@@ -992,6 +993,58 @@ proof, and fell outside the noise band on scope and reply, so nothing is cut. Th
 prompt is cached. The full arm skipped its playbook in 6 of 16 runs, and no run in either arm
 opened a principle file. The report, rubric, verdicts and harness are in
 `.changes/2026-11-26-beau-mode-ablation/`, and R13 can reuse its tasks.
+
+## P2
+
+Both items come from reading Google Research's Harness² (`google-research/harness2`,
+[arXiv 2610.14224](https://arxiv.org/abs/2610.14224), read 2026-12-20). It edits a harness from
+contrasts between runs of one task and never shows a score to the editor. The kit does not take
+that loop: it reruns every task several times, and its keep-or-drop signal is weaker than probes
+and a pre-registered rule. Two of its rules fit the ablation the kit already has.
+
+### R76. An ablation scores only replicates that used the text under test
+**What:** The pre-registration names, per condition, the files or skills that condition exists to
+test. A replicate that never opened or invoked any of them is void: it is rerun, or left out and
+counted, and it never enters a median. `context_audit.py decide` refuses a condition whose scored
+replicates fall below `min_replicates` after voids, and prints how many it voided and why. A
+judge or probe run that fails gives no score for that replicate. It is never a zero.
+**Why:** R72's `decide` said drop the full stack, and no replicate of that condition had invoked
+beau-mode or any skill, so the verdict measured the always-loaded text alone. That came out only when the transcripts were read after scoring, and Beau overrode the
+verdict by hand. The leak audit already records which
+loaded files each replicate opened and voids a replicate that opened too much. Nothing voids one
+that opened too little. Harness² applies the same rule when it merges edits: an edit whose skill
+never loaded changed nothing, whatever its text says.
+**Where:** `plugins/bstack/skills/context-audit/scripts/context_audit.py`, its tests, and
+`references/ablation.md`.
+**Depends on:** R62.
+**Playbook:** Feature.
+**Done when:** a test replays R72's shape (a condition whose replicates never open the text under
+test) and `decide` refuses with a message that names the condition and the unopened files; a
+replicate with a failed judge is absent from the median, not scored 0.
+**Why not done:** found 2026-12-20.
+**Prioritize when:** before the next ablation runs: R13's comparison, an R25 cut, or a context
+audit that reaches its ablation step.
+
+### R77. An ablation reports where same-condition replicates disagree
+**What:** The scores file keeps one row per replicate per item (each probe, each rubric item)
+beside the total. A `spread` command lists, per condition, the items on which that condition's
+replicates disagree, and the widest total gap inside one condition beside each compared pair's
+gap. An item that splits inside one condition is something the loaded text leaves to chance. It
+goes to **correct** as a candidate check, or becomes one line of text when no check can make the
+call. Probe items need no judge.
+**Why:** three replicates per condition are already paid for, and only their median is used.
+R43 ran one arm twice to get a noise band; every condition's own replicates give that band at no
+extra cost. Harness² ranks "the runs disagreed" as the cheapest thing to fix: the agent can
+already do it and needs telling.
+**Where:** `plugins/bstack/skills/context-audit/scripts/context_audit.py`, its tests, and
+`references/ablation.md`.
+**Depends on:** R62. R76 first, so a void replicate is not read as disagreement.
+**Playbook:** Feature.
+**Done when:** `spread` on a fixture with one split probe names that probe and its condition, and
+`decide` prints each pair's gap beside the within-condition gap.
+**Why not done:** found 2026-12-20.
+**Prioritize when:** R76 is done and an ablation is about to run. The same report on
+agent-ledger's `harness_lab` (which assertion split across a case's runs) is that repo's call.
 
 # Knowledge factory
 
