@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "goal": "Review what upstream pstack commit 00b14f1 changed in how, figure-it-out, beau-mode's SKILL.md and its opening-a-pr playbook, the four files R14 did not name, before agentfiles' lock moves past that commit.",
+  "changed": [
+    "docs/UPSTREAM.md records the decision: all four are skipped, because they were rewritten here and upstream's cuts have no text to land on.",
+    "It names the one idea left over, dropping the ids and paths from beau-mode's principle and playbook indexes, and sends it to R25, whose eval a change to beau-mode's always-on text needs."
+  ],
+  "claims": [
+    {
+      "claim": "None of the sentences 00b14f1 dropped or reworded in the four upstream files is verbatim in our version of that file.",
+      "verdict": "VERIFIED",
+      "check": "a script that splits the removed lines of upstream's diff into sentences and searches our file for each one upstream did not keep",
+      "commit": "e62170b",
+      "record": ".changes/2026-12-20-upstream-00b14f1-review/proof.txt",
+      "remaining": "Exact matches only. A sentence we had already reworded would not match; the four diffs were also read by hand, and no such case was seen."
+    }
+  ],
+  "next": [
+    {
+      "item": "Move agentfiles' lock for pstack to the reviewed upstream commit.",
+      "source": "agentfiles HUMAN_TASKS H11",
+      "why_now": "R14 merged and this review covers the rest of 00b14f1, so nothing in that commit is undecided.",
+      "impact": "`agentfiles update pstack --diff` then shows only changes nobody has reviewed."
+    },
+    {
+      "item": "When R25 opens, try dropping the id after each principle and the path after each playbook in beau-mode's generated indexes.",
+      "source": "ROADMAP.md R25",
+      "why_now": "Not now: R25's trigger is its own. This is a candidate cut for it, about 1100 of beau-mode's 22000 characters.",
+      "impact": "Every beau-mode session loads a little less text, if the eval shows agents still open the right files."
+    }
+  ],
+  "release": {"none": "Docs only: a review note. Nothing a user of the kit runs has changed."}
+}

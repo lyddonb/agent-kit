@@ -1,0 +1,7 @@
+On e62170b. For each file: the sentences (over 25 characters) on lines pstack 00b14f1 removed,
+how many of them upstream dropped or reworded, and how many of those are verbatim in our file.
+
+plugins/bstack/skills/how/SKILL.md: 27 removed, 20 dropped or reworded, 0 verbatim in ours
+plugins/bstack/skills/figure-it-out/SKILL.md: 8 removed, 3 dropped or reworded, 0 verbatim in ours
+plugins/bstack/skills/beau-mode/SKILL.md: 143 removed, 47 dropped or reworded, 0 verbatim in ours
+plugins/bstack/skills/beau-mode/playbooks/opening-a-pr.md: 70 removed, 47 dropped or reworded, 0 verbatim in ours
