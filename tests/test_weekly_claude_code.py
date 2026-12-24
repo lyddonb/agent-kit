@@ -1,4 +1,5 @@
-"""End-to-end tests for weekly-claude-code.sh against a local bare repo and stub `gh` and `vercel`."""
+"""End-to-end tests for weekly-claude-code.sh against a local bare repo and stub `gh` and `vercel`.
+The repos and figures are invented."""
 import json
 import os
 import shutil
@@ -95,6 +96,44 @@ else:
     sys.exit(f"stub vercel: unexpected call {args}")
 """
 
+ACTIONS_REPO = "octo/marker-repo-777"  # invented; the tests check it reaches the book and nothing else
+
+# A fake gh for `books.py actions-fetch` (CFO_GH). STUB_ACTIONS_MODE: empty (no repos), ok (one private
+# repo with one 90-second job on the Friday of the newest week asked for), running (that job has not
+# completed) or fail (the runs call fails). A run's id is its day, so the jobs call can date its job.
+STUB_GH_ACTIONS = r"""#!/usr/bin/env python3
+import datetime, json, os, re, sys
+endpoint = sys.argv[2]
+mode = os.environ.get("STUB_ACTIONS_MODE", "empty")
+repo = "octo/marker-repo-777"
+with open(os.environ["STUB_ACTIONS_CALLS"], "a") as f:
+    f.write(endpoint + "\n")
+runs = re.match(r"repos/%s/actions/runs\?created=\d{4}-\d\d-\d\d\.\.(\d{4}-\d\d-\d\d)&" % repo, endpoint)
+jobs = re.match(r"repos/%s/actions/runs/(\d{8})/jobs\?" % repo, endpoint)
+if endpoint == "user":
+    out = {"login": "octo"}
+elif endpoint == "users/octo/settings/billing/usage":
+    sys.exit("gh: Not Found (HTTP 404)")
+elif endpoint.startswith("user/repos?"):
+    out = [] if mode == "empty" else [{"full_name": repo, "private": True}]
+elif runs and mode == "fail":
+    sys.exit("gh: Server Error (HTTP 502)")
+elif runs:
+    day = datetime.date.fromisoformat(runs.group(1)) - datetime.timedelta(days=2)
+    out = {"total_count": 1, "workflow_runs": [{"id": int(day.strftime("%Y%m%d")), "path": ".github/workflows/ci.yml",
+                                                "updated_at": f"{day}T10:05:00Z", "name": "CI"}]}
+elif jobs:
+    day = datetime.datetime.strptime(jobs.group(1), "%Y%m%d").date()
+    done = mode != "running"
+    out = {"total_count": 1, "jobs": [{
+        "started_at": f"{day}T10:00:00Z", "completed_at": f"{day}T10:01:30Z" if done else None,
+        "status": "completed" if done else "in_progress", "conclusion": "success" if done else None,
+        "labels": ["ubuntu-latest"], "runner_name": "GitHub Actions 1"}]}
+else:
+    sys.exit(f"stub gh for actions: unexpected call {sys.argv[1:]}")
+print(json.dumps(out))
+"""
+
 TZ = "America/Denver"
 
 STUB_RECORDER = """#!/bin/sh
@@ -159,6 +198,9 @@ class WeeklyJob(unittest.TestCase):
         (bin_dir / "osascript").chmod(0o755)
         (bin_dir / "vercel").write_text(STUB_VERCEL.replace("/usr/bin/env python3", sys.executable))
         (bin_dir / "vercel").chmod(0o755)
+        (bin_dir / "gh-actions").write_text(STUB_GH_ACTIONS.replace("/usr/bin/env python3", sys.executable))
+        (bin_dir / "gh-actions").chmod(0o755)
+        self.actions_calls = self.tmp / "actions-calls.log"
         self.vercel_calls = self.tmp / "vercel-calls.jsonl"
         self.notes = self.tmp / "notes.txt"
         self.calls = self.tmp / "calls.jsonl"
@@ -172,6 +214,7 @@ class WeeklyJob(unittest.TestCase):
                     "CFO_CLONE_URL": str(self.tmp / "origin.git"), "CFO_LOGS": str(self.tmp / "logs"),
                     "CFO_PYTHON": sys.executable, "CFO_TZ": TZ, "STUB_NOTES": str(self.notes),
                     "STUB_VERCEL_CALLS": str(self.vercel_calls), "STUB_VERCEL_MODE": "ok",
+                    "CFO_GH": str(bin_dir / "gh-actions"), "STUB_ACTIONS_CALLS": str(self.actions_calls),
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
                     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
         seed = self.tmp / "seed"
@@ -478,6 +521,127 @@ class WeeklyJob(unittest.TestCase):
                 self.assertEqual(len(self.notes.read_text().splitlines()), 1, self.notes.read_text())
                 self.assertNotIn("FAKEID123", r.stdout + r.stderr, "the failed request's URL is redacted")
                 self.assertEqual(r.stderr.count("FAILED"), 1, r.stderr)
+
+    def actions_book(self, ref: str) -> str:
+        listed = self.git(self.tmp / "origin.git", "ls-tree", "--name-only", ref, "--", "ledger/actions.csv")
+        return self.git(self.tmp / "origin.git", "show", f"{ref}:ledger/actions.csv") if listed else ""
+
+    def actions_weeks(self, ref: str) -> list[str]:
+        return sorted({line.rsplit(",", 1)[1].split(":")[1] for line in self.actions_book(ref).splitlines()[1:]})
+
+    def actions_endpoints(self) -> list[str]:
+        return self.actions_calls.read_text().splitlines() if self.actions_calls.exists() else []
+
+    def book_actions_week_on_main(self, monday: date):
+        """Main's Actions book holds the week of `monday`, written by books.py from a fetch with no repos."""
+        scratch = self.tmp / "actions-seed"
+        shutil.copytree(BOOKS, scratch)
+        end = monday + timedelta(days=7)
+        fetch = self.tmp / "seed-fetch.jsonl"
+        fetch.write_text(json.dumps({"kind": "fetch", "owner": "octo", "since": monday.isoformat(), "until": end.isoformat(),
+                                     "fetched": end.isoformat(), "billing_usage_api": 404}) + "\n"
+                         + json.dumps({"kind": "end", "repos": 0, "runs": 0, "jobs": 0}) + "\n")
+        subprocess.run([sys.executable, str(SCRIPT.parent / "books.py"), "actions", str(scratch), str(fetch),
+                        "--through", end.isoformat()], check=True, capture_output=True)
+        self.commit_to(self.tmp / "origin.git", {"ledger/actions.csv": (scratch / "ledger/actions.csv").read_text()})
+        shutil.rmtree(scratch)
+
+    def closed_monday(self) -> date:
+        """The Monday of the newest closed week (UTC)."""
+        return self.utc_today - timedelta(days=self.utc_today.weekday() + 7)
+
+    def test_last_weeks_actions_usage_is_booked_and_repo_names_stay_in_the_book(self):
+        self.env["STUB_ACTIONS_MODE"] = "ok"
+        r = self.run_job()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        branch = f"cfo/brief-{this_sunday().isoformat()}"
+        last = week(self.closed_monday())
+        [row] = [line for line in self.actions_book(branch).splitlines() if "marker-repo-777" in line]
+        self.assertIn(f",{ACTIONS_REPO},private,.github/workflows/ci.yml,", row)
+        self.assertIn(",1,2,", row, "one job of 90 seconds is two minutes")
+        self.assertIn(f"gh-actions:{last}:fetched-", row)
+        self.assertIn(f"claude-code:{week(self.last_week)}:unassigned", self.ledger(branch), "Claude Code rows still land")
+        self.assertNotIn("gh-actions", self.ledger(branch), "Actions rows never go to the charges ledger")
+        files = self.git(self.tmp / "origin.git", "diff", "--name-only", "main", branch).split()
+        self.assertEqual(files, ["ledger/actions.csv", "ledger/charges.csv"], "one commit, the two books and nothing else")
+        self.assertIn(f"GitHub Actions usage for {last}", self.git(self.tmp / "origin.git", "log", "-1", "--format=%B", branch))
+        self.assertEqual(self.rev("main"), self.main_sha)
+        for where, text in (("stdout", r.stdout), ("stderr", r.stderr), ("gh calls", json.dumps(self.gh_calls())),
+                            ("commit messages", self.git(self.tmp / "origin.git", "log", "--all", "--format=%B"))):
+            self.assertNotIn("marker-repo-777", text, f"a repo name leaked into {where}")
+
+    def test_a_week_that_crosses_a_month_is_booked_as_two_segments(self):
+        self.env.update(STUB_ACTIONS_MODE="ok", STUB_VERCEL_MODE="logged-out", CFO_UTC_TODAY="2027-01-05")
+        r = self.run_job()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        rows = self.actions_book(f"cfo/brief-{this_sunday().isoformat()}").splitlines()[1:]
+        self.assertEqual([line.split(",")[:3] for line in rows],
+                         [["2026-12-28", "2026-12-31", "-"], ["2027-01-01", "2027-01-03", ACTIONS_REPO]],
+                         "December's part had no job and is booked as read; the job ran on January 1")
+
+    def test_actions_fetch_starts_the_week_after_the_books_latest(self):
+        newest = self.closed_monday()
+        self.book_actions_week_on_main(newest - timedelta(days=21))
+        r = self.run_job()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        branch = f"cfo/brief-{this_sunday().isoformat()}"
+        want = [week(newest - timedelta(days=7 * n)) for n in (3, 2, 1, 0)]
+        self.assertEqual(self.actions_weeks(branch), sorted(want), "the three missed weeks are caught up")
+        self.assertIn(f"Monday {newest - timedelta(days=14)} up to Monday {newest + timedelta(days=7)}", r.stdout)
+
+    def test_no_actions_fetch_when_the_book_is_through_the_last_closed_week(self):
+        self.book_actions_week_on_main(self.closed_monday())
+        r = self.run_job()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("nothing to fetch", r.stdout)
+        self.assertEqual(self.actions_endpoints(), [], "gh is not asked about a week the book holds")
+        branch = f"cfo/brief-{this_sunday().isoformat()}"
+        self.assertEqual(self.git(self.tmp / "origin.git", "diff", "--name-only", "main", branch).split(), ["ledger/charges.csv"])
+
+    def test_actions_problems_book_nothing_and_fail_after_the_other_rows(self):
+        cases = [("fail", "books.py actions-fetch exited 2"), ("running", "books.py actions exited 1")]
+        for mode, message in cases:
+            with self.subTest(mode=mode):
+                self.notes.unlink(missing_ok=True)
+                self.env["STUB_ACTIONS_MODE"] = mode
+                r = self.run_job()
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn(f"GitHub Actions: {message}", r.stderr)
+                if mode == "running":
+                    self.assertIn(f"incomplete weeks: {week(self.closed_monday())}", r.stderr)
+                else:
+                    self.assertIn("(HTTP 502)", r.stderr, "the reason survives the redaction")
+                branch = f"cfo/brief-{this_sunday().isoformat()}"
+                self.assertIn(f"claude-code:{week(self.last_week)}:unassigned", self.ledger(branch), "the other rows are pushed first")
+                self.assertIn(",vercel-focus,", self.ledger(branch))
+                self.assertEqual(self.actions_book(branch), "")
+                self.assertEqual(len(self.notes.read_text().splitlines()), 1, self.notes.read_text())
+                self.assertNotIn("marker-repo-777", r.stdout + r.stderr + self.notes.read_text(), "the failed call's repo is redacted")
+                self.assertEqual(r.stderr.count("FAILED"), 1, r.stderr)
+
+    def test_a_running_job_holds_back_the_complete_weeks_fetched_with_it(self):
+        self.book_actions_week_on_main(self.closed_monday() - timedelta(days=14))
+        before = self.actions_book("main")
+        self.env["STUB_ACTIONS_MODE"] = "running"
+        r = self.run_job()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        branch = f"cfo/brief-{this_sunday().isoformat()}"
+        self.assertEqual(self.actions_book(branch), before,
+                         "booking the complete week would move the next fetch past the incomplete one")
+
+    def test_an_actions_problem_is_reported_beside_a_vercel_problem(self):
+        self.env.update(STUB_ACTIONS_MODE="fail", STUB_VERCEL_MODE="api-fail")
+        r = self.run_job()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertRegex(r.stderr, r"FAILED: Vercel: vercel api exited 1.*; GitHub Actions: books.py actions-fetch exited 2")
+
+    def test_dry_run_shows_the_actions_rows_and_pushes_nothing(self):
+        self.env["STUB_ACTIONS_MODE"] = "ok"
+        r = self.run_job("--dry-run")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"GitHub Actions weeks: {week(self.closed_monday())} | already booked: none", r.stdout)
+        self.assertRegex(r.stdout, rf"{ACTIONS_REPO} \.github/workflows/ci\.yml \S+ 2 min 0\.\d+")
+        self.assertEqual(self.branches(), ["main"])
 
     def test_install_status_uninstall(self):
         import plistlib

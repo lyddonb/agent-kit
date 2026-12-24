@@ -3,6 +3,17 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.78.3 (2026-12-23)
+
+- beau-help lists cfo 0.12.0, whose weekly Mac job books GitHub Actions usage.
+
+## cfo 0.12.0 (2026-12-23)
+
+- The weekly Mac job (`weekly-claude-code.sh`) also books GitHub Actions usage. It reads the latest week in `ledger/actions.csv`, fetches every closed week after it with `books.py actions-fetch`, and books them with `books.py actions` in the same commit as the Claude Code and Vercel rows. A week the Mac missed is caught up on the next run.
+- A failed fetch, or a job still running in a closed week, books no Actions rows and fails the job after the other rows are pushed. The log holds counts and week names, never a repo name or a run id.
+- The job's commit may hold `ledger/charges.csv` and `ledger/actions.csv` and nothing else.
+- Try: `weekly-claude-code.sh --repo OWNER/BOOKS --dry-run`
+
 ## bstack 0.78.2 (2026-12-20)
 
 - beau-help lists cfo 0.11.0, whose books record GitHub Actions minutes.
