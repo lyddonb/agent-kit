@@ -980,7 +980,8 @@ class SummaryTest(Case):
     def test_json_keys_and_string_money(self):
         s = self.summary()
         self.assertEqual(list(s), ["month", "as_of", "currency", "cash", "envelope", "monthly_equivalent",
-                                   "renewals", "renewals_undated", "unknown", "api_equivalent", "runs"])
+                                   "renewals", "renewals_undated", "unknown", "api_equivalent", "runs", "actions"])
+        self.assertIsNone(s["actions"])
         self.assertEqual((s["month"], s["as_of"], s["currency"]), ("2026-01", "2026-01-06", "USD"))
         for value in (s["cash"]["total"], s["envelope"]["usd"], s["monthly_equivalent"]["total"],
                       s["api_equivalent"]["total"], *s["cash"]["by_provider"].values()):

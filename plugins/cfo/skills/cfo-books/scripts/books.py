@@ -8,6 +8,8 @@ Usage:
     uv run --python 3.12 books.py forecast BOOKS_DIR [--month YYYY-MM] [--as-of YYYY-MM-DD] [--runs TIER=PER_WEEK ...] [--json]
     uv run --python 3.12 books.py vercel BOOKS_DIR FOCUS_JSONL [--through YYYY-MM-DD] [--dry-run] [--json]
     uv run --python 3.12 books.py runs BOOKS_DIR REPO_DIR [--run RUN_ID] [--source NAME] [--dry-run] [--json]
+    uv run --python 3.12 books.py actions-fetch --since MONDAY --out FILE [--until MONDAY] [--owner LOGIN] [--gh PATH]
+    uv run --python 3.12 books.py actions BOOKS_DIR FETCH_JSONL [--through YYYY-MM-DD] [--dry-run] [--json]
     uv run --python 3.12 books.py history BOOKS_DIR --tier N [--roles ROLES] [--json]
 
 `check` prints one `path:line: message` line per problem (path relative to BOOKS_DIR), then
@@ -32,6 +34,7 @@ import argparse
 import csv
 import io
 import json
+import math
 import os
 import random
 import re
@@ -42,7 +45,7 @@ import tempfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from decimal import ROUND_HALF_UP, Context, Decimal, Inexact, InvalidOperation, Overflow
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Context, Decimal, Inexact, InvalidOperation, Overflow
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +61,10 @@ RUNS = "ledger/runs.csv"
 RUNS_SCHEMA = ("sealed_date", "source", "run_id", "row_type", "tier", "staffing",
                "estimate_usd", "estimate_tokens", "estimate_wall_clock", "budget_usd", "budget_tokens",
                "actual_usd", "actual_tokens", "actual_wall_s", "spend_entries", "estimated_entries", "evidence")
+ACTIONS = "ledger/actions.csv"
+ACTIONS_SCHEMA = ("period_start", "period_end", "repo", "visibility", "workflow", "runner", "jobs", "minutes",
+                  "gross_usd", "included", "source", "evidence")
+VISIBILITIES = frozenset({"public", "private"})
 RUN_TYPES = frozenset({"run", "adjustment"})
 RUN_ID = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*\Z")
 SOURCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
@@ -97,6 +104,10 @@ class Books:
     run_rows: list[Row] = field(default_factory=list)
     runs_bytes: bytes = b""
     runs_present: bool = False
+    actions_header: list[str] | None = None
+    action_rows: list[Row] = field(default_factory=list)
+    actions_bytes: bytes = b""
+    actions_present: bool = False
     texts: dict[str, str] = field(default_factory=dict)  # relative path -> text of each text file
     load_problems: list[Problem] = field(default_factory=list)
 
@@ -509,10 +520,30 @@ def _read_table(books: Books, rel: str, schema: tuple[str, ...], text: str) -> t
     return header, rows
 
 
+def _load_book(books: Books, rel: str, schema: tuple[str, ...],
+               override: bytes | None) -> tuple[list[str] | None, list[Row], bytes, bool]:
+    """(header, rows, bytes, present) of an optional book, from disk or from `override`."""
+    if override is None:
+        if not (books.dir / rel).exists():
+            return None, [], b"", False
+        text, data, problem = _read(books.dir, rel)
+    else:
+        data = override
+        text = _decode(override)
+        problem = Problem(rel, 1, "binary file; the books hold text only") if text is None else None
+        if text is not None:
+            books.texts[rel] = text
+    if problem:
+        books.load_problems.append(problem)
+        return None, [], data, True
+    header, rows = _read_table(books, rel, schema, text)
+    return header, rows, data, True
+
+
 def load(books_dir: Path, base: str | None = None, ledger_override: bytes | None = None,
-         runs_override: bytes | None = None) -> Books:
-    """Load the books. `ledger_override` and `runs_override` replace a book's bytes, so a candidate
-    can be checked in memory before anything is written."""
+         runs_override: bytes | None = None, actions_override: bytes | None = None) -> Books:
+    """Load the books. The overrides replace a book's bytes, so a candidate can be checked in
+    memory before anything is written."""
     books = Books(dir=books_dir, base=base)
     rels, problems = _text_files(books_dir)
     books.load_problems.extend(problems)
@@ -538,22 +569,9 @@ def load(books_dir: Path, base: str | None = None, ledger_override: bytes | None
     else:
         books.header, books.rows = _read_table(books, LEDGER, SCHEMA, ledger)
 
-    if runs_override is None:
-        if (books_dir / RUNS).exists():
-            runs, books.runs_bytes, problem = _read(books_dir, RUNS)
-            books.runs_present = True
-        else:
-            runs, problem = None, None
-    else:
-        books.runs_bytes, books.runs_present = runs_override, True
-        runs = _decode(runs_override)
-        problem = Problem(RUNS, 1, "binary file; the books hold text only") if runs is None else None
-        if runs is not None:
-            books.texts[RUNS] = runs
-    if problem:
-        books.load_problems.append(problem)
-    elif runs is not None:
-        books.runs_header, books.run_rows = _read_table(books, RUNS, RUNS_SCHEMA, runs)
+    books.runs_header, books.run_rows, books.runs_bytes, books.runs_present = _load_book(books, RUNS, RUNS_SCHEMA, runs_override)
+    books.actions_header, books.action_rows, books.actions_bytes, books.actions_present = _load_book(
+        books, ACTIONS, ACTIONS_SCHEMA, actions_override)
 
     for name in YAML_KEYS:
         text, _, problem = _read(books_dir, name)
@@ -591,6 +609,10 @@ def check_header(books: Books) -> Iterator[Problem]:
         yield Problem(RUNS, 1, "empty file; it needs the header " + ",".join(RUNS_SCHEMA))
     if books.runs_header is not None and tuple(books.runs_header) != RUNS_SCHEMA:
         yield Problem(RUNS, 1, "header does not match the schema: expected " + ",".join(RUNS_SCHEMA))
+    if books.actions_present and books.actions_header is None and ACTIONS in books.texts:
+        yield Problem(ACTIONS, 1, "empty file; it needs the header " + ",".join(ACTIONS_SCHEMA))
+    if books.actions_header is not None and tuple(books.actions_header) != ACTIONS_SCHEMA:
+        yield Problem(ACTIONS, 1, "header does not match the schema: expected " + ",".join(ACTIONS_SCHEMA))
 
 
 def _is_date(s: str) -> bool:
@@ -711,6 +733,66 @@ def check_runs(books: Books) -> Iterator[Problem]:
             yield bad(f"row_type '{c['row_type']}' is not one of: {', '.join(sorted(RUN_TYPES))}")
 
 
+ACTIONS_EVIDENCE = re.compile(r"gh-actions:(\d{4}-W\d{2}):fetched-(\d{4}-\d{2}-\d{2})\Z")
+SELF_HOSTED = "self-hosted:"
+UNPRICED = "unpriced:"
+
+
+def _iso_week(day: date) -> str:
+    iso = day.isocalendar()
+    return f"{iso[0]}-W{iso[1]:02d}"
+
+
+def check_actions(books: Books) -> Iterator[Problem]:
+    """ledger/actions.csv: one row per (segment, repo, workflow, runner), a segment being an ISO week
+    clipped at the month boundary."""
+    if books.actions_header is None or tuple(books.actions_header) != ACTIONS_SCHEMA:
+        return
+    seen: set[tuple[str, str, str, str]] = set()
+    for row in books.action_rows:
+        c, n = row.cells, row.line
+
+        def bad(msg: str) -> Problem:
+            return Problem(ACTIONS, n, msg)
+
+        start_ok, end_ok = _is_date(c["period_start"]), _is_date(c["period_end"])
+        if not start_ok:
+            yield bad("period_start is not a YYYY-MM-DD date")
+        if not end_ok:
+            yield bad("period_end is not a YYYY-MM-DD date")
+        if start_ok and end_ok:
+            start, end = date.fromisoformat(c["period_start"]), date.fromisoformat(c["period_end"])
+            if end < start:
+                yield bad("period_start is after period_end")
+            elif (start.year, start.month) != (end.year, end.month):
+                yield bad("the period crosses a month boundary; split it at the 1st")
+            elif _iso_week(start) != _iso_week(end):
+                yield bad("the period crosses an ISO week boundary; one row covers one week")
+        if c["visibility"] not in VISIBILITIES:
+            yield bad(f"visibility '{c['visibility']}' is not one of: {', '.join(sorted(VISIBILITIES))}")
+        if c["included"] not in ("yes", "no"):
+            yield bad(f"included '{c['included']}' is not yes or no")
+        for col in ("jobs", "minutes"):
+            if not _COUNT.match(c[col]):
+                yield bad(f"{col} is not a whole number")
+        if c["gross_usd"] == "":
+            if not c["runner"].startswith(UNPRICED):
+                yield bad("gross_usd is empty; only an unpriced runner has no dollar figure")
+        elif not (_decimal(c["gross_usd"]) and not c["gross_usd"].startswith("-")):
+            yield bad("gross_usd is not empty and not a non-negative decimal number")
+        if not c["source"].strip():
+            yield bad("source is empty")
+        evidence = ACTIONS_EVIDENCE.match(c["evidence"])
+        if not evidence or not _is_date(evidence.group(2)):
+            yield bad("evidence is not gh-actions:YYYY-Www:fetched-YYYY-MM-DD")
+        elif start_ok and evidence.group(1) != _iso_week(date.fromisoformat(c["period_start"])):
+            yield bad(f"evidence week {evidence.group(1)} is not the week of period_start")
+        key = (c["period_start"], c["repo"], c["workflow"], c["runner"])
+        if key in seen:
+            yield bad("a row for this period, repo, workflow and runner is already booked")
+        seen.add(key)
+
+
 def check_yaml(books: Books) -> Iterator[Problem]:
     for name, keys in YAML_KEYS.items():
         if name not in books.yaml:
@@ -734,19 +816,28 @@ def check_yaml(books: Books) -> Iterator[Problem]:
     if isinstance(doc, dict) and "api_equivalent_cap" in doc:
         for message in _cap_problems(doc["api_equivalent_cap"]):
             yield Problem("budgets.yaml", 1, f"api_equivalent_cap: {message}")
+    if isinstance(doc, dict) and "actions_included" in doc:
+        included = doc["actions_included"]
+        messages = ["must be a mapping with usd and basis"] if not isinstance(included, dict) else list(_usd_problems(included.get("usd")))
+        for message in messages:
+            yield Problem("budgets.yaml", 1, f"actions_included: {message}")
 
 
 CAP_STATUSES = ("proposed", "confirmed")
 CAP_MAX_USD = 1000000000
 
 
+def _usd_problems(value: Any) -> Iterator[str]:
+    usd = _yaml_decimal(value)
+    if usd is None or not usd.is_finite() or not 0 < usd < CAP_MAX_USD or usd != _q(usd):
+        yield f"'usd' must be a dollar amount above 0 and under {CAP_MAX_USD:,}, in whole cents, like 400"
+
+
 def _cap_problems(cap: Any) -> Iterator[str]:
     if not isinstance(cap, dict):
         yield "must be a mapping with usd, status, proposed_on and basis, like monthly_envelope"
         return
-    usd = _yaml_decimal(cap.get("usd"))
-    if usd is None or not usd.is_finite() or not 0 < usd < CAP_MAX_USD or usd != _q(usd):
-        yield f"'usd' must be a dollar amount above 0 and under {CAP_MAX_USD:,}, in whole cents, like 400"
+    yield from _usd_problems(cap.get("usd"))
     if cap.get("status") not in CAP_STATUSES:
         yield f"'status' must be {' or '.join(CAP_STATUSES)}"
     for key in ("proposed_on", "confirmed_on"):
@@ -900,7 +991,7 @@ def check_append_only(books: Books) -> Iterator[Problem]:
     if problem:
         yield problem
         return
-    for rel, data in ((LEDGER, books.ledger_bytes), (RUNS, books.runs_bytes)):
+    for rel, data in ((LEDGER, books.ledger_bytes), (RUNS, books.runs_bytes), (ACTIONS, books.actions_bytes)):
         listed = _git(books.dir, "ls-tree", "--name-only", ref, "--", rel)
         if listed.returncode != 0:
             yield Problem(rel, 1, f"cannot check against {ref}: git ls-tree failed")
@@ -1047,6 +1138,7 @@ CHECKS: tuple[tuple[str, Check], ...] = (
     ("header", check_header),
     ("rows", check_rows),
     ("runs", check_runs),
+    ("actions", check_actions),
     ("yaml", check_yaml),
     ("forbidden", check_forbidden),
     ("append-only", check_append_only),
@@ -1160,14 +1252,32 @@ def _write_atomic(path: Path, data: bytes) -> None:
         raise
 
 
+def _evidence_key(cells: dict[str, str]) -> tuple[str, ...]:
+    return (cells["evidence"].strip(),)
+
+
+def _action_key(cells: dict[str, str]) -> tuple[str, ...]:
+    return (cells["period_start"], cells["repo"], cells["workflow"], cells["runner"])
+
+
+# A book's columns, the Books fields that hold it, the keyword that overrides its bytes on load, and
+# what makes an incoming row a repeat. A week of Actions rows shares one evidence, so only the key
+# (period, repo, workflow, runner) tells them apart.
+BOOK_SHAPES: dict[str, tuple[tuple[str, ...], str, str, Callable[[dict[str, str]], tuple[str, ...]]]] = {
+    LEDGER: (SCHEMA, "rows", "ledger_override", _evidence_key),
+    RUNS: (RUNS_SCHEMA, "run_rows", "runs_override", _evidence_key),
+    ACTIONS: (ACTIONS_SCHEMA, "action_rows", "actions_override", _action_key),
+}
+
+
 def append_cells(books_dir: Path, incoming: list[dict[str, str]],
                  write: bool = True, book: str = LEDGER) -> tuple[int, list[dict[str, str]], int]:
-    """The one path that adds rows to a book (ledger/charges.csv, or ledger/runs.csv with
-    `book=RUNS`): skip evidence already there, run the full check on the books as they would be
-    after the append, then write atomically. Returns (exit code, rows added or that would be added,
-    rows skipped). Prints the problems and "refused" itself. `write=False` runs every step except
-    the write."""
-    schema = RUNS_SCHEMA if book == RUNS else SCHEMA
+    """The one path that adds rows to a book (ledger/charges.csv, or ledger/runs.csv or
+    ledger/actions.csv with `book=RUNS` or `book=ACTIONS`): skip rows already there, run the full
+    check on the books as they would be after the append, then write atomically. Returns (exit code,
+    rows added or that would be added, rows skipped). Prints the problems and "refused" itself.
+    `write=False` runs every step except the write."""
+    schema, rows_field, override_kw, key = BOOK_SHAPES[book]
     books = load(books_dir)
     before = run_checks(books)  # the books must be clean before and after
     if before:
@@ -1176,29 +1286,28 @@ def append_cells(books_dir: Path, incoming: list[dict[str, str]],
         print("refused, ledger unchanged")
         return 1, [], 0
 
-    seen = {r.cells["evidence"].strip() for r in (books.run_rows if book == RUNS else books.rows)}
+    seen = {key(r.cells) for r in getattr(books, rows_field)}
     fresh: list[dict[str, str]] = []
     skipped = 0
     for cells in incoming:
-        if cells["evidence"] in seen:
+        if key(cells) in seen:
             skipped += 1
         else:
-            seen.add(cells["evidence"])
+            seen.add(key(cells))
             fresh.append(cells)
     if not fresh:
         return 0, [], skipped
 
+    old = {LEDGER: books.ledger_bytes, RUNS: books.runs_bytes, ACTIONS: books.actions_bytes}[book]
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
-    if book == RUNS and not books.runs_bytes:
-        writer.writerow(RUNS_SCHEMA)
+    if book != LEDGER and not old:
+        writer.writerow(schema)
     for cells in fresh:
         writer.writerow([cells[k] for k in schema])
-    old = books.runs_bytes if book == RUNS else books.ledger_bytes
     candidate = old + (b"" if not old or old.endswith(b"\n") else b"\n") + buf.getvalue().encode("utf-8")
 
-    override = {"runs_override": candidate} if book == RUNS else {"ledger_override": candidate}
-    problems = run_checks(load(books_dir, **override))
+    problems = run_checks(load(books_dir, **{override_kw: candidate}))
     if problems:
         for p in problems:
             print(p)
@@ -1214,15 +1323,17 @@ def cmd_append(args: argparse.Namespace) -> int:
     if not books_dir.is_dir():
         print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
         return 2
-    book = RUNS if args.book == "runs" else LEDGER
+    book = {"charges": LEDGER, "runs": RUNS, "actions": ACTIONS}[args.book]
     try:
-        incoming = _read_new_rows(Path(args.rows_csv), RUNS_SCHEMA if book == RUNS else SCHEMA)
+        incoming = _read_new_rows(Path(args.rows_csv), BOOK_SHAPES[book][0])
     except UsageError as e:
         print(f"books.py: {e}", file=sys.stderr)
         return 2
     code, fresh, skipped = append_cells(books_dir, incoming, book=book)
     if code == 0:
-        print(f"added {len(fresh)}, skipped {skipped} (evidence already in {'ledger/runs.csv' if book == RUNS else 'the ledger'})")
+        already = {LEDGER: "evidence already in the ledger", RUNS: "evidence already in ledger/runs.csv",
+                   ACTIONS: "row already in ledger/actions.csv"}[book]
+        print(f"added {len(fresh)}, skipped {skipped} ({already})")
     return code
 
 
@@ -1390,6 +1501,7 @@ def summarize(books: Books, month: str, as_of: date) -> dict[str, Any]:
         "api_equivalent": {"total": _m(api_total), "by_project": _money_map(api_by_project),
                            "claude_code_latest_week": latest_cc_week},
         "runs": _runs_summary(books, month),
+        "actions": _actions_summary(books, month),
     }
 
 
@@ -1458,6 +1570,85 @@ def _runs_summary(books: Books, month: str) -> dict[str, Any]:
                      "estimated_entries": rec.estimated_entries, "adjustments": rec.adjustments, "line": rec.line})
     return {"count": len(rows), "actual_total": _m(actual_total),
             "compared": {"runs": compared, "estimate": _m(cmp_est), "actual": _m(cmp_act)}, "rows": rows}
+
+
+def _pct(part: Decimal, whole: Decimal) -> str:
+    return str((part / whole * 100).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def _actions_included(books: Books) -> Decimal | None:
+    budgets = books.yaml.get("budgets.yaml")
+    block = budgets.get("actions_included") if isinstance(budgets, dict) else None
+    return _yaml_decimal(block.get("usd")) if isinstance(block, dict) else None
+
+
+def _actions_summary(books: Books, month: str) -> dict[str, Any] | None:
+    """GitHub Actions for the month: minutes, gross metered dollars, and the share of the plan's included
+    usage used. Gross is what GitHub meters at list rates; included usage is spent by hosted private rows only."""
+    if not books.action_rows:
+        return None
+    first, last = _month_bounds(month)
+    latest = max(m.group(1) for r in books.action_rows if (m := ACTIONS_EVIDENCE.match(r.cells["evidence"])))
+    rows = [r.cells for r in books.action_rows if r.cells["period_start"].startswith(month)]
+    days: set[date] = set()
+    for c in rows:
+        start, end = date.fromisoformat(c["period_start"]), date.fromisoformat(c["period_end"])
+        days.update(start + timedelta(days=i) for i in range((end - start).days + 1))
+    through = max((date.fromisoformat(c["period_end"]) for c in rows), default=None)
+    covered = len(days)
+
+    def gross(c: dict[str, str]) -> Decimal:
+        return Decimal(c["gross_usd"] or 0)
+
+    def hosted(c: dict[str, str]) -> bool:
+        return not c["runner"].startswith(SELF_HOSTED)
+
+    def mins(chosen: Iterable[dict[str, str]]) -> int:
+        return sum(int(c["minutes"]) for c in chosen)
+
+    used = sum((gross(c) for c in rows if c["included"] == "yes"), Decimal(0))
+    minutes = {"total": mins(rows), "included": mins(c for c in rows if c["included"] == "yes"),
+               "public": mins(c for c in rows if hosted(c) and c["visibility"] == "public"),
+               "self_hosted": mins(c for c in rows if not hosted(c))}
+    included = None
+    usd = _actions_included(books)
+    if usd is not None and through is not None:
+        projected = used + used * (last - through).days / covered  # used / covered is the daily rate
+        used_up = used >= usd
+        runs_out = None
+        if used > 0 and not used_up:
+            day = through + timedelta(days=int(((usd - used) * covered / used).to_integral_value(rounding=ROUND_CEILING)))
+            runs_out = day.isoformat() if day <= last else None
+        included = {"usd": _m(usd), "used": _m(used), "pct": _pct(used, usd), "projected": _m(projected),
+                    "projected_pct": _pct(projected, usd), "used_up": used_up,
+                    "on_course_to_run_out": used_up or projected > usd, "runs_out_on": runs_out}
+
+    repos: dict[str, dict[str, Any]] = {}
+    workflows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for c in rows:
+        if c["repo"] == "-":
+            continue
+        repo = repos.setdefault(c["repo"], {"visibility": c["visibility"], "minutes": 0, "gross": Decimal(0)})
+        repo["minutes"] += int(c["minutes"])
+        repo["gross"] += gross(c)
+        flow = workflows.setdefault((c["repo"], c["workflow"], c["runner"]), {"minutes": 0, "gross": Decimal(0)})
+        flow["minutes"] += int(c["minutes"])
+        flow["gross"] = None if c["gross_usd"] == "" else flow["gross"] + gross(c)
+    by_repo = [{"repo": name, "visibility": v["visibility"], "minutes": v["minutes"], "gross": _m(v["gross"])}
+               for name, v in sorted(repos.items(), key=lambda kv: (-kv[1]["gross"], kv[0]))]
+    ordered = sorted(workflows.items(), key=lambda kv: (kv[1]["gross"] is None, -(kv[1]["gross"] or 0), -kv[1]["minutes"], kv[0]))
+    return {
+        "latest_week": latest, "through": None if through is None else through.isoformat(),
+        "covered_days": covered, "partial_month": through is None or covered != (through - first).days + 1,
+        "minutes": minutes,
+        "gross": {"total": _m(sum((gross(c) for c in rows if hosted(c)), Decimal(0))), "included": _m(used)},
+        "unpriced_minutes": mins(c for c in rows if c["runner"].startswith(UNPRICED)),
+        "included": included,
+        "by_repo": by_repo,
+        "by_workflow": [{"repo": r, "workflow": w, "runner": n, "minutes": v["minutes"],
+                         "gross": None if v["gross"] is None else _m(v["gross"])}
+                        for (r, w, n), v in ordered],
+    }
 
 
 HISTORY_MIN_RUNS = 5
@@ -1591,7 +1782,35 @@ def render_summary(s: dict[str, Any]) -> str:
         adj = f", {r['adjustments']} adjustment{'s' * (r['adjustments'] != 1)}" if r["adjustments"] else ""
         out.append(f"  {r['source']} {r['run_id']}: estimate {est}, actual {act}"
                    f" ({r['spend_entries']} spend entries, {r['estimated_entries']} estimated{adj})")
+    out.append("")
+    out.extend(render_actions(s["actions"], s["month"]))
     return "\n".join(out)
+
+
+def render_actions(a: dict[str, Any] | None, month: str) -> list[str]:
+    if a is None:
+        return ["GitHub Actions: no usage booked"]
+    m = a["minutes"]
+    span = "no week booked in this month" if a["through"] is None else (
+        f"through {a['through']}, {a['covered_days']} days covered" + (", partial month" if a["partial_month"] else ""))
+    out = [f"GitHub Actions for {month} (gross metered dollars, not cash): {span}",
+           f"  Minutes: {m['total']} total, {m['included']} against included usage, {m['public']} in public repos,"
+           f" {m['self_hosted']} on self-hosted runners, {a['unpriced_minutes']} unpriced",
+           f"  Gross: ${a['gross']['total']} on hosted runners, ${a['gross']['included']} against included usage"]
+    i = a["included"]
+    if i is not None:
+        out.append(f"  Included usage: ${i['used']} of ${i['usd']} ({i['pct']}%), projected ${i['projected']} ({i['projected_pct']}%) by month end")
+        out.append("  " + ("Included usage is used up" if i["used_up"] else
+                           f"On course to run out on {i['runs_out_on']}" if i["on_course_to_run_out"] else
+                           "Not on course to run out"))
+    out.append("  By repo:")
+    out.extend(f"    {r['repo']} ({r['visibility']}): {r['minutes']} min, ${r['gross']}" for r in a["by_repo"])
+    out.append("  By workflow:")
+    out.extend(f"    {w['repo']} {w['workflow']} on {w['runner']}: {w['minutes']} min, "
+               + ("unpriced" if w["gross"] is None else f"${w['gross']}") for w in a["by_workflow"][:10])
+    if len(a["by_workflow"]) > 10:
+        out.append(f"    and {len(a['by_workflow']) - 10} more in --json")
+    return out
 
 
 def _open_books(args: argparse.Namespace) -> tuple[Books, str, date] | int:
@@ -2117,12 +2336,12 @@ def render_claude_code(s: dict[str, Any]) -> str:
     return "\n".join(out)
 
 
-def _csv_block(rows: list[dict[str, str]]) -> str:
+def _csv_block(rows: list[dict[str, str]], schema: tuple[str, ...] = SCHEMA) -> str:
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     for r in rows:
-        w.writerow([r[k] for k in SCHEMA])
-    return ",".join(SCHEMA) + "\n" + buf.getvalue().rstrip("\n")
+        w.writerow([r[k] for k in schema])
+    return ",".join(schema) + "\n" + buf.getvalue().rstrip("\n")
 
 
 # ---------------------------------------------------------------------------
@@ -2389,6 +2608,442 @@ def render_vercel(s: dict[str, Any]) -> str:
     if s["dry_run"] and s["rows"]:
         out.append(_csv_block(s["rows"]))
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------
+# actions: GitHub Actions job timing -> weekly rows
+# ---------------------------------------------------------------------------
+
+ACTIONS_RATES_FILE = Path(__file__).resolve().parent / "actions-rates.json"
+ACTIONS_SOURCE = "gh-actions-jobs"
+RUNS_SEARCH_CAP = 1000  # a runs search returns at most this many results
+PAGE = 100
+RUN_LEAD_DAYS = 7  # a rerun can start a week or more after its run was created
+REPO_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*\Z")
+
+
+@dataclass(frozen=True)
+class ActionsRates:
+    as_of: str
+    rates: dict[str, Decimal]  # SKU -> USD a minute
+    labels: dict[str, str]  # runner label -> SKU
+
+
+def load_actions_rates(path: Path) -> ActionsRates:
+    try:
+        doc = json.loads(path.read_text())
+        rates = {sku: Decimal(str(rate)) for sku, rate in doc["rates"].items()}
+        labels = {str(label): str(sku) for label, sku in doc["labels"].items()}
+        if not _is_date(doc["as_of"]):
+            raise ValueError("as_of is not a YYYY-MM-DD date")
+        unknown = sorted(sku for sku in labels.values() if sku not in rates)
+        if unknown:
+            raise ValueError("labels map to SKUs with no rate: " + ", ".join(unknown))
+        return ActionsRates(doc["as_of"], rates, labels)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, InvalidOperation) as e:
+        raise UsageError(f"cannot use {path.name}: {type(e).__name__}: {e}")
+
+
+def runner_for(labels: Iterable[str], table: dict[str, str]) -> str:
+    """A rate SKU for a hosted job whose labels name exactly one; `self-hosted:<other labels>` for a
+    self-hosted job; otherwise `unpriced:<labels>`, so a label is never guessed."""
+    names = sorted(labels)
+    if "self-hosted" in (n.lower() for n in names):
+        return SELF_HOSTED + "+".join(n for n in names if n.lower() != "self-hosted")
+    skus = {table[n.lower()] for n in names if n.lower() in table}
+    return skus.pop() if len(skus) == 1 else UNPRICED + "+".join(names)
+
+
+def job_minutes(started: datetime | None, completed: datetime | None, conclusion: str | None, ran: bool) -> int:
+    """GitHub rounds each job up to a whole minute. A skipped job, one that never started or finished, and one no runner took cost none."""
+    if conclusion == "skipped" or started is None or completed is None or not ran:
+        return 0
+    micros = (completed - started) // timedelta(microseconds=1)
+    return max(0, -(-micros // 60000000))
+
+
+@dataclass(frozen=True)
+class ActionJob:
+    repo: str
+    workflow: str
+    day: date | None  # UTC date of started_at
+    minutes: int
+    running: bool  # a runner took it and it has not completed
+    labels: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ActionsFetch:
+    since: date
+    until: date
+    fetched: date
+    billing: str  # "ok", "HTTP 404", ...
+    private: dict[str, bool]
+    jobs: list[ActionJob]
+
+
+def _utc_time(value: Any, where: str, name: str) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        raise UsageError(f"{where}: {name} is not an ISO timestamp: {value!r}") from None
+    return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _fetch_date(obj: dict[str, Any], key: str, monday: bool = False) -> date:
+    value = obj.get(key)
+    if not (isinstance(value, str) and _is_date(value)):
+        raise UsageError(f"the fetch line has no {key} date like 2026-12-14")
+    day = date.fromisoformat(value)
+    if monday and day.weekday() != 0:
+        raise UsageError(f"the fetch line's {key} {value} is not a Monday")
+    return day
+
+
+def read_actions_fetch(text: str) -> ActionsFetch:
+    """Parse and validate `actions-fetch` output. A file that is cut off, or whose counts disagree, is an
+    error: a short fetch must never be booked as a quiet week."""
+    entries: list[tuple[int, dict[str, Any]]] = []
+    for n, raw in enumerate(text.splitlines(), 1):
+        if not raw.strip():
+            continue
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            raise UsageError(f"fetch line {n}: not valid JSON") from None
+        if not isinstance(obj, dict) or not isinstance(obj.get("kind"), str):
+            raise UsageError(f"fetch line {n}: expected a JSON object with a kind")
+        entries.append((n, obj))
+    if not entries or entries[0][1]["kind"] != "fetch":
+        raise UsageError("the fetch file does not start with a fetch line")
+    if entries[-1][1]["kind"] != "end":
+        raise UsageError("the fetch file has no end line; the fetch was cut off")
+    head, end = entries[0][1], entries[-1][1]
+    since, until, fetched = _fetch_date(head, "since", True), _fetch_date(head, "until", True), _fetch_date(head, "fetched")
+    if until < since:
+        raise UsageError("the fetch line's until is before its since")
+    billing = head.get("billing_usage_api")
+    if not (isinstance(billing, (int, str)) and not isinstance(billing, bool)):
+        raise UsageError("the fetch line's billing_usage_api is not a status code or a word")
+
+    private: dict[str, bool] = {}
+    declared: dict[str, int] = {}
+    seen_runs: dict[tuple[str, str], dict[str, Any]] = {}
+    counted: dict[tuple[str, str], int] = {}
+    for n, obj in entries[1:-1]:
+        kind = obj["kind"]
+        if kind == "repo":
+            if not (isinstance(obj.get("repo"), str) and isinstance(obj.get("private"), bool) and _whole(obj.get("runs"))):
+                raise UsageError(f"fetch line {n}: a repo line needs repo, private and runs")
+            if obj["repo"] in private:
+                raise UsageError(f"fetch line {n}: repo listed twice")
+            private[obj["repo"]] = obj["private"]
+            declared[obj["repo"]] = obj["runs"]
+        elif kind == "run":
+            key = (str(obj.get("repo")), str(obj.get("run")))
+            if obj.get("repo") not in private or obj.get("run") is None or not isinstance(obj.get("workflow"), str) or not _whole(obj.get("jobs")):
+                raise UsageError(f"fetch line {n}: a run line needs a listed repo, run, workflow and jobs")
+            if key in seen_runs:
+                raise UsageError(f"fetch line {n}: run listed twice")
+            seen_runs[key] = obj
+            counted[key] = 0
+        elif kind == "job":
+            key = (str(obj.get("repo")), str(obj.get("run")))
+            if key not in seen_runs:
+                raise UsageError(f"fetch line {n}: a job line names a run that has no run line")
+            counted[key] += 1
+        else:
+            raise UsageError(f"fetch line {n}: unknown kind {kind!r}")
+    for key, run in seen_runs.items():
+        if counted[key] != run["jobs"]:
+            raise UsageError(f"a run in {key[0]} has {counted[key]} job lines but its run line says {run['jobs']}; the fetch is incomplete")
+    for repo, runs in declared.items():
+        found = sum(1 for key in seen_runs if key[0] == repo)
+        if found != runs:
+            raise UsageError(f"{repo} has {found} run lines but its repo line says {runs}; the fetch is incomplete")
+    totals = {"repos": len(private), "runs": len(seen_runs), "jobs": sum(counted.values())}
+    for name, value in totals.items():
+        if end.get(name) != value:
+            raise UsageError(f"the end line says {end.get(name)!r} {name}, the file holds {value}; the fetch is incomplete")
+
+    jobs: list[ActionJob] = []
+    for n, obj in entries[1:-1]:
+        if obj["kind"] != "job":
+            continue
+        run = seen_runs[(str(obj.get("repo")), str(obj.get("run")))]
+        labels = obj.get("labels")
+        if not (isinstance(labels, list) and all(isinstance(x, str) for x in labels) and isinstance(obj.get("ran"), bool)):
+            raise UsageError(f"fetch line {n}: a job line needs labels (a list of text) and ran (true or false)")
+        started = _utc_time(obj.get("started_at"), f"fetch line {n}", "started_at")
+        completed = _utc_time(obj.get("completed_at"), f"fetch line {n}", "completed_at")
+        jobs.append(ActionJob(
+            repo=obj["repo"], workflow=run["workflow"], day=None if started is None else started.date(),
+            minutes=job_minutes(started, completed, obj.get("conclusion"), obj["ran"]),
+            running=obj["ran"] and started is not None and obj.get("status") != "completed", labels=tuple(labels)))
+    return ActionsFetch(since, until, fetched, billing if isinstance(billing, str) else f"HTTP {billing}", private, jobs)
+
+
+def _segment(day: date) -> tuple[date, date]:
+    """The part of `day`'s ISO week that lies in `day`'s month."""
+    monday = _monday(day)
+    first, last = _month_bounds(day.strftime("%Y-%m"))
+    return max(monday, first), min(monday + timedelta(days=6), last)
+
+
+def actions_weeks(fetch: ActionsFetch, recorded: set[str], through: date) -> dict[str, list[date]]:
+    """Closed weeks of the fetch, sorted into new (`weeks`), `recorded` (skipped whole, before anything else
+    is asked of them) and `incomplete` (a runner took a job that has not completed). Days are UTC days, so
+    a week is closed once `through` reaches the next Monday."""
+    out: dict[str, list[date]] = {"weeks": [], "recorded": [], "incomplete": []}
+    running = {_monday(j.day) for j in fetch.jobs if j.running and j.day is not None}
+    monday = fetch.since
+    while monday < fetch.until:
+        if monday + timedelta(days=7) <= through:
+            state = "recorded" if _week(monday) in recorded else "incomplete" if monday in running else "weeks"
+            out[state].append(monday)
+        monday += timedelta(days=7)
+    return out
+
+
+def actions_rows(fetch: ActionsFetch, mondays: list[date], rates: ActionsRates) -> tuple[list[dict[str, str]], dict[str, int], int]:
+    """The rows of those weeks, the minutes of each unpriced runner, and the jobs counted."""
+    cells: dict[tuple[date, date, str, str, str], list[int]] = {}
+    unpriced: dict[str, int] = {}
+    counted = 0
+    wanted = set(mondays)
+    for job in fetch.jobs:
+        if job.day is None or job.minutes == 0 or _monday(job.day) not in wanted:
+            continue
+        runner = runner_for(job.labels, rates.labels)
+        cell = cells.setdefault((*_segment(job.day), job.repo, job.workflow, runner), [0, 0])
+        cell[0] += 1
+        cell[1] += job.minutes
+        counted += 1
+        if runner.startswith(UNPRICED):
+            unpriced[runner] = unpriced.get(runner, 0) + job.minutes
+
+    def row(start: date, end: date, repo: str, visibility: str, workflow: str, runner: str, jobs: int, minutes: int,
+            gross: str, included: str) -> dict[str, str]:
+        return dict(zip(ACTIONS_SCHEMA, (
+            start.isoformat(), end.isoformat(), repo, visibility, workflow, runner, str(jobs), str(minutes), gross,
+            included, ACTIONS_SOURCE, f"gh-actions:{_week(_monday(start))}:fetched-{fetch.fetched.isoformat()}")))
+
+    out: list[dict[str, str]] = []
+    for monday in mondays:
+        for start, end in dict.fromkeys(_segment(monday + timedelta(days=i)) for i in range(7)):
+            mine = sorted(k for k in cells if k[:2] == (start, end))
+            for _, _, repo, workflow, runner in mine:
+                jobs, minutes = cells[(start, end, repo, workflow, runner)]
+                visibility = "private" if fetch.private[repo] else "public"
+                if runner.startswith(SELF_HOSTED):
+                    gross = "0"
+                elif runner.startswith(UNPRICED):
+                    gross = ""
+                else:
+                    gross = format(Decimal(minutes) * rates.rates[runner], "f")
+                included = "no" if runner.startswith(SELF_HOSTED) or visibility == "public" else "yes"
+                out.append(row(start, end, repo, visibility, workflow, runner, jobs, minutes, gross, included))
+            if not mine:
+                out.append(row(start, end, "-", "public", "usage read", "-", 0, 0, "0", "no"))
+    return out, unpriced, counted
+
+
+def cmd_actions(args: argparse.Namespace) -> int:
+    books_dir = Path(args.books_dir)
+    if not books_dir.is_dir():
+        print(f"books.py: not a directory: {args.books_dir}", file=sys.stderr)
+        return 2
+    if args.through is not None and not _is_date(args.through):
+        print(f"books.py: --through must look like 2026-11-09, got {args.through!r}", file=sys.stderr)
+        return 2
+    through = datetime.now(timezone.utc).date() if args.through is None else date.fromisoformat(args.through)
+    books = load(books_dir)
+    problems = run_checks(books)
+    if problems:
+        for p in problems:
+            print(p)
+        print(f"{len(problems)} problems; no GitHub Actions rows from unchecked books")
+        return 1
+    try:
+        rates = load_actions_rates(ACTIONS_RATES_FILE)
+        fetch = read_actions_fetch(Path(args.fetch_jsonl).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, UsageError) as e:
+        print(f"books.py: {e}", file=sys.stderr)
+        return 2
+
+    recorded = {m.group(1) for r in books.action_rows if (m := ACTIONS_EVIDENCE.match(r.cells["evidence"]))}
+    state = actions_weeks(fetch, recorded, through)
+    built, unpriced, counted = actions_rows(fetch, state["weeks"], rates)
+    code, fresh, skipped = append_cells(books_dir, built, write=not args.dry_run, book=ACTIONS)
+    if code != 0:
+        return code
+    recorded_rows = len(actions_rows(fetch, state["recorded"], rates)[0])
+    report = {
+        "source": f"per-job timing (billing usage API: {fetch.billing})", "rates_as_of": rates.as_of,
+        "weeks": [_week(w) for w in state["weeks"]], "recorded_weeks": [_week(w) for w in state["recorded"]],
+        "incomplete_weeks": [_week(w) for w in state["incomplete"]],
+        "jobs_counted": counted, "jobs_outside_weeks": sum(1 for j in fetch.jobs if j.minutes) - counted,
+        "unpriced_minutes": dict(sorted(unpriced.items())),
+        "dry_run": bool(args.dry_run), "rows_added": len(fresh), "rows_skipped": skipped + recorded_rows, "rows": fresh,
+    }
+    print(json.dumps(report, indent=2) if args.json else render_actions_import(report))
+    return 1 if state["incomplete"] else 0  # the weekly run must notice a job still running
+
+
+def render_actions_import(s: dict[str, Any]) -> str:
+    out = [f"GitHub Actions usage: {s['source']}, rates as of {s['rates_as_of']}",
+           "Weeks covered: " + (", ".join(s["weeks"]) if s["weeks"] else "none (no new closed week in the fetch)")]
+    if s["recorded_weeks"]:
+        out.append("Already in ledger/actions.csv, skipped: " + ", ".join(s["recorded_weeks"]))
+    if s["incomplete_weeks"]:
+        out.append("INCOMPLETE, not written (a job started and has not completed; refetch): " + ", ".join(s["incomplete_weeks"]))
+    out.append(f"Jobs counted: {s['jobs_counted']}; jobs with minutes outside those weeks: {s['jobs_outside_weeks']}")
+    if s["unpriced_minutes"]:
+        out.append("Unpriced runners (minutes counted, no dollar figure; add the label to actions-rates.json):")
+        out.extend(f"  {name}: {minutes} min" for name, minutes in s["unpriced_minutes"].items())
+    verb = "would add" if s["dry_run"] else "added"
+    out.append(f"Rows {verb}: {s['rows_added']}, skipped: {s['rows_skipped']} (week already in the book)")
+    if s["dry_run"] and s["rows"]:
+        out.append(_csv_block(s["rows"], ACTIONS_SCHEMA))
+    return "\n".join(out)
+
+
+def _gh(gh: str, endpoint: str) -> Any:
+    try:
+        done = subprocess.run([gh, "api", endpoint], capture_output=True, text=True)
+    except OSError as e:
+        raise UsageError(f"cannot run `{gh}` ({e.strerror or type(e).__name__}); install the GitHub CLI or pass --gh PATH")
+    if done.returncode != 0:
+        first = (done.stderr.strip().splitlines() or [""])[0][:200]
+        raise UsageError(f"`gh api {endpoint}` failed (exit {done.returncode}): {first}")
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        raise UsageError(f"`gh api {endpoint}` did not return JSON") from None
+
+
+def _gh_pages(gh: str, path: str, key: str | None, cap: int | None = None) -> tuple[list[Any], int | None]:
+    """Every item of a paginated endpoint, and its total_count. With `cap`, a total at or over it stops after page 1
+    and returns no items: the caller must ask for less."""
+    items: list[Any] = []
+    total: int | None = None
+    page = 1
+    while True:
+        data = _gh(gh, f"{path}{'&' if '?' in path else '?'}per_page={PAGE}&page={page}")
+        batch = data if key is None else data.get(key) if isinstance(data, dict) else None
+        if not isinstance(batch, list):
+            raise UsageError(f"`gh api {path}` did not return a list" + (f" under {key}" if key else ""))
+        if page == 1 and isinstance(data, dict) and _whole(data.get("total_count")):
+            total = data["total_count"]
+            if cap is not None and total >= cap:
+                return [], total
+        items += batch
+        if len(batch) < PAGE:
+            return items, total
+        page += 1
+
+
+def _with_ids(repo: str, runs: list[Any]) -> list[dict[str, Any]]:
+    if not all(isinstance(r, dict) and isinstance(r.get("id"), int) for r in runs):
+        raise UsageError(f"a run in {repo} has no id")
+    return runs
+
+
+def _repo_runs(gh: str, repo: str, first: date, last: date) -> list[dict[str, Any]]:
+    base = f"repos/{repo}/actions/runs"
+    items, total = _gh_pages(gh, f"{base}?created={first}..{last}", "workflow_runs", RUNS_SEARCH_CAP)
+    if total is None or total < RUNS_SEARCH_CAP:
+        return _with_ids(repo, items)
+    runs: list[dict[str, Any]] = []
+    for i in range((last - first).days + 1):
+        day = first + timedelta(days=i)
+        items, total = _gh_pages(gh, f"{base}?created={day}", "workflow_runs", RUNS_SEARCH_CAP)
+        if total is not None and total >= RUNS_SEARCH_CAP:
+            raise UsageError(f"{repo} has {total} runs created on {day}; a runs search stops at {RUNS_SEARCH_CAP}, so that day cannot be read whole")
+        runs += items
+    return _with_ids(repo, runs)
+
+
+def cmd_actions_fetch(args: argparse.Namespace) -> int:
+    gh = args.gh
+    try:
+        today = datetime.now(timezone.utc).date()
+        for flag, value in (("--since", args.since), ("--until", args.until)):
+            if value is not None and not (_is_date(value) and date.fromisoformat(value).weekday() == 0):
+                raise UsageError(f"{flag} must be a Monday like 2026-12-14, got {value!r}")
+        since = date.fromisoformat(args.since)
+        until = _monday(today) if args.until is None else date.fromisoformat(args.until)
+        if until < since:
+            raise UsageError("--until is before --since")
+        owner = args.owner
+        if owner is None:
+            user = _gh(gh, "user")
+            owner = user.get("login") if isinstance(user, dict) else None
+        if not (isinstance(owner, str) and LOGIN.match(owner)):
+            raise UsageError("cannot tell whose repos to read; pass --owner LOGIN")
+        try:
+            probe = subprocess.run([gh, "api", f"users/{owner}/settings/billing/usage"], capture_output=True, text=True)
+        except OSError as e:
+            raise UsageError(f"cannot run `{gh}` ({e.strerror or type(e).__name__}); install the GitHub CLI or pass --gh PATH")
+        status = re.search(r"\(HTTP (\d{3})\)", probe.stderr)
+        billing: int | str = "ok" if probe.returncode == 0 else int(status.group(1)) if status else "error"
+
+        repos, _ = _gh_pages(gh, "user/repos?affiliation=owner", None)
+        lines: list[dict[str, Any]] = []
+        run_count = job_count = 0
+        names = []
+        for r in repos:
+            if not (isinstance(r, dict) and isinstance(r.get("full_name"), str) and REPO_NAME.match(r["full_name"])
+                    and isinstance(r.get("private"), bool)):
+                raise UsageError("a repo in the list has no usable full_name and private")
+            names.append((r["full_name"], r["private"]))
+        names.sort()
+        for name, private in names:
+            runs = _repo_runs(gh, name, since - timedelta(days=RUN_LEAD_DAYS), until - timedelta(days=1))
+            repo_lines: list[dict[str, Any]] = []
+            kept = 0
+            for run in sorted({r["id"]: r for r in runs}.values(), key=lambda r: r["id"]):
+                updated = _utc_time(run.get("updated_at"), f"a run in {name}", "updated_at")
+                if updated is None or updated.date() < since:
+                    continue
+                jobs, _ = _gh_pages(gh, f"repos/{name}/actions/runs/{run['id']}/jobs?filter=all", "jobs")
+                workflow = run.get("path") or run.get("name")
+                if not isinstance(workflow, str):
+                    raise UsageError(f"a run in {name} has no workflow path")
+                repo_lines.append({"kind": "run", "repo": name, "run": run["id"], "workflow": workflow.split("@", 1)[0], "jobs": len(jobs)})
+                repo_lines.extend({"kind": "job", "repo": name, "run": run["id"], "started_at": j.get("started_at"),
+                                   "completed_at": j.get("completed_at"), "status": j.get("status"),
+                                   "conclusion": j.get("conclusion"), "labels": j.get("labels") or [],
+                                   "ran": bool(j.get("runner_name"))} for j in jobs)
+                kept += 1
+                job_count += len(jobs)
+            lines.append({"kind": "repo", "repo": name, "private": private, "runs": kept})
+            lines.extend(repo_lines)
+            run_count += kept
+        head = {"kind": "fetch", "owner": owner, "since": since.isoformat(), "until": until.isoformat(),
+                "fetched": today.isoformat(), "billing_usage_api": billing}
+        tail = {"kind": "end", "repos": len(names), "runs": run_count, "jobs": job_count}
+        out = Path(args.out)
+        if not out.parent.is_dir():
+            raise UsageError(f"not a directory: {out.parent}")
+        fd, tmp = tempfile.mkstemp(dir=str(out.parent), prefix=".actions-fetch-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("".join(json.dumps(line) + "\n" for line in [head, *lines, tail]))
+            os.replace(tmp, out)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            raise
+    except UsageError as e:
+        print(f"books.py: {e}", file=sys.stderr)
+        return 2
+    print(f"fetched {len(names)} repos, {run_count} runs, {job_count} jobs; billing usage API: "
+          + (f"HTTP {billing}" if isinstance(billing, int) else billing))
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -2838,8 +3493,8 @@ def main(argv: list[str] | None = None) -> int:
     append = sub.add_parser("append", help="add ledger rows that are not already there, if the result passes check")
     append.add_argument("books_dir", metavar="BOOKS_DIR")
     append.add_argument("rows_csv", metavar="ROWS_CSV")
-    append.add_argument("--book", choices=("charges", "runs"), default="charges",
-                        help="ledger/charges.csv (default) or ledger/runs.csv, for an adjustment row")
+    append.add_argument("--book", choices=("charges", "runs", "actions"), default="charges",
+                        help="ledger/charges.csv (default), ledger/runs.csv for an adjustment row, or ledger/actions.csv for a row a week's import missed")
     append.set_defaults(func=cmd_append)
     summary = sub.add_parser("summary", help="report one month: cash, envelope, run-rate, renewals, unknowns")
     summary.add_argument("books_dir", metavar="BOOKS_DIR")
@@ -2883,6 +3538,20 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--dry-run", action="store_true", help="print the report and the rows, write nothing")
     rn.add_argument("--json", action="store_true")
     rn.set_defaults(func=cmd_runs)
+    af = sub.add_parser("actions-fetch", help="read GitHub Actions jobs with the gh CLI into a JSONL file; reads no books")
+    af.add_argument("--since", required=True, metavar="MONDAY", help="the first day to count (a Monday)")
+    af.add_argument("--until", metavar="MONDAY", help="the day to stop before (a Monday); this week's Monday by default")
+    af.add_argument("--out", required=True, metavar="FILE", help="written whole or not at all")
+    af.add_argument("--owner", metavar="LOGIN", help="the account whose billing is probed; gh's own login by default")
+    af.add_argument("--gh", default="gh", metavar="PATH", help="the GitHub CLI (default: gh on PATH)")
+    af.set_defaults(func=cmd_actions_fetch)
+    ac = sub.add_parser("actions", help="turn an actions-fetch file into weekly rows of Actions minutes and gross dollars")
+    ac.add_argument("books_dir", metavar="BOOKS_DIR")
+    ac.add_argument("fetch_jsonl", metavar="FETCH_JSONL", help="output of `actions-fetch`")
+    ac.add_argument("--through", metavar="YYYY-MM-DD", help="today (UTC) by default; only weeks ending before it are written")
+    ac.add_argument("--dry-run", action="store_true", help="print the report and the rows, write nothing")
+    ac.add_argument("--json", action="store_true")
+    ac.set_defaults(func=cmd_actions)
     hs = sub.add_parser("history", help="how far past estimates were from actuals, for runs of one tier")
     hs.add_argument("books_dir", metavar="BOOKS_DIR")
     hs.add_argument("--tier", required=True, type=int, choices=(1, 2, 3))

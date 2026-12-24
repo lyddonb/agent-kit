@@ -1,0 +1,32 @@
+Checks run on commit a9ed38f (feat(cfo): book GitHub Actions minutes from job timing), 2026-12-21 UTC.
+
+1. Fixture tests
+   uv run --no-project --quiet --python 3.12 --with pyyaml python -m unittest discover -s tests -p "test_books*.py"
+   Result: OK (tests/test_books_actions.py and every other books test).
+   Also OK: test_brief_check.py, test_weekly_claude_code.py, test_check_versions.py; make check, make validate, make versions.
+
+2. One real read of an account's usage, on the Mac the weekly job runs on
+   books.py actions-fetch --since <Monday> --out <scratch file>     exit 0, twice (the current month, and the month before)
+   books.py actions <copy of the books> <scratch file>              exit 0, rows added, books.py check: 0 problems
+   books.py summary <copy of the books> --month <month>             prints the GitHub Actions section
+   The fetch report read: per-job timing (billing usage API: HTTP 404).
+   No runner label was unpriced. Self-hosted and public-repo rows were booked with included = no.
+
+3. Cross-check of the method against what GitHub reported for the month before
+   Gross metered dollars, recomputed from job timing through the day of a billing screenshot,
+   against the figure on that screenshot: PASS (close enough that rounding and timing explain it).
+   The day the recomputed private-repo hosted usage stopped growing, just under the included
+   amount, against the day GitHub emailed that included usage was used up: the same day. PASS.
+   The figures themselves are in the private books and are not repeated here.
+
+Not checked: the billing usage API path (the token lacks access, so there is nothing to compare
+row by row), a Windows or macOS hosted job on real data, and the weekly Mac job, which does not
+call these commands yet.
+
+4. The run-out flag on real data
+   The month before, booked as it stood on three Mondays (actions --through, summary --as-of):
+   early in the month: not on course. PASS.
+   mid-month, six days before GitHub's cut-off: on course to run out, with a date in the month. PASS.
+   the day after the cut-off: on course to run out, dated that day. PASS.
+   At month end the computed share sat a little under 100 percent and the flag was off, because
+   jobs had stopped; the books repo's run guide tells the brief to treat a share that high as used up.
