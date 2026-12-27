@@ -17,6 +17,9 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.test_arch_proposals import option, proposal
+from tests.test_arch_register import RUBRIC as FULL_RUBRIC, life, row
+
 BASH = "/bin/bash"
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "plugins/architecture/skills/arch-books/scripts/daily-survey.sh"
@@ -40,7 +43,10 @@ SYSTEMS = "version: 1\ncomponents: {}\n"
 PROJECTS = f"version: 1\nprojects:\n  SECRETPROJ:\n    state: active\n    paths: [~/code/secretproj]\n"
 NO_PROJECTS = "version: 1\nprojects: {}\n"
 OWN_LIST = "PID\tStatus\tLabel\n-\t0\tdev.agent-kit.arch-survey\n"
-SECRET_WORDS = ("secretlabel", "secretproj")
+CFO_REPO = "example/secretcfo"
+QUALITY_REPO = "example/secretquality"
+SECRET_WORDS = ("secretlabel", "secretproj", "secretcfo", "secretquality", "100.00")
+FIXTURES = ROOT / "tests/fixtures"
 
 STUB_GH = r"""#!/usr/bin/env python3
 import json, os, sys, urllib.parse
@@ -98,10 +104,12 @@ HELD_WAKE_S = 3600
 STUB_PYTHON = """#!/bin/sh
 printf '%s\\n' "$*" >> "$STUB_ARCH_CALLS"
 if [ "$3" = check ] && [ -e "$STUB_FAIL_CHECK" ]; then exit 1; fi
+if [ "$3" = summary ] && [ -e "$STUB_SUMMARY/$(basename "$2" .py)" ]; then cat "$STUB_SUMMARY/$(basename "$2" .py)"; exit 0; fi
 if [ "$3" = survey ] && [ -e "$STUB_SLOW" ]; then : > "$STUB_STARTED"; exec sleep 60; fi
 "$REAL_PYTHON" "$@"
 rc=$?
 if [ "$3" = survey ] && [ -e "$STUB_STRAY" ]; then echo x > "$4/stray.txt"; fi
+if [ "$3" = survey ] && [ -n "$STUB_PLANT" ]; then mkdir -p "$4/inputs"; echo '{"planted": true}' > "$4/$STUB_PLANT"; fi
 exit $rc
 """
 
@@ -116,6 +124,14 @@ for a in "$@"; do
     "$REAL_GIT" --git-dir "$ORIGIN" update-ref "refs/heads/$RACE_BRANCH" "$c"
     break
   fi
+done
+exec "$REAL_GIT" "$@"
+"""
+
+# Hangs in the clone of the one repo named by SLOW_CLONE, after saying that it got there.
+STUB_GIT_SLOW_CLONE = """#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = "$SLOW_CLONE" ]; then : > "$STUB_STARTED"; exec sleep 60; fi
 done
 exec "$REAL_GIT" "$@"
 """
@@ -136,7 +152,7 @@ exec "$REAL_GIT" "$@"
 """
 
 
-class DailySurvey(unittest.TestCase):
+class Job(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -189,6 +205,7 @@ class DailySurvey(unittest.TestCase):
                     "STUB_SLOW": str(self.slow), "STUB_STARTED": str(self.started),
                     "STUB_LIST_FAIL": str(self.list_fail), "STUB_LAUNCHD_LIST": str(self.launchd_list),
                     "STUB_STATUS_FAIL": str(self.status_fail), "STUB_EXTRA_FILE": str(self.extra_file),
+                    "STUB_SUMMARY": str(self.tmp / "summaries"), "STUB_PLANT": "",
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
                     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
         self.real_git = shutil.which("git")
@@ -313,6 +330,21 @@ class DailySurvey(unittest.TestCase):
                                            "created_at": "2026-01-02T00:00:00Z"}]))
         shutil.rmtree(side)
 
+    def run_until_started(self, *extra):
+        proc = subprocess.Popen(self.command(*extra), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        for _ in range(600):
+            if self.started.exists() or proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.assertTrue(self.started.exists(), "the slow stub never started")
+        return proc
+
+    def plist_run(self, *args, cwd=None, **env):
+        return subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--owner", OWNER, *args, "--print-plist"],
+                              cwd=cwd, env={**self.env, **env}, capture_output=True, text=True)
+
+
+class DailySurvey(Job):
     def test_unchanged_system_two_runs_push_once_and_open_one_pull_request(self):
         self.add_job()
         first = self.run_job()
@@ -1006,15 +1038,6 @@ class DailySurvey(unittest.TestCase):
         [create] = self.pr_creates()
         self.assertIn("head=arch/brief-2026-11-22", create)
 
-    def run_until_started(self, *extra):
-        proc = subprocess.Popen(self.command(*extra), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        for _ in range(600):
-            if self.started.exists() or proc.poll() is not None:
-                break
-            time.sleep(0.1)
-        self.assertTrue(self.started.exists(), "the slow stub never started")
-        return proc
-
     def test_a_signal_ends_the_run_with_one_failed_line_no_stamp_and_no_temp_clone(self):
         self.add_job()
         self.slow.write_text("")
@@ -1046,10 +1069,6 @@ class DailySurvey(unittest.TestCase):
         r = self.run_job(scheduled=True)
         self.assertEqual((r.returncode, self.state(r)), (1, "failed"), r.stdout + r.stderr)
         self.assertIn("arch-survey: failed (could not write the stamp)", r.stdout)
-
-    def plist_run(self, *args, cwd=None, **env):
-        return subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--owner", OWNER, *args, "--print-plist"],
-                              cwd=cwd, env={**self.env, **env}, capture_output=True, text=True)
 
     def assert_plist_is_refused_or_valid(self, r):
         if r.returncode == 2:
@@ -1124,6 +1143,321 @@ class DailySurvey(unittest.TestCase):
         self.assertFalse(pwned.exists())
         self.assertEqual(self.ahead(BRANCH), 1)
         self.assertEqual(self.rev("refs/heads/-evil"), self.main_sha)
+
+
+class Staging(Job):
+    """--cfo-repo and --quality-repo: the real books.py and quality.py run on local repos of invented books."""
+
+    NAMES = ("cfo", "quality")
+    FLAGS = {"cfo": ("--cfo-repo", CFO_REPO), "quality": ("--quality-repo", QUALITY_REPO)}
+    SCRIPT_OF = {"cfo": "books", "quality": "quality"}
+    BOTH = (*FLAGS["cfo"], *FLAGS["quality"])
+
+    def setUp(self):
+        super().setUp()
+        self.add_job()
+        self.inputs_origin = {"cfo": self.repo_of("cfo", FIXTURES / "books"), "quality": self.repo_of("quality", FIXTURES / "quality")}
+        self.summaries = self.tmp / "summaries"
+        self.summaries.mkdir()
+        self.env.update(ARCH_CFO_CLONE_URL=str(self.inputs_origin["cfo"]), ARCH_QUALITY_CLONE_URL=str(self.inputs_origin["quality"]))
+
+    def repo_of(self, name, source):
+        seed = self.tmp / f"{name}-seed"
+        shutil.copytree(source, seed, ignore=shutil.ignore_patterns("api", "fetched"))
+        self.git(seed, "init", "-q", "-b", "main")
+        self.git(seed, "add", ".")
+        self.git(seed, "commit", "-q", "-m", "invented books")
+        bare = self.tmp / f"{name}-books.git"
+        self.git(self.tmp, "clone", "-q", "--bare", str(seed), str(bare))
+        return bare
+
+    def staged(self, name, ref=BRANCH):
+        return json.loads(self.show(ref, f"inputs/{name}.json"))
+
+    def names_on(self, ref=BRANCH):
+        return set(self.git(self.origin, "diff", "--name-only", "main", ref).split())
+
+    def subject(self):
+        return self.git(self.origin, "log", "-1", "--format=%s", BRANCH)
+
+    def assert_books_pass_check(self, ref=BRANCH):
+        clone = self.tmp / "verify"
+        shutil.rmtree(clone, ignore_errors=True)
+        self.git(self.tmp, "clone", "-q", "-b", ref, str(self.origin), str(clone))
+        r = subprocess.run([sys.executable, str(ARCH), "check", str(clone), "--base", "origin/main"],
+                           env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def assert_not_staged(self, r, name, step):
+        self.assertIn(f"arch-survey: {name} summary not staged ({step})\n", r.stdout, r.stdout + r.stderr)
+
+    def test_without_the_flags_the_files_subject_and_log_are_what_they_were(self):
+        r = self.run_job()
+        self.assertRegex(r.stdout, rf"\Aarch-survey: \d{{4}}-\d\d-\d\d branch {BRANCH} dry_run 0\n"
+                                   rf"arch-survey: sent [0-9a-f]+ to {BRANCH}\n"
+                                   rf"arch-survey: opened a pull request for {BRANCH}\n"
+                                   rf"arch-survey: pushed \(2 observations, 1 risks, 0 questions on {BRANCH}\)\n\Z")
+        self.assertEqual(self.names_on(), {"observations.csv", "risks.csv"})
+        self.assertRegex(self.subject(), r"\ASurvey \d{4}-\d\d-\d\d: 2 observations, 1 risks, 0 questions\Z")
+        self.assertFalse([c for c in self.arch_calls_file.read_text().splitlines() if " summary " in c], "no summary is run")
+
+    def test_without_the_flags_the_plist_is_byte_for_byte_what_it_was(self):
+        r = subprocess.run([BASH, str(SCRIPT), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER, "--print-plist"],
+                           env=self.env, capture_output=True, text=True)
+        log = f"{self.home}/Library/Logs/arch-survey.log"
+        self.assertEqual(r.stdout, f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.agent-kit.arch-survey</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>{SCRIPT}</string><string>--repo</string><string>{REPO}</string><string>--projects</string><string>{self.projects}</string><string>--owner</string><string>{OWNER}</string><string>--scheduled</string></array>
+  <!-- Every hour. The scheduled flag keeps the work to once a local day, from 05:00. -->
+  <key>StartCalendarInterval</key>
+  <dict><key>Minute</key><integer>0</integer></dict>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>{self.env['ARCH_JOB_PATH']}</string></dict>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict>
+</plist>
+""")
+
+    def test_both_summaries_are_staged_and_pushed_with_the_rows(self):
+        r = self.run_job(*self.BOTH)
+        self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), r.stdout + r.stderr)
+        self.assertEqual(self.names_on(), {"observations.csv", "risks.csv", "inputs/cfo.json", "inputs/quality.json"})
+        cfo = self.staged("cfo")
+        self.assertEqual((cfo["month"], cfo["as_of"]), ("2026-11", "2026-11-26"), "the job's local month and day")
+        self.assertIn("repos", self.staged("quality"))
+        self.assertRegex(self.subject(), r"\ASurvey \d{4}-\d\d-\d\d: 2 observations, 1 risks, 0 questions; staged cfo, quality\Z")
+        self.assertIn(f"pushed (2 observations, 1 risks, 0 questions, staged cfo, quality on {BRANCH})", r.stdout)
+        self.assertNotIn("not staged", r.stdout)
+        self.assert_books_pass_check()
+
+    def test_each_flag_works_on_its_own(self):
+        for name, other in (("cfo", "quality"), ("quality", "cfo")):
+            with self.subTest(name):
+                r = self.run_job(*self.FLAGS[name], "--dry-run")
+                self.assertIn(f"; would stage {name}; ", r.stdout, r.stdout + r.stderr)
+                self.assertNotIn(other, r.stdout)
+
+    def test_only_the_summaries_changed_is_pushed_and_a_second_run_adds_nothing(self):
+        self.no_projects()
+        (self.agents / "com.example.SECRETLABEL.plist").unlink()
+        first = self.run_job(*self.BOTH)
+        self.assertEqual((first.returncode, self.state(first)), (0, "pushed"), first.stdout + first.stderr)
+        self.assertEqual(self.names_on(), {"inputs/cfo.json", "inputs/quality.json"})
+        self.assertRegex(self.subject(), r": 0 observations, 0 risks, 0 questions; staged cfo, quality\Z")
+        tip = self.rev(BRANCH)
+        second = self.run_job(*self.BOTH)
+        self.assertEqual((second.returncode, self.state(second)), (0, "nothing-to-add"), second.stdout + second.stderr)
+        self.assertEqual(self.rev(BRANCH), tip)
+        self.assertNotIn("staged", second.stdout)
+
+    def test_a_failed_step_costs_that_summary_and_never_the_rows_or_the_other_one(self):
+        def clone(name):
+            self.env[f"ARCH_{name.upper()}_CLONE_URL"] = str(self.tmp / "no-such-repo.git")
+
+        def unchecked_books(name):
+            empty = self.tmp / f"{name}-empty"
+            self.git(self.tmp, "init", "-q", "--bare", "-b", "main", str(empty))
+            self.env[f"ARCH_{name.upper()}_CLONE_URL"] = str(empty)
+
+        def printed(text):
+            return lambda name: (self.summaries / self.SCRIPT_OF[name]).write_text(text)
+
+        cases = [("clone", clone), ("summary", unchecked_books), ("json", printed("not json")), ("json", printed("[1]")),
+                 ("json", printed("{}")), ("json", printed('{"a": 1}\n{"b": 2}')), ("check", printed('{"a": NaN}'))]
+        good_env = dict(self.env)
+        pristine = self.tmp / "pristine.git"
+        shutil.copytree(self.origin, pristine)
+        for name, other in (("cfo", "quality"), ("quality", "cfo")):
+            for index, (step, break_it) in enumerate(cases):
+                with self.subTest(name=name, step=step, case=index):
+                    shutil.rmtree(self.origin)
+                    shutil.copytree(pristine, self.origin)
+                    shutil.rmtree(self.summaries)
+                    self.summaries.mkdir()
+                    self.pulls.write_text("[]")
+                    self.env = dict(good_env)
+                    break_it(name)
+                    r = self.run_job(*self.BOTH)
+                    self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), r.stdout + r.stderr)
+                    self.assert_not_staged(r, name, step)
+                    self.assertEqual(self.names_on(), {"observations.csv", "risks.csv", f"inputs/{other}.json"})
+                    self.assertIn(f", staged {other} on {BRANCH}", r.stdout)
+                    self.assert_books_pass_check()
+
+    def test_a_failed_step_keeps_the_file_the_books_had(self):
+        old = '{"kept": true}\n'
+        self.commit_to_books({"inputs/cfo.json": old, "inputs/quality.json": old})
+        for text in ("not json", '{"a": NaN}'):
+            with self.subTest(text):
+                (self.summaries / "books").write_text(text)
+                (self.summaries / "quality").write_text(text)
+                r = self.run_job(*self.BOTH, "--dry-run")
+                self.assertEqual((r.returncode, self.state(r)), (0, "dry-run"), r.stdout + r.stderr)
+                self.assertNotIn("would stage", r.stdout)
+        r = self.run_job(*self.BOTH)
+        self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), r.stdout + r.stderr)
+        self.assertEqual(self.names_on(), {"observations.csv", "risks.csv"})
+        self.assertEqual(self.show(BRANCH, "inputs/cfo.json"), old.strip())
+
+    def test_both_failing_with_no_rows_ends_nothing_to_add_and_ends_the_day(self):
+        self.no_projects()
+        (self.agents / "com.example.SECRETLABEL.plist").unlink()
+        self.env.update(ARCH_CFO_CLONE_URL=str(self.tmp / "none"), ARCH_QUALITY_CLONE_URL=str(self.tmp / "none"))
+        r = self.run_job(*self.BOTH, scheduled=True)
+        self.assertEqual((r.returncode, self.state(r)), (0, "nothing-to-add"), r.stdout + r.stderr)
+        self.assert_not_staged(r, "cfo", "clone")
+        self.assert_not_staged(r, "quality", "clone")
+        self.assertTrue(self.stamp.exists())
+        self.assertEqual(self.branches(), ["main"])
+
+    def test_a_summary_without_a_key_a_waiting_proposal_cites_leaves_the_old_one(self):
+        cited = [{"key": "/repos/zzz/ci_wall_ms", "effect": "Should drop", "label": "guess"}]
+        rows = life("A1", "single-host", ["observe", "open"]) + [row("A1", "2026-11-01", "propose", question="Q1")]
+        old = json.dumps({"week": "2026-W40", "repos": {"zzz": {"ci_wall_ms": 1}}})
+        self.seed_brief({
+            "rubric.csv": FULL_RUBRIC + RUBRIC.splitlines()[1] + "\n",
+            "risks.csv": RISKS_HEADER + "".join(line + "\n" for line in rows),
+            "questions.md": "# Questions\n\n## Open\n\n- Q1: which option?\n\n## Answered\n",
+            "proposals/Q1.json": json.dumps(proposal("A1", "Q1", options=[option(kind, quality=cited) for kind in arch.OPTION_KINDS])),
+            "inputs/quality.json": old,
+        })
+        self.assert_books_pass_check()
+        r = self.run_job(*self.BOTH)
+        self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), r.stdout + r.stderr)
+        self.assert_not_staged(r, "quality", "check")
+        self.assertEqual(self.show(BRANCH, "inputs/quality.json"), old)
+        self.assertEqual(self.staged("cfo")["month"], "2026-11")
+        self.assertIn(f", staged cfo on {BRANCH}", r.stdout)
+        self.assert_books_pass_check()
+
+    def seed_brief(self, files):
+        side = self.tmp / "brief-side"
+        self.git(self.tmp, "clone", "-q", str(self.origin), str(side))
+        self.git(side, "checkout", "-q", "-b", BRANCH)
+        for name, text in files.items():
+            (side / name).parent.mkdir(parents=True, exist_ok=True)
+            (side / name).write_text(text)
+        self.git(side, "add", "-A")
+        self.git(side, "commit", "-q", "-m", "a waiting proposal")
+        self.git(side, "push", "-q", "origin", BRANCH)
+        shutil.rmtree(side)
+        self.pulls.write_text(json.dumps([{"head": {"ref": BRANCH, "repo": {"full_name": REPO}}, "created_at": "2026-01-02T00:00:00Z"}]))
+
+    def test_books_that_ignore_the_inputs_file_are_told_it_was_not_staged(self):
+        self.commit_to_books({".gitignore": "inputs/cfo.json\n"})
+        r = self.run_job(*self.BOTH)
+        self.assertEqual(self.state(r), "pushed", r.stdout + r.stderr)
+        self.assert_not_staged(r, "cfo", "ignored")
+        self.assertIn(f", staged quality on {BRANCH}", r.stdout)
+
+    def test_dry_run_reports_what_it_would_stage_and_pushes_nothing(self):
+        r = self.run_job(*self.BOTH, "--dry-run")
+        self.assertEqual((r.returncode, self.state(r)), (0, "dry-run"), r.stdout + r.stderr)
+        self.assertIn(f"to {BRANCH}; would stage cfo, quality; nothing pushed", r.stdout)
+        self.assertEqual(self.branches(), ["main"])
+        self.assertEqual(self.pr_creates(), [])
+
+    def test_a_stray_file_is_still_refused_with_the_flags(self):
+        self.stray.write_text("")
+        r = self.run_job(*self.BOTH)
+        self.assertEqual((r.returncode, self.state(r)), (1, "failed"), r.stdout + r.stderr)
+        self.assertIn("a file other than observations.csv, risks.csv, questions.md, inputs/cfo.json and inputs/quality.json changed", r.stdout)
+        self.assertEqual(self.branches(), ["main"])
+
+    def test_an_inputs_file_is_refused_without_its_own_flag(self):
+        for name, other in (("cfo", "quality"), ("quality", "cfo")):
+            for flags in ((), self.FLAGS[other]):
+                with self.subTest(name=name, flags=flags):
+                    self.env["STUB_PLANT"] = f"inputs/{name}.json"
+                    r = self.run_job(*flags)
+                    self.assertEqual((r.returncode, self.state(r)), (1, "failed"), r.stdout + r.stderr)
+                    self.assertIn("a file other than ", r.stdout)
+                    self.assertEqual(self.branches(), ["main"])
+
+    def stage_alone(self, books):
+        work = self.tmp / "work"
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir()
+        script = ('source "$SCRIPT"; PY=("$REAL_PYTHON" -I); W="$WORK"; B="$BOOKS"; TODAY=2026-11-26; '
+                  'stage_input cfo "$ARCH_CFO_CLONE_URL" && echo staged || echo "not staged ($STEP)"')
+        r = subprocess.run([BASH, "-c", script], capture_output=True, text=True,
+                           env={**self.env, "SCRIPT": str(SCRIPT), "WORK": str(work), "BOOKS": str(books)})
+        return r.stdout.strip(), r.stderr
+
+    def test_a_symlinked_inputs_folder_or_file_is_not_followed(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "cfo.json").write_text("outside\n")
+        for name, plant in (("folder", lambda b: (b / "inputs").symlink_to(outside)),
+                            ("file", lambda b: ((b / "inputs").mkdir(), (b / "inputs/cfo.json").symlink_to(outside / "cfo.json")))):
+            with self.subTest(name):
+                books = self.tmp / f"linked-{name}"
+                self.git(self.tmp, "clone", "-q", str(self.origin), str(books))
+                plant(books)
+                self.assertEqual(self.stage_alone(books)[0], "not staged (symlink)")
+                self.assertEqual((outside / "cfo.json").read_text(), "outside\n")
+
+    def test_an_inputs_path_that_is_not_a_file_is_a_write_failure(self):
+        books = self.tmp / "odd"
+        self.git(self.tmp, "clone", "-q", str(self.origin), str(books))
+        (books / "inputs/cfo.json").mkdir(parents=True)
+        self.assertEqual(self.stage_alone(books)[0], "not staged (write)")
+        self.assertEqual(list((books / "inputs/cfo.json").iterdir()), [], "nothing is written inside it")
+
+    def test_a_signal_during_a_summary_clone_ends_the_run_interrupted_and_cleans_up(self):
+        self.git_wrapper(STUB_GIT_SLOW_CLONE)
+        self.env["SLOW_CLONE"] = str(self.inputs_origin["cfo"])
+        proc = self.run_until_started(*self.BOTH, "--scheduled")
+        proc.send_signal(signal.SIGTERM)
+        out, err = proc.communicate(timeout=15)
+        r = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+        self.assertEqual(self.state(r), "failed", out + err)
+        self.assertIn("(interrupted)", out)
+        self.assertNotIn("not staged", out)
+        self.assertFalse(self.stamp.exists())
+        self.assertEqual(list(self.tmpdir.iterdir()), [])
+        self.assertEqual(self.branches(), ["main"])
+
+    def test_the_plist_and_install_store_the_flags(self):
+        r = self.plist_run("--projects", str(self.projects), *self.BOTH)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = plistlib.loads(r.stdout.encode())["ProgramArguments"]
+        self.assertEqual(args[-5:], [*self.BOTH, "--scheduled"])
+        installed = subprocess.run(self.command("--install", *self.BOTH), env=self.env, capture_output=True, text=True)
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        plist = plistlib.loads((self.agents / "dev.agent-kit.arch-survey.plist").read_bytes())
+        self.assertEqual(plist["ProgramArguments"][-5:], [*self.BOTH, "--scheduled"])
+
+    def test_a_repo_value_that_is_not_owner_name_exits_two_before_anything_runs(self):
+        for flag in ("--cfo-repo", "--quality-repo"):
+            for value in ("nope", "a/b</string>", "a/b c", ""):
+                with self.subTest(flag=flag, value=value):
+                    r = self.plist_run("--projects", str(self.projects), flag, value)
+                    self.assertEqual((r.returncode, r.stdout), (2, ""))
+                    self.assertIn(f"Pass {flag} OWNER/NAME.", r.stderr)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_install_refuses_a_flag_whose_script_is_not_in_the_kit(self):
+        kit = self.tmp / "kit/plugins"
+        scripts = kit / "architecture/skills/arch-books/scripts"
+        scripts.mkdir(parents=True)
+        (kit / "bstack/skills/context-audit/scripts").mkdir(parents=True)
+        (kit / "bstack/skills/context-audit/scripts/context_audit.py").write_text("")
+        for name in ("daily-survey.sh", "arch.py"):
+            shutil.copy(SCRIPT.parent / name, scripts / name)
+        base = [BASH, str(scripts / "daily-survey.sh"), "--repo", REPO, "--projects", str(self.projects), "--owner", OWNER]
+        for name, missing in (("cfo", "books.py"), ("quality", "quality.py")):
+            with self.subTest(name):
+                r = subprocess.run([*base, *self.FLAGS[name], "--print-plist"], env=self.env, capture_output=True, text=True)
+                self.assertEqual((r.returncode, r.stdout), (2, ""), r.stderr)
+                self.assertIn(f"{missing} is not beside this script", r.stderr)
+        r = subprocess.run([*base, "--print-plist"], env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, "without the flags neither script is needed: " + r.stderr)
 
 
 class ScriptText(unittest.TestCase):
