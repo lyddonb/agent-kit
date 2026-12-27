@@ -10,6 +10,15 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - `interrogate` runs two adversaries from two model families instead of every `reviewers` entry, and doesn't wait on a slow one. A governed run gets its tier's panel once, on its riskiest unit, instead of on every pull request.
 - Try: `Run `python3 <beau-mode skill folder>/scripts/review_size.py` on a branch before you open its pull request.`
 
+## architecture 0.11.0 (2026-12-26)
+
+- `daily-survey.sh --cfo-repo OWNER/NAME` and `--quality-repo OWNER/NAME` copy the CFO's and the Quality Director's `summary --json` into the books as `inputs/cfo.json` and `inputs/quality.json`, so a cloud brief can judge an option against cash headroom. Both are off until you run `--install` again with them.
+- The summaries are staged after the survey and its check. One that cannot be staged leaves the old file, logs one line and does not cost the day's rows.
+
+## bstack 0.80.3 (2026-12-26)
+
+- beau-help lists architecture 0.11.0, whose daily job can stage the CFO and quality summaries.
+
 ## architecture 0.10.0 (2026-12-26)
 
 - `risk accept --option conservative|recommended|bold` records which option of a proposal the owner chose. It writes `decisions/Q<n>.md` and then the row. The option is required when the question has a proposal, and `check --base` fails an accept without its record or a merged record that changed.

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "goal": "Put the CFO's and the Quality Director's numbers in the architecture books every day, so a brief written in the cloud can say whether a risk proposal's option fits the cash headroom.",
+  "changed": [
+    "`daily-survey.sh` takes `--cfo-repo` and `--quality-repo`. After the survey and its check it clones each repo, runs that role's `summary --json` from this kit and stages the result under `inputs/`.",
+    "A summary that fails at any step leaves the old file, logs one line naming the step, and does not cost the day's rows or the other summary.",
+    "`--install`, `--print-plist`, `--scheduled` and `--dry-run` all carry the flags.",
+    "The daily job reference says what is copied, how to turn it on and off, and what each step name means."
+  ],
+  "claims": [
+    {
+      "claim": "With both flags, one run pushes the rows and both summaries, and the pushed branch passes arch.py check against main.",
+      "verdict": "VERIFIED",
+      "check": "the real scripts on local repos of made-up books with a stub gh",
+      "commit": "1866d5f",
+      "record": ".changes/2026-12-26-r55-stage-summaries/proof.txt",
+      "remaining": "Not yet run on the Mac's own launch agent, against GitHub, or on the owner's real books. That dry run comes before the re-install."
+    },
+    {
+      "claim": "A summary repo that cannot be cloned costs only its own summary.",
+      "verdict": "VERIFIED",
+      "check": "the same setup with a missing repo; tests cover each other step, a symlink in the repo, and a folder spelled in another case",
+      "commit": "1866d5f",
+      "record": ".changes/2026-12-26-r55-stage-summaries/proof.txt",
+      "remaining": "A `.gitattributes` in the books that re-encodes the inputs files can still fail the run or commit a file the check did not read."
+    },
+    {
+      "claim": "Without the flags the job's log, commit and launch agent are what they were.",
+      "verdict": "VERIFIED",
+      "check": "tests that compare the plist byte for byte and the log and commit line for line; a reviewer also ran the old and new scripts side by side",
+      "commit": "1866d5f",
+      "record": ".changes/2026-12-26-r55-stage-summaries/proof.txt",
+      "remaining": "None known."
+    }
+  ],
+  "next": [
+    {
+      "item": "Move the architecture books to this version, add the brief steps, and re-install the daily job with the two flags.",
+      "source": "ROADMAP.md R55, Status",
+      "why_now": "The flags are off until the job is installed again with them.",
+      "impact": "The owner's weekly brief starts to show proposals with a real headroom answer."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml architecture 0.11.0"
+  }
+}
