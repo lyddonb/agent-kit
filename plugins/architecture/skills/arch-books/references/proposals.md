@@ -28,15 +28,15 @@ A proposal gives the owner three ways to handle one ranked risk and recommends o
       "quality": [{"key": "/repos/alpha/ci_wall_ms", "effect": "No change expected.", "label": "inferred"}],
       "undo": {"possible": true, "how": "Revert the pull request."},
       "blast_radius": {"text": "The one job.", "label": "measured"},
-      "sources": ["observations.csv, liveness row for the job"]
+      "sources": ["observations.csv, liveness row for the job"],
+      "entry": {
+        "title": "The nightly job logs every run",
+        "what": "...", "where": "...", "depends_on": "nothing", "playbook": "Bug fix",
+        "done_when": "...", "prioritize_when": "now"
+      }
     }
   ],
-  "recommendation": {"option": "recommended", "reason": "It removes the cause.", "label": "inferred", "decision": null},
-  "entry": {
-    "title": "The nightly job reports its own failure",
-    "what": "...", "where": "...", "depends_on": "nothing", "playbook": "Bug fix",
-    "done_when": "...", "prioritize_when": "now"
-  }
+  "recommendation": {"option": "recommended", "reason": "It removes the cause.", "label": "inferred", "decision": null}
 }
 ```
 
@@ -50,7 +50,7 @@ The example shows one option. A real file has exactly three, in the order `conse
 | `undo` | `possible` false means a one-way door. `how` then says what it would take to live with it |
 | `recommendation.option` | One of the three kinds; it need not be `recommended` |
 | `recommendation.decision` | Needed when the option you recommend cannot be undone: the question id of an existing `decisions/Q<n>.md` in which the owner allowed it |
-| `entry` | The roadmap entry an accepted risk becomes. The owning repo may be public, so write it with no private name, path or figure |
+| `entry` | The roadmap entry this option becomes if the owner picks it, so each option has its own. The owning repo may be public, so write it with no private name, path or figure |
 
 A proposal on `main` is never edited. A changed mind is a new question and a new file.
 

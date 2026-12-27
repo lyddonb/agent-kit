@@ -1217,6 +1217,7 @@ OPTION_SHAPE = exact(
     undo=exact(possible=satisfies(lambda value: isinstance(value, bool), "true or false"), how=written),
     blast_radius=exact(text=written, label=LABEL_SHAPE),
     sources=each(written, at_least=1),
+    entry=exact(**{key: written for key in ENTRY_KEYS}),
 )
 PROPOSAL_SHAPE = exact(
     version=satisfies(lambda value: type(value) is int and value == 1, "1"),
@@ -1226,7 +1227,6 @@ PROPOSAL_SHAPE = exact(
     options=each(OPTION_SHAPE),
     recommendation=exact(option=one_of(OPTION_KINDS), reason=written, label=LABEL_SHAPE,
                          decision=optional(matching(_QUESTION, "null or a question id like Q3"))),
-    entry=exact(**{key: written for key in ENTRY_KEYS}),
 )
 
 
@@ -1503,10 +1503,10 @@ def proposal_record(proposal: dict, risk: dict, quality: dict, room: dict | None
         for item in option["quality"]:
             found, value = resolve(quality, item["key"])
             measured.append({**item, "value": value, "found": found})
-        options.append({**option, "quality": measured, "fits": fits(option["cost"], room)})
-    kept = {key: value for key, value in proposal.items() if key != "entry"}
+        shown = {key: value for key, value in option.items() if key != "entry"}
+        options.append({**shown, "quality": measured, "fits": fits(option["cost"], room)})
     ranked = {key: risk[key] for key in ("tier", "score", "component", "failure_mode")}
-    return {**kept, **ranked, "options": options}
+    return {**proposal, **ranked, "options": options}
 
 
 def proposal_summary(inspection: Inspection, ranked: list) -> dict:

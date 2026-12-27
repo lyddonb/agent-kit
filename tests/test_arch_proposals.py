@@ -27,6 +27,7 @@ def option(kind, once="100.00", monthly="10.00", **changes):
         "undo": {"possible": True, "how": "Revert the change"},
         "blast_radius": {"text": "One service", "label": "measured"},
         "sources": ["The vendor's docs"],
+        "entry": {key: f"The {kind} {key}" for key in arch.ENTRY_KEYS},
     }
     value.update(changes)
     return value
@@ -37,7 +38,6 @@ def proposal(risk="A1", question="Q3", **changes):
         "version": 1, "risk": risk, "question": question, "date": "2026-01-04",
         "options": [option("conservative"), option("recommended"), option("bold")],
         "recommendation": {"option": "recommended", "reason": "It is enough", "label": "inferred", "decision": None},
-        "entry": {key: f"The {key}" for key in arch.ENTRY_KEYS},
     }
     value.update(changes)
     return value
@@ -106,7 +106,7 @@ class CheckTests(ProposalCase):
         put(books, "proposals/README.md", "What goes here.\n")
         self.assertPasses(books, "a valid proposal beside a README")
         record = self.record(books)
-        self.assertNotIn("entry", record, "the roadmap entry stays in the file")
+        self.assertTrue(all("entry" not in one for one in record["options"]), "the roadmap entries stay in the file")
         self.assertEqual((record["tier"], record["score"], record["component"], record["failure_mode"]),
                          ("P0", 16, "web-app", "single-host"))
 
@@ -124,14 +124,14 @@ class CheckTests(ProposalCase):
             "label must be one of": lambda p: p["options"][1]["cost"].update(label="sure"),
             "what must be non-empty": lambda p: p["options"][2].update(what=""),
             "starts with = + - or @": lambda p: p["options"][2].update(what="=1+1"),
-            "control or invisible": lambda p: p["entry"].update(title="a\nb"),
+            "control or invisible": lambda p: p["options"][0]["entry"].update(title="a\nb"),
             "HTML comment opener": lambda p: p["recommendation"].update(reason="see <!-- this"),
             "backtick fence": lambda p: p["options"][0]["undo"].update(how="run ``` it"),
             "a JSON pointer": lambda p: p["options"][0]["quality"][0].update(key="repos/alpha"),
             "true or false": lambda p: p["options"][0]["undo"].update(possible="yes"),
             "sources must be a list of at least 1": lambda p: p["options"][0].update(sources=[]),
             "decision must be null or a question id": lambda p: p["recommendation"].update(decision="nine"),
-            "entry lacks the key playbook": lambda p: p["entry"].pop("playbook"),
+            "entry lacks the key playbook": lambda p: p["options"][2]["entry"].pop("playbook"),
             "options[0] must be an object": lambda p: p.update(options=["a", "b", "c"]),
         }
         for message, damage in breaks.items():
@@ -554,6 +554,7 @@ def random_option(chance, kind):
         "undo": {"possible": True, "how": phrase(chance)},
         "blast_radius": {"text": phrase(chance), "label": label()},
         "sources": [phrase(chance) for _ in range(chance.randint(1, 3))],
+        "entry": {key: phrase(chance) for key in arch.ENTRY_KEYS},
     }
 
 
