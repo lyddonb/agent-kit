@@ -45,7 +45,8 @@ class SelectionTest(unittest.TestCase):
     def test_a_bstack_pull_request_skips_the_quality_cfo_and_architecture_modules(self):
         picked = chosen(*BSTACK_PR)
         self.assertIsNotNone(picked, "version and changelog files must not force a full run")
-        beau_mode = {"test_check_plan", "test_pr_ready", "test_role", "test_second_opinion", "test_sweep"}
+        beau_mode = {"test_check_plan", "test_pr_ready", "test_review_size", "test_role", "test_second_opinion",
+                     "test_sweep"}
         self.assertEqual(sorted(picked), sorted(beau_mode | set(affected.ALWAYS)),
                          "only beau-mode's tests and the repo-wide ones: no quality, CFO, architecture or local-ci")
         self.assertNotIn("test_risk_lifecycle_doc", picked, "an architecture books test runs only when that skill changes")
