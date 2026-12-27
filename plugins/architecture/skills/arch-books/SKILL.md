@@ -35,7 +35,7 @@ The books are a private git repo, never this skill or a public repo. If you don'
 
 The states, the move each event makes and what each event must carry are in [references/risk-lifecycle.md](references/risk-lifecycle.md). Read it before you write a row.
 
-A launchd job can run the survey every day on the Mac and push the new rows to the week's brief branch: [references/daily-job.md](references/daily-job.md). Its `--sensors LIST` flag turns on the `liveness` sensor, which makes the job run `launchctl list` once, read-only, and add a daily heartbeat row.
+A launchd job can run the survey every day on the Mac and push the new rows to the week's brief branch: [references/daily-job.md](references/daily-job.md). Its `--sensors LIST` flag turns on the `liveness` sensor, which makes the job run `launchctl list` once, read-only, and add a daily heartbeat row. Its `--cfo-repo` and `--quality-repo` flags stage the two `inputs/` files.
 
 When a risk is ready for a fix, write three options for the user to choose from: [references/proposals.md](references/proposals.md). The script says whether each fits the CFO's cash headroom.
 
