@@ -1423,6 +1423,21 @@ class Staging(Job):
         self.assertEqual(list(self.tmpdir.iterdir()), [])
         self.assertEqual(self.branches(), ["main"])
 
+    def test_the_git_a_role_script_runs_in_its_clone_runs_no_program_from_a_global_config(self):
+        marker = self.tmp / "marker"
+        program = self.program("hostile.sh", f"echo ran >> {marker}")
+        for name, bare in self.inputs_origin.items():
+            side = self.tmp / f"{name}-side"
+            self.git(self.tmp, "clone", "-q", str(bare), str(side))
+            (side / ".gitattributes").write_text("* filter=x\n")
+            self.git(side, "add", ".gitattributes")
+            self.git(side, "commit", "-q", "-m", "attributes")
+            self.git(side, "push", "-q", "origin", "main")
+        self.hostile_global_config(f'[filter "x"]\n\tclean = {program}\n\tsmudge = {program}\n[core]\n\tfsmonitor = {program}\n')
+        r = self.run_job(*self.BOTH)
+        self.assertFalse(marker.exists(), "a program named in the user's git config ran")
+        self.assertIn(f", staged cfo, quality on {BRANCH}", r.stdout, r.stdout + r.stderr)
+
     def test_the_plist_and_install_store_the_flags(self):
         r = self.plist_run("--projects", str(self.projects), *self.BOTH)
         self.assertEqual(r.returncode, 0, r.stderr)
