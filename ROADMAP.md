@@ -1396,8 +1396,8 @@ priority and a trigger line (R51's reader lists it as open, once R51 is built).
 **Why not done:** there is no register to propose from.
 **Prioritize when:** two R54 briefs have merged.
 **Status (2026-12-26):** in progress. The proposal file, its checks, the headroom line and the brief's
-proposal text are in architecture 0.9.0. Next: an accepted risk writes its decision record and
-roadmap entry, then the daily job stages the two summaries. The knowledge-base notes moved to R57,
+proposal text are in architecture 0.9.0. An accepted risk writes its decision record and roadmap
+entry in 0.10.0. Next: the daily job stages the two summaries. The knowledge-base notes moved to R57,
 which owns the map from risks to notes.
 
 ### R56. Structure sensors

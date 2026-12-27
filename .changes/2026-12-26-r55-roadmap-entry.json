@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "goal": "When the owner picks one of a risk proposal's three options, turn that answer into a decision record and planned work in the owning repo's roadmap.",
+  "changed": [
+    "`risk accept --option KIND` writes `decisions/Q<n>.md` and then the register row. The option is required when the question has a proposal, and refused when it has none.",
+    "`check --base` fails an accept added since the base without its record, and a merged record that was edited or deleted.",
+    "`arch.py roadmap-entry` adds the chosen option's entry to one ROADMAP.md, with the next free id, under the risk's priority, with a trigger line and the risk's id. It refuses a layout it cannot place an entry in.",
+    "A proposal is refused when an entry title would read as done or as part of an id, or when it rests on its own decision.",
+    "The reference text says what to do when the owner answers, and the weekly brief prints the roadmap-entry command for each accepted risk that waits for one."
+  ],
+  "claims": [
+    {
+      "claim": "An accepted risk produces a roadmap entry in a fixture repo with an id, a priority and a trigger line, and parallel-next's roadmap.py lists it as open.",
+      "verdict": "VERIFIED",
+      "check": "the real command line on made-up books and a made-up roadmap, read back by roadmap.py; also tried on a copy of this repo's ROADMAP.md, once per section",
+      "commit": "cc09166",
+      "record": ".changes/2026-12-26-r55-roadmap-entry/proof.txt",
+      "remaining": "Nothing opens the pull request in the owning repo: a person starts that session."
+    },
+    {
+      "claim": "The entry is that of the option the owner chose, whichever was recommended.",
+      "verdict": "VERIFIED",
+      "check": "the proof accepts the bold option of a proposal that recommends another; a test covers all three",
+      "commit": "cc09166",
+      "record": ".changes/2026-12-26-r55-roadmap-entry/proof.txt",
+      "remaining": "A record edited by hand before it is merged is trusted. The owner reads it in the books pull request."
+    },
+    {
+      "claim": "A refusal changes no byte, and an accept interrupted between its two writes finishes when it is run again.",
+      "verdict": "VERIFIED",
+      "check": "tests that compare every file before and after each refusal, and one that stops the command between the writes",
+      "commit": "cc09166",
+      "record": ".changes/2026-12-26-r55-roadmap-entry/proof.txt",
+      "remaining": "If the date or the staged CFO figures changed in between, the leftover file has to be removed by hand. A power cut was not tested."
+    }
+  ],
+  "next": [
+    {
+      "item": "The daily job stages the CFO and quality summaries into the books.",
+      "source": "ROADMAP.md R55, What",
+      "why_now": "It is the last part of R55 in this repo. Until then an option that costs cash reads not judged in a cloud brief.",
+      "impact": "The owner sees a real headroom answer in each brief."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml architecture 0.10.0"
+  }
+}
