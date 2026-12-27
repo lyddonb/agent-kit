@@ -4,6 +4,7 @@ import importlib.util
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -320,6 +321,35 @@ class RoadmapEntryTests(EntryCase):
         item = next(i for i in self.items(path) if i.id == "R91")
         self.assertEqual((item.priority, item.section), ("P0", "widgets / P0"),
                          "the reserved id in prose is not reused")
+
+    def next_id(self, prose, repos=("gear-box", "widgets"), origin=None):
+        books = self.accepted()
+        rows = "".join(f"{DAY},context-audit,{repo},ok,reasons=none\n" for repo in repos)
+        put(books, "observations.csv", ",".join(arch.OBS_COLUMNS) + "\n" + rows)
+        path = self.target(f"# Roadmap\n\n{prose}\n\n## P0\n\n### R20. a\n**What:** x\n")
+        if origin:
+            subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+            subprocess.run(["git", "-C", str(self.repo), "config", "remote.origin.url", origin], check=True)
+        code, out, err = self.entry(books, path, "--dry-run")
+        self.assertEqual(code, 0, out + err)
+        return out.split()[2]
+
+    def test_an_id_that_names_another_repo_is_not_counted(self):
+        for prose in ("**Depends on:** gear-box R45", "see gear-box's R45.", "(widgets R45)", "gear-box\nR45",
+                      "Gear-Box R45 and R46", "gear-box R45 to R47 and R49", "gear-box R45; widgets R46"):
+            with self.subTest(prose):
+                self.assertEqual(self.next_id(prose), "R21")
+
+    def test_an_id_no_other_repo_clearly_owns_still_counts(self):
+        for prose in ("R45 is reserved", "wait on R45", "gear-box R30. R45 is reserved", "gear-box R30, R45",
+                      "gear-box needs R45", "new-gear-box R45", "unknown-repo R45", "gear-box R45, then R45"):
+            with self.subTest(prose):
+                self.assertEqual(self.next_id(prose), "R46")
+
+    def test_an_id_that_names_its_own_repo_counts(self):
+        self.assertEqual(self.next_id(f"{self.repo.name} R45", repos=(self.repo.name,)), "R46")
+        self.assertEqual(self.next_id("gear-box R45", origin="git@github.com:acme/gear-box.git"), "R46")
+        self.assertEqual(self.next_id("widgets R45", origin="git@github.com:acme/gear-box.git"), "R21")
 
     def test_an_empty_tier_takes_the_prefix_of_its_track(self):
         books = self.accepted()

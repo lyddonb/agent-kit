@@ -3348,7 +3348,23 @@ def tier_heading(headings: list[Heading], tier_name: str, section: str | None) -
     return chosen[0][0], chosen[0][1].line
 
 
-def next_roadmap_id(text: str, headings: list[Heading], track: int) -> str:
+def other_repos(roadmap: Path, observations: dict) -> set[str]:
+    folder = str(roadmap.parent)
+    asked = _git(folder, "config", "--get", "remote.origin.url")
+    own = repo_of(asked.stdout.decode("utf-8", "replace").strip()) or roadmap.parent.resolve().name
+    return {subject for sensor, subject in observations if sensor == CONTEXT_AUDIT and subject.lower() != own.lower()}
+
+
+def without_other_repo_ids(text: str, prefix: str, others: set[str]) -> str:
+    if not others:
+        return text
+    names = "|".join(re.escape(name) for name in sorted(others, key=len, reverse=True))
+    one = rf"{prefix}[0-9]+(?![A-Za-z0-9])"
+    return re.sub(rf"(?<![A-Za-z0-9._-])(?:{names})(?:['’]s)?\s+{one}(?:\s+(?:and|or|to)\s+{one})*", "", text,
+                  flags=re.IGNORECASE)
+
+
+def next_roadmap_id(text: str, headings: list[Heading], track: int, others: set[str]) -> str:
     entries = [(h.line, match["prefix"], match["id"]) for h in headings if h.level == 3 and (match := _ENTRY_ID.match(h.text))]
     if not entries:
         raise Refused("the roadmap has no entry headings like '### R1. Title', so there is no shape to follow")
@@ -3361,7 +3377,8 @@ def next_roadmap_id(text: str, headings: list[Heading], track: int) -> str:
     dotted = [entry_id for line, _, entry_id in entries if track <= line < end and "." in entry_id]
     if dotted:
         raise Refused(f"the section numbers its entries like {dotted[0]}, so the next id is not clear")
-    numbers = re.findall(rf"(?<![A-Za-z0-9]){prefixes[0]}([0-9]{{1,9}})(?![0-9])", text, re.IGNORECASE)
+    numbers = re.findall(rf"(?<![A-Za-z0-9]){prefixes[0]}([0-9]{{1,9}})(?![0-9])",
+                         without_other_repo_ids(text, prefixes[0], others), re.IGNORECASE)
     if not numbers:
         raise Refused(f"no id like {prefixes[0]}1 can be read from the roadmap, so the next id is not clear")
     return f"{prefixes[0]}{max(map(int, numbers)) + 1}"
@@ -3384,12 +3401,12 @@ def in_comment(lines: list[str]) -> bool:
 
 
 def place_entry(text: str, tier_name: str, section: str | None, risk_id: str, question: str,
-                entry: dict) -> tuple[str, str, str]:
+                entry: dict, others: set[str]) -> tuple[str, str, str]:
     lines = text.splitlines(keepends=True)
     headings = roadmap_headings(lines)
     refuse_second_entry(lines, risk_id, question)
     under, track = tier_heading(headings, tier_name, section)
-    new_id = next_roadmap_id(text, headings, track)
+    new_id = next_roadmap_id(text, headings, track, others)
     at = next((h.line for h in headings if h.level <= 2 and h.line > under.line), len(lines))
     while at > under.line + 1 and not lines[at - 1].strip():
         at -= 1
@@ -3443,7 +3460,8 @@ def run_roadmap_entry(args: argparse.Namespace) -> tuple[int, str]:
         text = data.decode("utf-8")
     except UnicodeDecodeError as error:
         raise Unusable(f"{path} is not UTF-8") from error
-    changed, new_id, block = place_entry(text, tier_name, args.section, args.id, question, entry)
+    others = other_repos(path, inspection.observations)
+    changed, new_id, block = place_entry(text, tier_name, args.section, args.id, question, entry, others)
     if args.dry_run:
         return 0, f"would add {new_id} under ## {tier_name} in {path.name}:\n\n{block}\n"
     try:
