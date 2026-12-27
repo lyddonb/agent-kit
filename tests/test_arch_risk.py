@@ -4,6 +4,7 @@ import datetime
 import errno
 import importlib.util
 import io
+import json
 import os
 import plistlib
 import random
@@ -87,6 +88,11 @@ class Books:
     def snapshot(self):
         names = sorted(path.name for path in self.books.iterdir())
         return {name: (self.books / name).read_bytes() for name in names if (self.books / name).is_file()}
+
+    def propose_file(self, risk_id, question):
+        from tests.test_arch_proposals import bare_proposal
+        (self.books / "proposals").mkdir(exist_ok=True)
+        (self.books / "proposals" / f"{question}.json").write_text(json.dumps(bare_proposal(risk_id, question)))
 
     def rows(self):
         return arch.read_table("risks.csv", (self.books / "risks.csv").read_bytes(), arch.RISK_COLUMNS)[0]
@@ -505,6 +511,7 @@ class BaseTests(Case):
         books.commit("rubric edit")
         self.assertEqual(books.call("check", str(books.books), "--base", "HEAD")[0], 0, "check --base passes")
         self.assertEqual(books.risk("propose", "--id", "A1", "--question", "Q1")[0], 1, "without --base the edited rubric refuses")
+        books.propose_file("A1", "Q1")
         for event, flags in (("propose", ("--id", "A1", "--question", "Q1")),
                              ("observe", ("--component", "feed", "--failure-mode", "stale-pin", "--evidence", "seen"))):
             code, out, err = books.risk(event, *flags, "--base", "HEAD")
@@ -528,6 +535,7 @@ class BaseTests(Case):
         code, out, err = books.risk("open", "--id", "A1", "--base", "HEAD")
         self.assertEqual(code, 0, f"{out}{err}")
         self.assertEqual(books.call("check", str(books.books), "--base", "HEAD")[0], 0, "check --base passes")
+        books.propose_file("A1", "Q1")
         self.assertEqual(books.risk("propose", "--id", "A1", "--question", "Q1", "--base", "HEAD")[0], 0)
         self.assertEqual(books.call("check", str(books.books), "--base", "HEAD")[0], 0)
 
