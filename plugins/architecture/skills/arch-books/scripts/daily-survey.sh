@@ -4,14 +4,14 @@
 #
 # launchd starts it every hour. It does work at most once per local day, from 05:00, until one run
 # ends nothing-to-add or pushed. It clones the books repo fresh, runs arch.py survey and arch.py
-# check, commits only observations.csv, risks.csv and questions.md, and pushes one arch/brief-DATE
-# branch as a plain fast-forward. It opens a pull request when the branch has commits and none is
+# check, commits only observations.csv, risks.csv and questions.md (and, with the flags below, the
+# staged summaries), and pushes one arch/brief-DATE branch as a plain fast-forward. It opens a pull request when the branch has commits and none is
 # open. It never forces, merges, approves, closes or deletes anything and never pushes to main.
 #
 # One run ends in exactly one state: skipped, nothing-to-add, pushed, dry-run (exit 0), or rejected,
 # failed (exit 1). Only nothing-to-add and pushed write today's stamp under --scheduled, so a
-# rejected or failed run is retried at the next hour. Output holds only a state name, counts, dates
-# and the branch name; the reports of arch.py, git and gh are dropped, so no job label, project name
+# rejected or failed run is retried at the next hour. Output holds only a state name, counts, dates,
+# the branch name and, for a summary that was not staged, cfo or quality and the step; the reports of arch.py, git and gh are dropped, so no job label, project name
 # or path reaches the log. To see why a run failed, run arch.py survey BOOKS --dry-run and arch.py
 # check BOOKS --base origin/main by hand on a clone of the books.
 #
@@ -20,7 +20,7 @@
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN [--dry-run]   # one run
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN --scheduled   # what launchd runs
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN --print-plist
-#   add --sensors LIST to any of the three above
+#   add --sensors LIST, --cfo-repo OWNER/NAME, --quality-repo OWNER/NAME to --install or any of the three above
 # --install takes the same --repo, --projects and --owner and stores them in the agent. --projects is
 # the projects file arch.py reads and --owner the GitHub login whose clones the activity sensor may
 # read. Optional: --sensors LIST (like schedule,activity,liveness; stored in the agent and passed to
@@ -35,7 +35,13 @@
 # then says so and starts nothing.
 # End of usage.
 #
+# Optional, each on its own: --cfo-repo OWNER/NAME and --quality-repo OWNER/NAME. After the survey and
+# its check, the run clones that repo, runs its role's summary --json from this kit and stages the
+# result as inputs/cfo.json or inputs/quality.json. A summary that cannot be staged leaves the file as
+# it was, logs one line and does not cost the run its rows.
+#
 # Needs git, gh (logged in) and uv. Test hooks: ARCH_CLONE_URL (clone from here instead of GitHub),
+# ARCH_CFO_CLONE_URL and ARCH_QUALITY_CLONE_URL (the same for the two summary repos),
 # ARCH_PYTHON (a Python 3.10+ instead of uv), ARCH_JOB_PATH (the agent's PATH), ARCH_TZ (default
 # America/Denver), ARCH_NOW (the local date-time to use as now, like 2026-11-22T07:00),
 # ARCH_STATE_DIR (where the stamp arch-survey.done lives; default ~/Library/Application
@@ -47,6 +53,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SELF="$HERE/$(basename "${BASH_SOURCE[0]}")"
 ARCH_PY="$HERE/arch.py"
 CONTEXT_AUDIT="$HERE/../../../../bstack/skills/context-audit/scripts/context_audit.py"
+CFO_BOOKS="$HERE/../../../../cfo/skills/cfo-books/scripts/books.py"
+QUALITY_PY="$HERE/../../../../bstack/skills/qualitydirector/scripts/quality.py"
 LABEL=dev.agent-kit.arch-survey
 TZNAME=${ARCH_TZ:-America/Denver}
 BRANCH_RE='^arch/brief-[0-9]{4}-[0-9]{2}-[0-9]{2}$'
@@ -70,6 +78,7 @@ REPO=""; PROJECTS=""; OWNER=""; LAUNCH_AGENTS=""; TASKS_DIR=""; HOME_DIR=""; SEN
 DRY_RUN=0; PRINT_PLIST=0; SCHEDULED=0; ACTION=run
 W=""; B=""; CHILD=""; PR_STATE=""; TODAY=""; HOUR=""; SUNDAY=""; BRANCH=""; NEED_PR=0
 OBS=0; RISKS=0; QS=0; SURVEY_DATE=""
+CFO_REPO=""; QUALITY_REPO=""; STAGED=""; STEP=""; CHECK_CODE=0
 
 usage() { sed -n '/^# Usage:/,/^# End of usage\.$/p' "$SELF" | sed '$d' | sed 's/^# \{0,3\}//' >&2; exit 2; }
 
@@ -84,6 +93,10 @@ parse_args() {
       --home) [ $# -ge 2 ] || usage; HOME_DIR=$2; shift 2 ;;
       --sensors) [ $# -ge 2 ] || usage; SENSORS=$2; shift 2
         [[ $SENSORS =~ $SENSORS_RE ]] || { echo "Pass --sensors as lowercase names separated by commas." >&2; usage; } ;;
+      --cfo-repo) [ $# -ge 2 ] || usage; CFO_REPO=$2; shift 2
+        [[ $CFO_REPO =~ $REPO_RE ]] || { echo "Pass --cfo-repo OWNER/NAME." >&2; usage; } ;;
+      --quality-repo) [ $# -ge 2 ] || usage; QUALITY_REPO=$2; shift 2
+        [[ $QUALITY_REPO =~ $REPO_RE ]] || { echo "Pass --quality-repo OWNER/NAME." >&2; usage; } ;;
       --dry-run) DRY_RUN=1; shift ;;
       --print-plist) PRINT_PLIST=1; shift ;;
       --scheduled) SCHEDULED=1; shift ;;
@@ -120,6 +133,7 @@ manage_agent() {
       /bin/bash "$SELF" --repo "$REPO" --projects "$PROJECTS" --owner "$OWNER" \
         ${LAUNCH_AGENTS:+--launch-agents "$LAUNCH_AGENTS"} ${TASKS_DIR:+--tasks-dir "$TASKS_DIR"} ${HOME_DIR:+--home "$HOME_DIR"} \
         ${SENSORS:+--sensors "$SENSORS"} \
+        ${CFO_REPO:+--cfo-repo "$CFO_REPO"} ${QUALITY_REPO:+--quality-repo "$QUALITY_REPO"} \
         --print-plist > "$PLIST.tmp" || { rm -f "$PLIST.tmp"; exit 2; }
       if command -v plutil >/dev/null; then plutil -lint -s "$PLIST.tmp"; fi
       mv "$PLIST.tmp" "$PLIST"
@@ -163,13 +177,17 @@ manage_agent() {
 print_plist() {
   local value extra=""
   [ -f "$CONTEXT_AUDIT" ] || { echo "context_audit.py is not beside this script in the kit (plugins/bstack/skills/context-audit/scripts/); install from an agent-kit checkout." >&2; exit 2; }
-  for value in "$SELF" "$REPO" "$OWNER" "$PROJECTS" "$LAUNCH_AGENTS" "$TASKS_DIR" "$HOME_DIR" "$JOB_PATH" "$LOGFILE"; do
+  [ -z "$CFO_REPO" ] || [ -f "$CFO_BOOKS" ] || { echo "books.py is not beside this script in the kit (plugins/cfo/skills/cfo-books/scripts/); install from an agent-kit checkout." >&2; exit 2; }
+  [ -z "$QUALITY_REPO" ] || [ -f "$QUALITY_PY" ] || { echo "quality.py is not beside this script in the kit (plugins/bstack/skills/qualitydirector/scripts/); install from an agent-kit checkout." >&2; exit 2; }
+  for value in "$SELF" "$REPO" "$OWNER" "$PROJECTS" "$LAUNCH_AGENTS" "$TASKS_DIR" "$HOME_DIR" "$JOB_PATH" "$LOGFILE" "$CFO_REPO" "$QUALITY_REPO"; do
     [ -z "$value" ] || [[ $value =~ $SAFE_PATH_RE ]] || { echo "A value for the launch agent has a character a plist cannot hold safely: use plain letters, digits, spaces and . _ / ~ + @ : -" >&2; exit 2; }
   done
   [ -z "$LAUNCH_AGENTS" ] || extra="$extra<string>--launch-agents</string><string>$LAUNCH_AGENTS</string>"
   [ -z "$TASKS_DIR" ] || extra="$extra<string>--tasks-dir</string><string>$TASKS_DIR</string>"
   [ -z "$HOME_DIR" ] || extra="$extra<string>--home</string><string>$HOME_DIR</string>"
   [ -z "$SENSORS" ] || extra="$extra<string>--sensors</string><string>$SENSORS</string>"
+  [ -z "$CFO_REPO" ] || extra="$extra<string>--cfo-repo</string><string>$CFO_REPO</string>"
+  [ -z "$QUALITY_REPO" ] || extra="$extra<string>--quality-repo</string><string>$QUALITY_REPO</string>"
   cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -402,8 +420,21 @@ push_brief() {
 }
 
 allowed_name() {
-  case "$1" in observations.csv|risks.csv|questions.md) return 0 ;; esac
-  return 1
+  case "$1" in
+    observations.csv|risks.csv|questions.md) return 0 ;;
+    inputs/cfo.json) [ -n "$CFO_REPO" ] ;;
+    inputs/quality.json) [ -n "$QUALITY_REPO" ] ;;
+    *) return 1 ;;
+  esac
+}
+
+allowed_words() {
+  local names=(observations.csv risks.csv questions.md) words last
+  [ -z "$CFO_REPO" ] || names+=(inputs/cfo.json)
+  [ -z "$QUALITY_REPO" ] || names+=(inputs/quality.json)
+  last=$((${#names[@]} - 1))
+  words=$(printf '%s, ' "${names[@]:0:$last}")
+  printf '%s and %s' "${words%, }" "${names[$last]}"
 }
 
 # Sets OBS, RISKS and QS from the survey's own counts line, and nothing else of its report.
@@ -447,10 +478,83 @@ read_launchd_list() {
   LC_ALL=C awk -F '\t' -v own="$LABEL" '$3 == own { found = 1 } END { exit !found }' "$W/launchd.list" || finish failed "$NOT_LISTED"
 }
 
+check_books() {
+  CHECK_CODE=0
+  bg "${PY[@]}" "$ARCH_PY" check "$B" --base origin/main >"$W/check.out" 2>"$W/check.err" || CHECK_CODE=$?
+  [ "$CHECK_CODE" = 0 ]
+}
+
 run_check() {
-  local code=0
-  bg "${PY[@]}" "$ARCH_PY" check "$B" --base origin/main >"$W/check.out" 2>"$W/check.err" || code=$?
-  [ "$code" = 0 ] || finish failed "check exited $code; nothing committed or pushed"
+  check_books || finish failed "check exited $CHECK_CODE; nothing committed or pushed"
+}
+
+# A symlink is checked out as a small text file, so no summary reads outside its clone or from a device,
+# and a download that stalls for a minute gives up.
+clone_input() {
+  git_safe clone -q -c core.symlinks=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 "$1" "$2" >/dev/null 2>&1
+}
+
+# True when git lists exactly this path as changed: not ignored, and not tracked under another case.
+listed_as_changed() {
+  local rec
+  g status --porcelain=v1 -z --untracked-files=all >"$W/listed.out" 2>/dev/null || return 1
+  while IFS= read -r -d '' rec; do
+    [ "${rec:3}" != "$1" ] || return 0
+  done <"$W/listed.out"
+  return 1
+}
+
+summarize_input() {
+  case "$1" in
+    cfo) bg "${PY[@]}" "$CFO_BOOKS" summary "$W/cfo-books" --month "${TODAY%-*}" --as-of "$TODAY" --json ;;
+    quality) bg "${PY[@]}" "$QUALITY_PY" summary "$W/quality-books" --json ;;
+  esac
+}
+
+# Puts one role's summary at inputs/NAME.json, or leaves the clone as it was, sets STEP to what failed
+# and returns 1. The caller tests the result, so set -e and the ERR trap are off in here: every command
+# that can fail says what happens then. Adds NAME to STAGED only when the file changed.
+stage_input() {
+  local name=$1 url=$2 folder="$B/inputs" dest new had=0 made=0
+  dest="$folder/$name.json"; new="$W/$name.json"
+  STEP=clone
+  clone_input "$url" "$W/$name-books" || return 1
+  STEP=summary
+  summarize_input "$name" >"$new" 2>"$W/$name.err" || return 1
+  STEP=json
+  py 'import json, sys
+with open(sys.argv[1], "rb") as handle:
+    value = json.load(handle)
+sys.exit(0 if isinstance(value, dict) and value else 1)' "$new" >/dev/null 2>&1 || return 1
+  STEP=symlink
+  [ ! -L "$folder" ] && [ ! -L "$dest" ] || return 1
+  STEP=write
+  [ ! -e "$dest" ] || [ -f "$dest" ] || return 1
+  ! cmp -s "$new" "$dest" || return 0
+  if [ ! -d "$folder" ]; then mkdir "$folder" 2>/dev/null || return 1; made=1; fi
+  if [ -f "$dest" ]; then mv "$dest" "$W/$name.previous" 2>/dev/null || return 1; had=1; fi
+  if cp "$new" "$dest" 2>/dev/null; then
+    STEP=path
+    if listed_as_changed "inputs/$name.json"; then
+      STEP=check
+      if check_books; then STAGED="${STAGED:+$STAGED, }$name"; return 0; fi
+    fi
+  fi
+  if [ "$had" = 1 ]; then
+    mv -f "$W/$name.previous" "$dest" 2>/dev/null || finish failed "could not restore inputs/$name.json; nothing committed or pushed"
+  else
+    rm -f "$dest" 2>/dev/null || finish failed "could not restore inputs/$name.json; nothing committed or pushed"
+    [ "$made" = 0 ] || rmdir "$folder" 2>/dev/null || true
+  fi
+  return 1
+}
+
+not_staged() { echo "arch-survey: $1 summary not staged ($STEP)"; }
+
+# One input at a time, so one bad summary does not cost the other or the day's rows.
+stage_inputs() {
+  [ -z "$CFO_REPO" ] || stage_input cfo "${ARCH_CFO_CLONE_URL:-https://github.com/$CFO_REPO.git}" || not_staged cfo
+  [ -z "$QUALITY_REPO" ] || stage_input quality "${ARCH_QUALITY_CLONE_URL:-https://github.com/$QUALITY_REPO.git}" || not_staged quality
 }
 
 ensure_pr() {
@@ -493,13 +597,15 @@ run_job() {
     [ "$code" = 0 ] || finish failed "survey exited $code on $BRANCH"
     report_survey
     run_check
-    finish dry-run "would add $OBS observations, $RISKS risks, $QS questions to $BRANCH; nothing pushed, no pull request opened"
+    stage_inputs
+    finish dry-run "would add $OBS observations, $RISKS risks, $QS questions to $BRANCH${STAGED:+; would stage $STAGED}; nothing pushed, no pull request opened"
   fi
 
   bg "${PY[@]}" "$ARCH_PY" "${SURVEY[@]}" >"$W/survey.out" 2>"$W/survey.err" || code=$?
   [ "$code" = 0 ] || finish failed "survey exited $code on $BRANCH"
   report_survey
   run_check
+  stage_inputs
 
   local rec path stray=0 add=()
   g status --porcelain=v1 -z --untracked-files=all >"$W/status.out" 2>/dev/null || finish failed "could not read the clone's changes"
@@ -507,15 +613,15 @@ run_job() {
     path=${rec:3}
     if allowed_name "$path"; then add+=("$path"); else stray=1; fi
   done <"$W/status.out"
-  [ "$stray" = 0 ] || finish failed "a file other than observations.csv, risks.csv and questions.md changed; nothing committed or pushed"
+  [ "$stray" = 0 ] || finish failed "a file other than $(allowed_words) changed; nothing committed or pushed"
 
   if [ ${#add[@]} = 0 ]; then
     ensure_pr
     finish nothing-to-add "survey added nothing"
   fi
 
-  g add -- "${add[@]}"
-  g commit -q -m "Survey $SURVEY_DATE: $OBS observations, $RISKS risks, $QS questions" \
+  g add -- "${add[@]}" >/dev/null 2>&1 || finish failed "could not add the changed files"
+  g commit -q -m "Survey $SURVEY_DATE: $OBS observations, $RISKS risks, $QS questions${STAGED:+; staged $STAGED}" \
     -m "Added by the Mac job (agent-kit plugins/architecture daily-survey.sh)." >/dev/null 2>&1 || finish failed "commit"
   local committed=0 other=0
   g diff --name-only -z HEAD~1 HEAD >"$W/commit-files.out" 2>/dev/null || finish failed "could not read the commit"
@@ -523,7 +629,7 @@ run_job() {
     committed=$((committed + 1))
     allowed_name "$path" || other=1
   done <"$W/commit-files.out"
-  { [ "$committed" -gt 0 ] && [ "$other" = 0 ]; } || finish failed "the commit holds a file other than observations.csv, risks.csv and questions.md; nothing pushed"
+  { [ "$committed" -gt 0 ] && [ "$other" = 0 ]; } || finish failed "the commit holds a file other than $(allowed_words); nothing pushed"
   code=0
   push_brief "$BRANCH" || code=$?
   [ "$code" != 3 ] || finish failed "refused a branch that is not arch/brief-DATE"
@@ -532,7 +638,7 @@ run_job() {
   sent=$(g rev-parse --short HEAD)
   echo "arch-survey: sent $sent to $BRANCH"
   ensure_pr
-  finish pushed "$OBS observations, $RISKS risks, $QS questions on $BRANCH"
+  finish pushed "$OBS observations, $RISKS risks, $QS questions${STAGED:+, staged $STAGED} on $BRANCH"
 }
 
 main() {

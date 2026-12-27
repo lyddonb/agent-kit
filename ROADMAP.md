@@ -1397,8 +1397,9 @@ priority and a trigger line (R51's reader lists it as open, once R51 is built).
 **Prioritize when:** two R54 briefs have merged.
 **Status (2026-12-26):** in progress. The proposal file, its checks, the headroom line and the brief's
 proposal text are in architecture 0.9.0. An accepted risk writes its decision record and roadmap
-entry in 0.10.0. Next: the daily job stages the two summaries. The knowledge-base notes moved to R57,
-which owns the map from risks to notes.
+entry in 0.10.0. The daily job can stage the two summaries in 0.11.0. Next: the books take the new
+version and the brief steps, and the owner re-installs the job with the two flags. The knowledge-base
+notes moved to R57, which owns the map from risks to notes.
 
 ### R56. Structure sensors
 **What:** Three more rule-based sensors: churn and size per file over time, files that most
