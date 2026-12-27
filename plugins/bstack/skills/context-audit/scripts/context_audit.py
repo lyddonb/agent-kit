@@ -7,6 +7,7 @@ Usage:
     python3 context_audit.py claims FILE [FILE ...]
     python3 context_audit.py reads REPO [REPO ...] [--claude-logs DIR] [--since YYYY-MM-DD] [--json]
     python3 context_audit.py decide PREREG_JSON SCORES_CSV [--json]
+    python3 context_audit.py spread PREREG_JSON SCORES_CSV [--json]
     python3 context_audit.py stamp REPO [--report PATH] [--date YYYY-MM-DD]
     python3 context_audit.py due REPO [REPO ...] [--max-age-days N] [--growth F] [--json]
 
@@ -20,7 +21,10 @@ to `condition,replicate,score` rows. A row with an empty score has no score (its
 failed) and stays out of the median. When the rule's `exercises` names the text a condition
 exists to test, the rows need an `opened` column (names joined by `;`), and a replicate that
 opened none of that text is void and stays out too. It names each compared condition the rule
-leaves unchecked. `stamp` records an audit in the repo's
+leaves unchecked, and prints each pair's gap beside the widest gap between replicates of one
+condition on one task. A row with an `item` (one probe or rubric item) is that replicate's score
+on that item and takes no part in `decide`. `spread` reads the same two files and lists each item
+on which the scored replicates of one condition disagree. `stamp` records an audit in the repo's
 `.agents/context-audit.json`; `due` compares that record with today.
 
 Exit 0 on success; 1 when `decide` drops a text set or `due` finds a repo due; 2 on bad usage, an
@@ -402,6 +406,8 @@ class Replicate:
     name: str
     score: float | None
     opened: frozenset[str]
+    task: str = ""
+    item: str = ""
 
 
 class RuleError(ValueError):
@@ -450,35 +456,91 @@ def parse_replicates(rows: list[dict], rule: Rule) -> list[Replicate]:
             raise RuleError(f"line {n}: score {raw!r} is neither a number nor empty") from None
         if not condition:
             raise RuleError(f"line {n}: needs a condition")
-        if condition in rule.exercises and row.get("opened") is None:
+        task, item = (row.get("task") or "").strip(), (row.get("item") or "").strip()
+        if not item and condition in rule.exercises and row.get("opened") is None:
             raise RuleError(f"line {n}: the rule's exercises names condition {condition}, "
                             "so its rows need an opened column")
         opened = frozenset(name.strip() for name in (row.get("opened") or "").split(";") if name.strip())
-        name = "/".join(part for part in (row.get("task"), row.get("replicate") or str(n - 1)) if part)
-        replicates.append(Replicate(condition, name, score, opened))
+        name = "/".join(part for part in (task, row.get("replicate") or str(n - 1)) if part)
+        replicates.append(Replicate(condition, name, score, opened, task, item))
     return replicates
 
 
-def cmd_decide(args: argparse.Namespace) -> int:
-    prereg_path = Path(args.prereg)
+def read_ablation(prereg: str, scores: str) -> tuple[Rule, list[Replicate]]:
     try:
-        rule = parse_rule(json.loads(prereg_path.read_text(encoding="utf-8")))
+        rule = parse_rule(json.loads(Path(prereg).read_text(encoding="utf-8")))
     except (OSError, ValueError) as err:
-        print(f"error: {args.prereg}: {err}", file=sys.stderr)
+        raise RuleError(f"{prereg}: {err}") from err
+    try:
+        with open(scores, newline="", encoding="utf-8") as handle:
+            return rule, parse_replicates(list(csv.DictReader(handle)), rule)
+    except (OSError, RuleError) as err:
+        raise RuleError(f"{scores}: {err}") from err
+
+
+def totals_by_standing(rule: Rule, replicates: list[Replicate]) -> dict[tuple[str, str], list[Replicate]]:
+    by_standing: dict[tuple[str, str], list[Replicate]] = {}
+    for rep in replicates:
+        if not rep.item:
+            by_standing.setdefault((rep.condition, rule.standing(rep)), []).append(rep)
+    return by_standing
+
+
+def widest_gap(scored: list[Replicate]) -> tuple[float, str]:
+    by_task: dict[str, list[float]] = {}
+    for rep in scored:
+        by_task.setdefault(rep.task, []).append(rep.score)
+    return max((max(scores) - min(scores), task) for task, scores in by_task.items())
+
+
+def cmd_spread(args: argparse.Namespace) -> int:
+    try:
+        rule, replicates = read_ablation(args.prereg, args.scores)
+    except RuleError as err:
+        print(f"error: {err}", file=sys.stderr)
         return 2
-    problem = rule_came_first(prereg_path, Path(args.scores))
+    by_standing = totals_by_standing(rule, replicates)
+    scored = {cond: reps for (cond, standing), reps in by_standing.items() if standing == "scored"}
+    counted = {(cond, rep.name) for cond, reps in scored.items() for rep in reps}
+    known = {(rep.condition, rep.name) for rep in replicates if not rep.item}
+    items: dict[tuple[str, str, str], dict[str, float]] = {}
+    for rep in replicates:
+        if rep.item and (rep.condition, rep.name) not in known:
+            print(f"error: {args.scores}: item {rep.item} of {rep.condition} {rep.name} has no row "
+                  "without an item, so nothing says whether that replicate counts", file=sys.stderr)
+            return 2
+        if rep.item and rep.score is not None and (rep.condition, rep.name) in counted:
+            items.setdefault((rep.condition, rep.task, rep.item), {})[rep.name] = rep.score
+    splits = [{"condition": cond, "task": task, "item": item, "scores": dict(sorted(scores.items()))}
+              for (cond, task, item), scores in sorted(items.items()) if len(set(scores.values())) > 1]
+    within = {cond: dict(zip(("gap", "task"), widest_gap(reps))) for cond, reps in sorted(scored.items())}
+    if args.json:
+        print(json.dumps({"items": len(items), "splits": splits, "within": within}))
+        return 0
+    if not items:
+        print("no item rows among scored replicates: add one row per replicate per probe and rubric item, "
+              "with the item's name in an item column")
+    for s in splits:
+        where = "/".join(part for part in (s["task"], s["item"]) if part)
+        print(f"split {s['condition']} {where}: " + ", ".join(f"{name} {score:g}" for name, score in s["scores"].items()))
+    if items and not splits:
+        print(f"no item splits inside a condition ({len(items)} items)")
+    for cond, w in within.items():
+        print(f"widest total gap inside {cond}: {w['gap']:g}" + (f" (task {w['task']})" if w["task"] else ""))
+    return 0
+
+
+def cmd_decide(args: argparse.Namespace) -> int:
+    try:
+        rule, replicates = read_ablation(args.prereg, args.scores)
+    except RuleError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
+    problem = rule_came_first(Path(args.prereg), Path(args.scores))
     if problem:
         print(f"error: {problem}; commit the rule before the runs and the scores after them", file=sys.stderr)
         return 2
-    try:
-        with open(args.scores, newline="", encoding="utf-8") as handle:
-            replicates = parse_replicates(list(csv.DictReader(handle)), rule)
-    except (OSError, RuleError) as err:
-        print(f"error: {args.scores}: {err}", file=sys.stderr)
-        return 2
-    by_standing: dict[tuple[str, str], list[Replicate]] = {}
-    for rep in replicates:
-        by_standing.setdefault((rep.condition, rule.standing(rep)), []).append(rep)
+    by_standing = totals_by_standing(rule, replicates)
     compared = list(dict.fromkeys(cond for pair in rule.pairs for cond in pair))
     unchecked = [cond for cond in compared if cond not in rule.exercises]
     left_out = [f"exposure not checked: {', '.join(unchecked)}"] if unchecked else []
@@ -504,6 +566,9 @@ def cmd_decide(args: argparse.Namespace) -> int:
         verdicts.append({"larger": larger, "smaller": smaller, "median_larger": big,
                          "median_smaller": small, "margin": rule.margin,
                          "keep_larger": big - small >= rule.margin,
+                         "gap": big - small,
+                         "within_larger": widest_gap(by_standing[(larger, "scored")])[0],
+                         "within_smaller": widest_gap(by_standing[(smaller, "scored")])[0],
                          "exposure_unchecked": [c for c in (larger, smaller) if c in unchecked],
                          **{f"{standing}_{side}": len(by_standing.get((cond, standing), []))
                             for side, cond in (("larger", larger), ("smaller", smaller))
@@ -516,7 +581,9 @@ def cmd_decide(args: argparse.Namespace) -> int:
         for v in verdicts:
             word = "keep" if v["keep_larger"] else "drop"
             print(f"{word} {v['larger']}: median {v['median_larger']:g} vs {v['smaller']} "
-                  f"{v['median_smaller']:g}, needs a lead of {v['margin']:g}")
+                  f"{v['median_smaller']:g}, needs a lead of {v['margin']:g}; gap {v['gap']:g}, "
+                  f"widest gap inside {v['larger']} {v['within_larger']:g}, "
+                  f"inside {v['smaller']} {v['within_smaller']:g}")
     return 0 if all(v["keep_larger"] for v in verdicts) else 1
 
 
@@ -599,6 +666,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("scores")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_decide)
+    p = sub.add_parser("spread", help="list the items on which scored replicates of one condition disagree")
+    p.add_argument("prereg")
+    p.add_argument("scores")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_spread)
     p = sub.add_parser("stamp", help="record an audit in REPO/.agents/context-audit.json")
     p.add_argument("repo")
     p.add_argument("--report", default="")

@@ -7,6 +7,13 @@
 # kitgen renders this into docs/CHANGELOG.md and into the beau-help skill, which shows
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
+- date: 2026-12-27
+  plugin: bstack
+  version: 0.80.0
+  changes:
+    - "context-audit's new `spread` command lists the probes and rubric items on which replicates of one condition disagree. Add an `item` column to the scores, with one row per replicate per item beside its total."
+    - "`decide` prints each compared pair's gap beside the widest gap inside each of its conditions, so a lead smaller than the noise shows. The verdict still follows the pre-registered margin."
+
 - date: 2026-12-26
   plugin: bstack
   version: 0.79.0
