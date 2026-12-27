@@ -34,11 +34,15 @@ def make_repo(root: Path, name: str, files: dict) -> Path:
     return repo
 
 
-def run(*argv: str) -> tuple[int, str]:
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+def run_both(*argv: str) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = ca.main(list(argv))
-    return code, out.getvalue()
+    return code, out.getvalue(), err.getvalue()
+
+
+def run(*argv: str) -> tuple[int, str]:
+    return run_both(*argv)[:2]
 
 
 SKILL = "---\nname: demo\ndescription: Demo skill for tests.\n---\n\n# Demo\n\nDo one thing. Then another.\n"
@@ -118,6 +122,23 @@ class ReadsTest(unittest.TestCase):
             "ROADMAP.md": 1, "docs/GUIDE.md": 1, "docs/UNUSED.md": 0,
             "plugins/p/skills/demo/SKILL.md": 1, "plugins/p/skills/demo/references/more.md": 1,
         }, "git add is not a read; a variable set in the same command resolves; an installed skill path maps back")
+
+    def test_an_invoked_skill_recorded_from_reads_passes_decide_and_an_unused_one_is_void(self):
+        text = "kit/plugins/p/skills/demo/SKILL.md"
+        exp = make_repo(self.tmp, "exp", {"prereg.json": json.dumps({
+            "compare": [["A", "B"]], "margin": 2, "min_replicates": 1, "exercises": {"A": [text]}})})
+        rows = ["condition,replicate,score,opened"]
+        for name, tool_use in (("used", {"name": "Skill", "input": {"skill": "p:demo"}}),
+                               ("unused", {"name": "Bash", "input": {"command": "ls"}})):
+            self.transcript(tool_use)
+            code, out = run("reads", str(self.repo), "--claude-logs", str(self.logs), "--json")
+            opened = [f"{f['repo']}/{f['path']}" for f in json.loads(out)["files"] if f["opened"]]
+            rows.append(f"A,{name},10,{';'.join(opened)}")
+        (exp / "scores.csv").write_text("\n".join([*rows, "B,b,7,"]) + "\n", encoding="utf-8")
+        commit_all(exp, "scores")
+        code, out = run("decide", str(exp / "prereg.json"), str(exp / "scores.csv"))
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"void A: unused opened none of {text}", out)
 
     def test_slash_command_counts_as_a_skill_load(self):
         lines = [
@@ -202,6 +223,110 @@ class DecideTest(unittest.TestCase):
     def test_refuses_too_few_replicates(self):
         self.write_scores([9, 9], [1, 1, 1])
         self.assertEqual(self.decide()[0], 2)
+
+    def test_empty_score_is_no_score_not_a_zero(self):
+        self.write_scores([9, 9, 10, ""], [7, 6, 7])
+        code, out = self.decide()
+        self.assertEqual(code, 0, "a failed judge scored 0 would pull A's median to 9 and drop A: " + out)
+        self.assertIn("no score A: 3", out)
+
+    def test_says_when_no_condition_had_its_exposure_checked(self):
+        self.write_scores([9, 9, 10], [7, 6, 7])
+        self.assertIn("exposure not checked: A, C", self.decide()[1],
+                      "a rule without exercises must not look like one that passed the check")
+
+    def test_refuses_when_unscored_replicates_leave_too_few(self):
+        self.write_scores([9, 9, ""], [7, 6, 7])
+        code, _, err = run_both("decide", str(self.prereg), str(self.scores))
+        self.assertEqual(code, 2, err)
+        self.assertIn("condition A has 2 scored replicates, needs 3", err)
+
+    def test_refuses_a_score_that_is_not_a_number(self):
+        self.write_scores([9, 9, "n/a"], [7, 6, 7])
+        self.assertEqual(self.decide()[0], 2, "only an empty score means no score")
+
+
+class DecideExposureTest(unittest.TestCase):
+    TEXT = ["kit/skills/mode/SKILL.md", "kit/skills/proof/SKILL.md"]
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = make_repo(self.tmp, "exp", {"prereg.json": json.dumps({
+            "compare": [["A", "B"]], "margin": 2, "min_replicates": 3, "exercises": {"A": self.TEXT}})})
+        self.prereg = self.repo / "prereg.json"
+        self.scores = self.repo / "scores.csv"
+
+    def write_scores(self, rows: list, header: str = "condition,replicate,score,opened") -> None:
+        self.scores.write_text("\n".join([header, *rows]) + "\n", encoding="utf-8")
+        commit_all(self.repo, "scores")
+
+    def decide(self, *flags: str) -> tuple[int, str, str]:
+        return run_both("decide", str(self.prereg), str(self.scores), *flags)
+
+    def test_refuses_a_condition_whose_replicates_never_opened_the_text_under_test(self):
+        self.write_scores(["A,a1,10,kit/AGENTS.md", "A,a2,10,", "A,a3,8,", "B,b1,10,", "B,b2,10,", "B,b3,9,"])
+        code, out, err = self.decide()
+        self.assertEqual(code, 2, "replicates that never used the text must not produce a verdict: " + out)
+        self.assertIn("condition A has 0 scored replicates, needs 3", err)
+        self.assertIn("void A: a1, a2, a3 opened none of kit/skills/mode/SKILL.md, kit/skills/proof/SKILL.md", err)
+        self.assertNotIn("drop A", out + err)
+
+    def test_void_replicate_stays_out_of_the_median(self):
+        self.write_scores(["A,a1,10,kit/skills/mode/SKILL.md", "A,a2,10,kit/skills/proof/SKILL.md;kit/AGENTS.md",
+                           "A,a3,9,kit/skills/mode/SKILL.md", "A,a4,0,kit/AGENTS.md",
+                           "A,a5,0,", "B,b1,7,", "B,b2,6,", "B,b3,7,"])
+        code, out, _ = self.decide()
+        self.assertEqual(code, 0, "with a4 and a5 counted, A's median is 9 and A is dropped: " + out)
+        self.assertIn("void A: a4, a5 opened none of", out)
+        self.assertIn("keep A: median 10 vs B 7", out)
+
+    def test_json_counts_what_was_left_out(self):
+        self.write_scores(["A,a1,10,kit/skills/mode/SKILL.md", "A,a2,10,kit/skills/mode/SKILL.md",
+                           "A,a3,9,kit/skills/mode/SKILL.md", "A,a4,3,", "B,b1,7,", "B,b2,6,", "B,b3,7,", "B,b4,,"])
+        code, out, _ = self.decide("--json")
+        verdict = json.loads(out)[0]
+        self.assertEqual((code, verdict["void_larger"], verdict["unscored_larger"],
+                          verdict["void_smaller"], verdict["unscored_smaller"]), (0, 1, 0, 0, 1))
+
+    def test_condition_the_rule_does_not_name_is_never_void(self):
+        self.write_scores(["A,a1,10,kit/skills/mode/SKILL.md", "A,a2,10,kit/skills/mode/SKILL.md",
+                           "A,a3,9,kit/skills/mode/SKILL.md", "B,b1,7,", "B,b2,6,", "B,b3,7,"])
+        code, out, _ = self.decide()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("void", out)
+
+    def test_refuses_scores_without_an_opened_column(self):
+        self.write_scores(["A,a1,10", "A,a2,10", "A,a3,9", "B,b1,7", "B,b2,6", "B,b3,7"],
+                          header="condition,replicate,score")
+        code, _, err = self.decide()
+        self.assertEqual(code, 2, "exposure that was never recorded must not pass as exposure")
+        self.assertIn("opened column", err)
+
+    def test_names_replicates_by_task_when_scores_span_tasks(self):
+        self.write_scores(["t1,A,1,10,", "t8,A,1,10,", "t8,A,2,8,", "t1,B,1,10,", "t1,B,2,10,", "t8,B,1,9,"],
+                          header="task,condition,replicate,score,opened")
+        self.assertIn("void A: t1/1, t8/1, t8/2 opened none of", self.decide()[2])
+
+    def test_says_which_compared_condition_was_not_checked(self):
+        self.write_scores(["A,a1,10,kit/skills/mode/SKILL.md", "A,a2,10,kit/skills/mode/SKILL.md",
+                           "A,a3,9,kit/skills/mode/SKILL.md", "B,b1,7,", "B,b2,6,", "B,b3,7,"])
+        code, out, _ = self.decide()
+        self.assertIn("exposure not checked: B\n", out)
+        self.assertEqual(json.loads(self.decide("--json")[1])[0]["exposure_unchecked"], ["B"])
+
+    def test_refuses_exercises_for_a_condition_compare_does_not_name(self):
+        self.prereg.write_text(json.dumps({"compare": [["A", "B"]], "margin": 2, "exercises": {"a": self.TEXT}}))
+        commit_all(self.repo, "rule")
+        self.write_scores(["A,a1,10,", "A,a2,10,", "A,a3,9,", "B,b1,7,", "B,b2,6,", "B,b3,7,"])
+        code, _, err = self.decide()
+        self.assertEqual(code, 2, "a mistyped condition would switch the check off without a word")
+        self.assertIn("exercises names a, which compare does not", err)
+
+    def test_refuses_an_empty_exercises_list(self):
+        self.prereg.write_text(json.dumps({"compare": [["A", "B"]], "margin": 2, "exercises": {"A": []}}))
+        commit_all(self.repo, "rule")
+        self.write_scores(["A,a1,10,", "A,a2,10,", "A,a3,9,", "B,b1,7,", "B,b2,6,", "B,b3,7,"])
+        self.assertEqual(self.decide()[0], 2, "an empty list would make the check pass on nothing")
 
 
 class DueTest(unittest.TestCase):

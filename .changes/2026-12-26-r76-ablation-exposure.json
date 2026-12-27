@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "goal": "Stop an ablation verdict from resting on replicates that never used the text under test, as R72's did.",
+  "changed": [
+    "A pre-registration can name, under `exercises`, the on-demand text each condition exists to test. With an `opened` column in the scores, `context_audit.py decide` leaves out a replicate that opened none of it and lists it as void.",
+    "A row with an empty score has no score (its judge or probes failed) and stays out of the median. A score that is neither a number nor empty is still refused.",
+    "`decide` names each compared condition the rule leaves unchecked, refuses a condition left under `min_replicates`, and refuses an `exercises` key that `compare` does not name.",
+    "`ablation.md` says how to record `exercises`, `opened` and a failed judge."
+  ],
+  "claims": [
+    {
+      "claim": "On an ablation shaped like R72, where no replicate of a condition opened its text, `decide` refuses and names the condition and the unopened files instead of printing a drop verdict.",
+      "verdict": "VERIFIED",
+      "check": "verify-work by hand: the real `context_audit.py decide` on made-up committed files, against the same command on origin/main, which prints `drop A`; the new decide tests fail on origin/main's script and pass with the change; a replay of a past ablation's real scores refuses where origin/main dropped",
+      "commit": "9d3d413",
+      "record": ".changes/2026-12-26-r76-ablation-exposure/proof.txt",
+      "remaining": "Nothing known."
+    },
+    {
+      "claim": "A void replicate and a replicate with an empty score stay out of the median, and a failed judge is never read as 0.",
+      "verdict": "VERIFIED",
+      "check": "the second run in the proof: with the void 0 counted the larger set's median falls; `decide` prints both left-out replicates and keeps the set",
+      "commit": "9d3d413",
+      "record": ".changes/2026-12-26-r76-ablation-exposure/proof.txt",
+      "remaining": "Nothing known."
+    },
+    {
+      "claim": "The names `reads --json` reports for an invoked skill are the names `exercises` and `opened` match on.",
+      "verdict": "VERIFIED",
+      "check": "a test builds the `opened` column from `reads --json` on a transcript with a Skill call and one without, and `decide` voids only the second; `reads` on real transcripts found the open in a session that invoked the skill and none in replicates that did not",
+      "commit": "9d3d413",
+      "record": ".changes/2026-12-26-r76-ablation-exposure/proof.txt",
+      "remaining": "Only Claude Code transcripts are read (R62's open gap). A skill loaded from a per-replicate config folder was checked by skill name, not on a real replicate."
+    },
+    {
+      "claim": "A real ablation harness fills the `opened` column.",
+      "verdict": "UNCHECKED",
+      "check": "none: no ablation has run since the change",
+      "commit": "9d3d413",
+      "record": ".changes/2026-12-26-r76-ablation-exposure/proof.txt",
+      "remaining": "Nothing writes the column for you; the harness that writes the scores must fill it from `reads --json`."
+    }
+  ],
+  "next": [
+    {
+      "item": "R77: report the items on which replicates of one condition disagree.",
+      "source": "ROADMAP.md R77",
+      "why_now": "Its dependency, R76, is done; its trigger also needs an ablation about to run, which is not the case yet.",
+      "impact": "Whoever reads an ablation sees which probes the loaded text leaves to chance, from replicates already paid for."
+    },
+    {
+      "item": "Have the next ablation's score-writing step fill `opened` from `reads --json`.",
+      "source": "inferred: the unchecked claim in this record",
+      "why_now": "Only when the next ablation is set up; without it `decide` refuses a rule that names `exercises`.",
+      "impact": "The person running the ablation gets a verdict instead of a refusal."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.79.0"
+  }
+}

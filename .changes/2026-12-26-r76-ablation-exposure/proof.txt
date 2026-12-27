@@ -1,0 +1,45 @@
+A made-up ablation shaped like R72: condition A exists to test one skill, and none of its three
+replicates opened it. prereg.json and scores.csv:
+
+{"compare": [["A", "B"]], "margin": 2, "min_replicates": 3, "exercises": {"A": ["kit/skills/mode/SKILL.md"]}}
+
+condition,replicate,score,opened
+A,a1,10,
+A,a2,10,
+A,a3,8,
+B,b1,10,
+B,b2,10,
+B,b3,9,
+
+$ context_audit.py decide prereg.json scores.csv   (origin/main, before)
+drop A: median 10 vs B 10, needs a lead of 2
+exit 1
+
+$ context_audit.py decide prereg.json scores.csv   (this change)
+error: condition A has 0 scored replicates, needs 3
+exposure not checked: B
+void A: a1, a2, a3 opened none of kit/skills/mode/SKILL.md
+exit 2
+
+Two replicates open the skill, a third has a failed judge (empty score), and one more is void:
+condition,replicate,score,opened
+A,a1,10,kit/skills/mode/SKILL.md
+A,a2,10,kit/skills/mode/SKILL.md
+A,a3,,kit/skills/mode/SKILL.md
+A,a4,9,kit/skills/mode/SKILL.md
+A,a5,0,
+B,b1,7,
+B,b2,6,
+B,b3,7,
+
+$ context_audit.py decide prereg.json scores.csv   (this change)
+exposure not checked: B
+void A: a5 opened none of kit/skills/mode/SKILL.md
+no score A: a3
+keep A: median 10 vs B 7, needs a lead of 2
+exit 0
+
+tests/test_context_audit.py: the new decide tests fail on origin/main's script and the module passes on this change.
+Real transcripts, pass or fail only: reads found no open of the skill in a past ablation's kept
+replicates whose verdict was overridden by hand (pass), and found the open in a session that invoked
+the skill by slash command, under the repo/path the reference documents (pass).
