@@ -50,7 +50,7 @@ The example shows one option. A real file has exactly three, in the order `conse
 | `undo` | `possible` false means a one-way door. `how` then says what it would take to live with it |
 | `recommendation.option` | One of the three kinds; it need not be `recommended` |
 | `recommendation.decision` | Needed when the option you recommend cannot be undone: the question id of an existing `decisions/Q<n>.md` in which the owner allowed it |
-| `entry` | The roadmap entry this option becomes if the owner picks it, so each option has its own. The owning repo may be public, so write it with no private name, path or figure. A `title` may not end in a dash and `done`, which the roadmap reader takes as finished work |
+| `entry` | The roadmap entry this option becomes if the owner picks it, so each option has its own. The owning repo may be public, so write it with no private name, path or figure. A `title` may not end in a dash and `done`, which the roadmap reader takes as finished work, or start like `step 2.`, which it takes as part of the id |
 
 A proposal on `main` is never edited. A changed mind is a new question and a new file.
 

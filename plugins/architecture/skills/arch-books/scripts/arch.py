@@ -7,7 +7,7 @@
         [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--dry-run]
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
         [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
-        [--base REF] [--dry-run]
+        [--option KIND] [--base REF] [--dry-run]
     uv run --python 3.12 arch.py roadmap-entry BOOKS --id A12 --roadmap PATH [--section TITLE] [--base REF] [--dry-run]
 
 Exit 0 when clean, 1 when the books have problems, 2 when an input is missing or unusable,
@@ -176,6 +176,7 @@ _REQUIREMENT_HEAD = re.compile(r"[A-Za-z0-9]")
 _PROPOSAL_FILE = re.compile(r"Q[1-9][0-9]*\.json")
 _DECISION_FILE = re.compile(r"Q[1-9][0-9]*\.md")
 _READS_AS_DONE = re.compile(r"\s+[—–-]+\s*done\.?$", re.IGNORECASE)
+_READS_AS_ID = re.compile(r"[a-z]+ \d+\.\s")
 DECISION_RISK = "- Risk: "
 DECISION_OPTION = "- Option: "
 ENTRY_LABELS = (("What", "what"), ("Where", "where"), ("Depends on", "depends_on"), ("Playbook", "playbook"),
@@ -1226,6 +1227,8 @@ def entry_title(value: Any, where: str) -> Iterator[str]:
     yield from written(value, where)
     if isinstance(value, str) and _READS_AS_DONE.search(f". {value}"):
         yield f'{where} ends in "- Done", which the roadmap reader takes as finished work'
+    if isinstance(value, str) and _READS_AS_ID.match(value):
+        yield f"{where} starts like 'step 2.', which the roadmap reader takes as part of the entry's id"
 
 
 MONEY_SHAPE = optional(matching(_MONEY, "null or a money string like 12.50"))

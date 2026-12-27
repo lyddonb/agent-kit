@@ -7,7 +7,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -331,9 +331,12 @@ class RoadmapEntryTests(EntryCase):
                 eol = b"\r\n" if b"\r\n" in before else b"\n"
                 start = after.index(b"### R8.")
                 end = after.index(b"(question Q3)") + len(b"(question Q3)")
-                head, tail = after[:start], after[end:]
-                self.assertTrue(before.startswith(head.rstrip(b"\r\n")), after)
-                self.assertTrue(before.endswith(tail.lstrip(b"\r\n")), after)
+                gaps = {"crlf": (eol, eol), "no final newline at the end of the tier": (eol + eol, b""),
+                        "heading straight after": (eol, eol + eol), "trailing blank lines": (eol, eol)}
+                lead, trail = gaps[name]
+                self.assertEqual(after[start - len(lead):start], lead)
+                self.assertEqual(after[end:end + len(trail)], trail)
+                self.assertEqual(after[:start - len(lead)] + after[end + len(trail):], before)
                 self.assertEqual(after.endswith(b"\n"), before.endswith(b"\n"))
                 self.assertEqual(after.count(b"\n"), after.count(eol))
                 self.assertIn(eol + eol + b"### R8.", after)
@@ -391,6 +394,30 @@ class RoadmapEntryTests(EntryCase):
         self.assertRefused(broken, 1, "problems", lambda: self.entry(broken, path))
 
 
+class HostileTextTests(EntryCase):
+    HOSTILE = ("x - Done", "**Status:** Done", "**Done 2026-01-01", "| a | b |", "step 2. x", "### R99. y",
+               "**Prioritize when:** never", "a **Risk:** A1 Q3")
+
+    def test_no_entry_text_changes_how_the_reader_takes_the_entry(self):
+        for key in arch.ENTRY_KEYS:
+            for text in self.HOSTILE:
+                value = proposal()
+                value["options"][2]["entry"][key] = text
+                books = self.staged(value)
+                if books.run("check")[0]:
+                    continue
+                with self.subTest(key=key, text=text):
+                    self.assertEqual(self.accept(books, "--option", "bold")[0], 0)
+                    path = self.target()
+                    code, out, err = self.entry(books, path)
+                    self.assertEqual(code, 0, out + err)
+                    items = roadmap.parse_roadmap("demo", path.read_text())[0]
+                    self.assertEqual([i.id for i in items], ["R7", "R9", "R8"])
+                    new = items[1]
+                    self.assertEqual((new.done, new.priority, new.status), (False, "P0", None))
+                    self.assertEqual(new.trigger, roadmap.clean(value["options"][2]["entry"]["prioritize_when"]))
+
+
 class TitleTests(EntryCase):
     def test_a_title_the_reader_would_take_as_done_is_a_problem(self):
         for title in ("Ship it - Done", "Ship it — done.", "Ship it –DONE", "—done"):
@@ -399,7 +426,12 @@ class TitleTests(EntryCase):
             value["options"][2]["entry"]["title"] = title
             with self.subTest(title):
                 self.assertProblem(self.staged(value), "options[2].entry.title ends in", title)
-        for title in ("Get it done", "Done with the old way", "Re-done"):
+        for title in ("step 2. Ship it", "unit 10. x"):
+            value = proposal()
+            value["options"][2]["entry"]["title"] = title
+            with self.subTest(title):
+                self.assertProblem(self.staged(value), "options[2].entry.title starts like", title)
+        for title in ("Get it done", "Done with the old way", "Re-done", "step 2.x", "Step 2. x"):
             value = proposal()
             value["options"][2]["entry"]["title"] = title
             with self.subTest(title):
