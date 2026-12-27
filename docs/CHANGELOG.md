@@ -3,7 +3,7 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
-## bstack 0.80.0 (2026-12-27)
+## bstack 0.80.0 (2026-12-26)
 
 - context-audit's new `spread` command lists the probes and rubric items on which replicates of one condition disagree. Add an `item` column to the scores, with one row per replicate per item beside its total.
 - `decide` prints each compared pair's gap beside the widest gap inside each of its conditions, so a lead smaller than the noise shows. The verdict still follows the pre-registered margin.

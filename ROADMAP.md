@@ -1031,7 +1031,7 @@ replicate with a failed judge is absent from the median, not scored 0.
 audit that reaches its ablation step.
 
 ### R77. An ablation reports where same-condition replicates disagree
-**Done 2026-12-27** in bstack 0.80.0. Scores take an `item` column for per-probe and per-rubric-item
+**Done 2026-12-26** in bstack 0.80.0. Scores take an `item` column for per-probe and per-rubric-item
 rows, `context_audit.py spread` lists the items that split inside one condition and each
 condition's widest total gap on one task, and `decide` prints each pair's gap beside those gaps.
 `decide`'s verdict still follows the pre-registered margin alone.

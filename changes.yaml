@@ -7,7 +7,7 @@
 # kitgen renders this into docs/CHANGELOG.md and into the beau-help skill, which shows
 # unseen entries in a session (and in Claude Code, once at session start after an update).
 
-- date: 2026-12-27
+- date: 2026-12-26
   plugin: bstack
   version: 0.80.0
   changes:

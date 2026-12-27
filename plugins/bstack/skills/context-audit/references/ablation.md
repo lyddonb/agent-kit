@@ -48,7 +48,7 @@ Strip branch names, commit ids, paths and notes from each result. A judge on a d
 python3 context_audit.py decide PREREG.json SCORES.csv
 ```
 
-Exit 1 means a larger set lost. It prints each void replicate, each one without a score and each compared condition `exercises` leaves unchecked, and takes medians over the rest. Exit 2 with `has N scored replicates` means a condition fell below `min_replicates`: run more replicates. Don't lower the number. `decide` also prints each pair's gap beside the widest gap between replicates of one condition on one task. A pair's gap smaller than the gap inside either of its conditions is within the noise: say so beside the verdict.
+Exit 1 means a larger set lost. It prints each void replicate, each one without a score and each compared condition `exercises` leaves unchecked, and takes medians over the rest. Exit 2 with `has N scored replicates` means a condition fell below `min_replicates`: run more replicates. Don't lower the number. `decide` also prints each pair's gap beside the widest gap between replicates of one condition on one task. A pair's gap is a difference of medians and the other is a largest swing, so this is a flag, not a test: when the lead is smaller than the widest swing inside either condition, say beside the verdict that it has not cleared the noise. `not measured` means no task has two scored replicates of that condition.
 
 ## Spread
 
@@ -56,6 +56,6 @@ Exit 1 means a larger set lost. It prints each void replicate, each one without 
 python3 context_audit.py spread PREREG.json SCORES.csv
 ```
 
-It lists each item on which the scored replicates of one condition disagree. Same text, same task, different result: the text leaves that item to chance. A probe that splits goes to the **correct** skill as a candidate check. A rubric item that splits becomes one line of text only when no check can make the call. Void replicates and rows without a score are left out, so a split is never a replicate that skipped the text.
+It lists each item on which the scored replicates of one condition disagree. Same text, same task, different result: the text leaves that item to chance. Group the splits by replicate first: one replicate that is the odd one out on every item of a task is one failed run to read, not that many findings. A probe that still splits goes to the **correct** skill as a candidate check. A rubric item that splits becomes one line of text only when no check can make the call. Void replicates and rows without a score are left out, so a split is never a replicate that skipped the text.
 
 Read every output yourself before you act on the verdict; if you disagree with the judge, suspect the rubric first and say so.

@@ -486,11 +486,16 @@ def totals_by_standing(rule: Rule, replicates: list[Replicate]) -> dict[tuple[st
     return by_standing
 
 
-def widest_gap(scored: list[Replicate]) -> tuple[float, str]:
+def widest_gap(scored: list[Replicate]) -> tuple[float, str] | None:
     by_task: dict[str, list[float]] = {}
     for rep in scored:
         by_task.setdefault(rep.task, []).append(rep.score)
-    return max((max(scores) - min(scores), task) for task, scores in by_task.items())
+    return max(((max(scores) - min(scores), task) for task, scores in by_task.items() if len(scores) > 1),
+               default=None)
+
+
+def gap_text(gap: float | None) -> str:
+    return "not measured" if gap is None else f"{gap:g}"
 
 
 def cmd_spread(args: argparse.Namespace) -> int:
@@ -511,22 +516,31 @@ def cmd_spread(args: argparse.Namespace) -> int:
             return 2
         if rep.item and rep.score is not None and (rep.condition, rep.name) in counted:
             items.setdefault((rep.condition, rep.task, rep.item), {})[rep.name] = rep.score
+    alone = sum(1 for scores in items.values() if len(scores) < 2)
+    compared = len(items) - alone
     splits = [{"condition": cond, "task": task, "item": item, "scores": dict(sorted(scores.items()))}
               for (cond, task, item), scores in sorted(items.items()) if len(set(scores.values())) > 1]
-    within = {cond: dict(zip(("gap", "task"), widest_gap(reps))) for cond, reps in sorted(scored.items())}
+    within = {cond: dict(zip(("gap", "task"), widest_gap(reps) or (None, None)))
+              for cond, reps in sorted(scored.items())}
     if args.json:
-        print(json.dumps({"items": len(items), "splits": splits, "within": within}))
+        print(json.dumps({"items": compared, "items_with_one_replicate": alone, "splits": splits,
+                          "within": within}))
         return 0
     if not items:
         print("no item rows among scored replicates: add one row per replicate per probe and rubric item, "
               "with the item's name in an item column")
+    if alone:
+        print(f"not compared: {alone} items have one scored replicate")
     for s in splits:
         where = "/".join(part for part in (s["task"], s["item"]) if part)
         print(f"split {s['condition']} {where}: " + ", ".join(f"{name} {score:g}" for name, score in s["scores"].items()))
-    if items and not splits:
-        print(f"no item splits inside a condition ({len(items)} items)")
+    if compared and not splits:
+        print(f"no item splits inside a condition ({compared} items compared)")
     for cond, w in within.items():
-        print(f"widest total gap inside {cond}: {w['gap']:g}" + (f" (task {w['task']})" if w["task"] else ""))
+        if w["gap"] is None:
+            print(f"widest total gap inside {cond}: not measured, no task has two scored replicates")
+        else:
+            print(f"widest total gap inside {cond}: {w['gap']:g}" + (f" (task {w['task']})" if w["task"] else ""))
     return 0
 
 
@@ -567,8 +581,8 @@ def cmd_decide(args: argparse.Namespace) -> int:
                          "median_smaller": small, "margin": rule.margin,
                          "keep_larger": big - small >= rule.margin,
                          "gap": big - small,
-                         "within_larger": widest_gap(by_standing[(larger, "scored")])[0],
-                         "within_smaller": widest_gap(by_standing[(smaller, "scored")])[0],
+                         "within_larger": (widest_gap(by_standing[(larger, "scored")]) or (None,))[0],
+                         "within_smaller": (widest_gap(by_standing[(smaller, "scored")]) or (None,))[0],
                          "exposure_unchecked": [c for c in (larger, smaller) if c in unchecked],
                          **{f"{standing}_{side}": len(by_standing.get((cond, standing), []))
                             for side, cond in (("larger", larger), ("smaller", smaller))
@@ -582,8 +596,8 @@ def cmd_decide(args: argparse.Namespace) -> int:
             word = "keep" if v["keep_larger"] else "drop"
             print(f"{word} {v['larger']}: median {v['median_larger']:g} vs {v['smaller']} "
                   f"{v['median_smaller']:g}, needs a lead of {v['margin']:g}; gap {v['gap']:g}, "
-                  f"widest gap inside {v['larger']} {v['within_larger']:g}, "
-                  f"inside {v['smaller']} {v['within_smaller']:g}")
+                  f"widest gap inside {v['larger']} {gap_text(v['within_larger'])}, "
+                  f"inside {v['smaller']} {gap_text(v['within_smaller'])}")
     return 0 if all(v["keep_larger"] for v in verdicts) else 1
 
 
