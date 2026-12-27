@@ -1,0 +1,41 @@
+The real daily-survey.sh, arch.py, books.py and quality.py on local repos of made-up books, with a stub gh.
+
+# both flags, --dry-run
+exit 0
+arch-survey: 2026-12-27 branch arch/brief-2026-11-29 dry_run 1
+arch-survey: dry-run (would add 2 observations, 1 risks, 0 questions to arch/brief-2026-11-29; would stage cfo, quality; nothing pushed, no pull request opened)
+
+# both flags
+exit 0
+arch-survey: 2026-12-27 branch arch/brief-2026-11-29 dry_run 0
+arch-survey: sent b32e106 to arch/brief-2026-11-29
+arch-survey: opened a pull request for arch/brief-2026-11-29
+arch-survey: pushed (2 observations, 1 risks, 0 questions, staged cfo, quality on arch/brief-2026-11-29)
+
+# files on the brief branch
+inputs/cfo.json
+inputs/quality.json
+observations.csv
+risks.csv
+
+# commit subject
+Survey 2026-12-27: 2 observations, 1 risks, 0 questions; staged cfo, quality
+
+# inputs/cfo.json holds month 2026-11 as of 2026-11-26
+# arch.py check --base origin/main passes on the pushed branch
+
+# the CFO repo cannot be cloned: the rows and the other summary still go
+exit 0
+arch-survey: 2026-12-27 branch arch/brief-2026-11-29 dry_run 0
+arch-survey: cfo summary not staged (clone)
+arch-survey: sent 016ec1f to arch/brief-2026-11-29
+arch-survey: opened a pull request for arch/brief-2026-11-29
+arch-survey: pushed (2 observations, 1 risks, 0 questions, staged quality on arch/brief-2026-11-29)
+
+# no flags: as before
+exit 0
+arch-survey: 2026-12-27 branch arch/brief-2026-11-29 dry_run 0
+arch-survey: sent fc85ef6 to arch/brief-2026-11-29
+arch-survey: opened a pull request for arch/brief-2026-11-29
+arch-survey: pushed (2 observations, 1 risks, 0 questions on arch/brief-2026-11-29)
+
