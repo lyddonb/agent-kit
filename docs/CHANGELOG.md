@@ -3,6 +3,11 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.79.0 (2026-12-26)
+
+- context-audit's `decide` scores only replicates that used the text under test. Name each condition's text under `exercises` in the pre-registration and add an `opened` column to the scores; a replicate that opened none of it is void and stays out of the median.
+- A row with an empty score has no score (its judge or probes failed) and is left out, not counted as 0. `decide` lists what it left out and refuses a condition left under `min_replicates`.
+
 ## bstack 0.78.3 (2026-12-23)
 
 - beau-help lists cfo 0.12.0, whose weekly Mac job books GitHub Actions usage.

@@ -14,12 +14,15 @@ Before any run, commit a JSON file the replicates cannot see:
   "compare": [["A", "B"], ["B", "C"]],
   "margin": 2,
   "min_replicates": 3,
+  "exercises": {"A": ["<repo>/<path to a skill or doc that only A carries>"]},
   "rubric": "<path to the judge's rubric>",
   "probes": "<command that runs the probe tests on a built result>"
 }
 ```
 
 `compare` lists `[larger, smaller]` pairs. The rule `decide` applies: drop the larger set unless its median score beats the smaller set's by at least `margin`. Commit the scores in a later commit, in the same repo: `decide` refuses unless the rule's last change comes before the commit that added the scores.
+
+`exercises` names, per condition, the on-demand text that condition exists to test, as the `repo/path` that `context_audit.py reads` prints. A replicate that opened none of it never used the text, so its score says nothing about that text: `decide` calls it void and leaves it out. Leave out a condition whose text is always loaded; it is never void.
 
 ## Tasks
 
@@ -35,14 +38,14 @@ Three fresh, isolated replicates per condition per task. Same model, same prompt
 
 ## Leak audit
 
-Run `context_audit.py reads` on each condition's transcripts. A file opened that the condition should not have (a skill from another condition, a doc outside the checkout) voids that replicate: fix the isolation and rerun it. Record which loaded files each replicate actually opened; text that loaded but was never opened is evidence too.
+Run `context_audit.py reads` on each condition's transcripts. A file opened that the condition should not have (a skill from another condition, a doc outside the checkout) voids that replicate: fix the isolation and rerun it. For each replicate of a condition `exercises` names, record which of those files it opened (`opened` above zero in `reads --json`). A replicate that opened none is void: rerun it without telling the agent what to open, or leave it void.
 
 ## Grade
 
-Strip branch names, commit ids, paths and notes from each result. A judge on a different model than the replicates scores the diffs and built artifacts under neutral labels in one pass, and the probes run on each build. Write `condition,replicate,score` rows to a CSV, commit it, then:
+Strip branch names, commit ids, paths and notes from each result. A judge on a different model than the replicates scores the diffs and built artifacts under neutral labels in one pass, and the probes run on each build. Write `condition,replicate,score,opened` rows to a CSV, with the opened `exercises` names joined by `;`. A replicate whose judge or probes failed keeps its row with an empty score, never a 0. Commit the CSV, then:
 
 ```bash
 python3 context_audit.py decide PREREG.json SCORES.csv
 ```
 
-Exit 1 means a larger set lost. Read every output yourself before you act on the verdict; if you disagree with the judge, suspect the rubric first and say so.
+Exit 1 means a larger set lost. It prints each void replicate, each one without a score and each compared condition `exercises` leaves unchecked, and takes medians over the rest. Exit 2 with `has N scored replicates` means a condition fell below `min_replicates`: run more replicates. Don't lower the number. Read every output yourself before you act on the verdict; if you disagree with the judge, suspect the rubric first and say so.

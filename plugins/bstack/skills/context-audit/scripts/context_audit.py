@@ -16,11 +16,15 @@ Usage:
 line) as JSON Lines. `reads` counts, from Claude Code transcripts, how often each inventoried file
 was opened (a Read call, a Skill call, or a cat/head/tail/sed -n/awk segment of a shell command)
 and lists the ones never opened. `decide` applies the rule in a committed pre-registration file
-to `condition,replicate,score` rows. `stamp` records an audit in the repo's
+to `condition,replicate,score` rows. A row with an empty score has no score (its judge or probes
+failed) and stays out of the median. When the rule's `exercises` names the text a condition
+exists to test, the rows need an `opened` column (names joined by `;`), and a replicate that
+opened none of that text is void and stays out too. It names each compared condition the rule
+leaves unchecked. `stamp` records an audit in the repo's
 `.agents/context-audit.json`; `due` compares that record with today.
 
-Exit 0 on success; 1 when `decide` drops a text set or `due` finds a repo due; 2 on bad usage or
-an unreadable input.
+Exit 0 on success; 1 when `decide` drops a text set or `due` finds a repo due; 2 on bad usage, an
+unreadable input, or a condition left with too few scored replicates.
 """
 from __future__ import annotations
 
@@ -392,15 +396,75 @@ def rule_came_first(prereg: Path, scores: Path) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class Replicate:
+    condition: str
+    name: str
+    score: float | None
+    opened: frozenset[str]
+
+
+class RuleError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Rule:
+    margin: float
+    minimum: int
+    pairs: tuple[tuple[str, str], ...]
+    exercises: dict[str, frozenset[str]]
+
+    def standing(self, rep: Replicate) -> str:
+        wanted = self.exercises.get(rep.condition)
+        if wanted and not rep.opened & wanted:
+            return "void"
+        return "unscored" if rep.score is None else "scored"
+
+
+def parse_rule(prereg: dict) -> Rule:
+    try:
+        margin = float(prereg["margin"])
+        minimum = int(prereg.get("min_replicates", 3))
+        pairs = tuple((str(a), str(b)) for a, b in prereg["compare"])
+    except (ValueError, KeyError, TypeError) as err:
+        raise RuleError(f"needs margin and compare [[larger, smaller], ...]: {err}") from err
+    raw = prereg.get("exercises", {})
+    if not isinstance(raw, dict) or not all(
+            isinstance(names, list) and names and all(isinstance(n, str) and n for n in names)
+            for names in raw.values()):
+        raise RuleError("exercises maps a condition to a non-empty list of the names it exists to test")
+    unknown = sorted(set(map(str, raw)) - {cond for pair in pairs for cond in pair})
+    if unknown:
+        raise RuleError(f"exercises names {', '.join(unknown)}, which compare does not")
+    return Rule(margin, minimum, pairs, {str(cond): frozenset(names) for cond, names in raw.items()})
+
+
+def parse_replicates(rows: list[dict], rule: Rule) -> list[Replicate]:
+    replicates = []
+    for n, row in enumerate(rows, 2):
+        condition, raw = row.get("condition"), (row.get("score") or "").strip()
+        try:
+            score = float(raw) if raw else None
+        except ValueError:
+            raise RuleError(f"line {n}: score {raw!r} is neither a number nor empty") from None
+        if not condition:
+            raise RuleError(f"line {n}: needs a condition")
+        if condition in rule.exercises and row.get("opened") is None:
+            raise RuleError(f"line {n}: the rule's exercises names condition {condition}, "
+                            "so its rows need an opened column")
+        opened = frozenset(name.strip() for name in (row.get("opened") or "").split(";") if name.strip())
+        name = "/".join(part for part in (row.get("task"), row.get("replicate") or str(n - 1)) if part)
+        replicates.append(Replicate(condition, name, score, opened))
+    return replicates
+
+
 def cmd_decide(args: argparse.Namespace) -> int:
     prereg_path = Path(args.prereg)
     try:
-        prereg = json.loads(prereg_path.read_text(encoding="utf-8"))
-        margin = float(prereg["margin"])
-        minimum = int(prereg.get("min_replicates", 3))
-        pairs = [(str(a), str(b)) for a, b in prereg["compare"]]
-    except (OSError, ValueError, KeyError, TypeError) as err:
-        print(f"error: {args.prereg}: needs margin and compare [[larger, smaller], ...]: {err}", file=sys.stderr)
+        rule = parse_rule(json.loads(prereg_path.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as err:
+        print(f"error: {args.prereg}: {err}", file=sys.stderr)
         return 2
     problem = rule_came_first(prereg_path, Path(args.scores))
     if problem:
@@ -408,30 +472,47 @@ def cmd_decide(args: argparse.Namespace) -> int:
         return 2
     try:
         with open(args.scores, newline="", encoding="utf-8") as handle:
-            rows = list(csv.DictReader(handle))
-    except OSError as err:
-        print(f"error: {err}", file=sys.stderr)
+            replicates = parse_replicates(list(csv.DictReader(handle)), rule)
+    except (OSError, RuleError) as err:
+        print(f"error: {args.scores}: {err}", file=sys.stderr)
         return 2
-    scores: dict[str, list[float]] = {}
-    for n, row in enumerate(rows, 2):
-        try:
-            scores.setdefault(row["condition"], []).append(float(row["score"]))
-        except (KeyError, TypeError, ValueError):
-            print(f"error: {args.scores}:{n}: needs condition and a numeric score", file=sys.stderr)
+    by_standing: dict[tuple[str, str], list[Replicate]] = {}
+    for rep in replicates:
+        by_standing.setdefault((rep.condition, rule.standing(rep)), []).append(rep)
+    compared = list(dict.fromkeys(cond for pair in rule.pairs for cond in pair))
+    unchecked = [cond for cond in compared if cond not in rule.exercises]
+    left_out = [f"exposure not checked: {', '.join(unchecked)}"] if unchecked else []
+    for cond in compared:
+        void, unscored = by_standing.get((cond, "void"), []), by_standing.get((cond, "unscored"), [])
+        if void:
+            left_out.append(f"void {cond}: {', '.join(r.name for r in void)} opened none of "
+                            f"{', '.join(sorted(rule.exercises[cond]))}")
+        if unscored:
+            left_out.append(f"no score {cond}: {', '.join(r.name for r in unscored)}")
+    for cond in compared:
+        scored = len(by_standing.get((cond, "scored"), []))
+        if scored < rule.minimum:
+            print(f"error: condition {cond} has {scored} scored replicates, needs {rule.minimum}",
+                  file=sys.stderr)
+            for line in left_out:
+                print(line, file=sys.stderr)
             return 2
     verdicts = []
-    for larger, smaller in pairs:
-        for cond in (larger, smaller):
-            if len(scores.get(cond, [])) < minimum:
-                print(f"error: condition {cond} has {len(scores.get(cond, []))} scores, needs {minimum}",
-                      file=sys.stderr)
-                return 2
-        big, small = statistics.median(scores[larger]), statistics.median(scores[smaller])
+    for larger, smaller in rule.pairs:
+        big, small = (statistics.median(r.score for r in by_standing[(cond, "scored")])
+                      for cond in (larger, smaller))
         verdicts.append({"larger": larger, "smaller": smaller, "median_larger": big,
-                         "median_smaller": small, "margin": margin, "keep_larger": big - small >= margin})
+                         "median_smaller": small, "margin": rule.margin,
+                         "keep_larger": big - small >= rule.margin,
+                         "exposure_unchecked": [c for c in (larger, smaller) if c in unchecked],
+                         **{f"{standing}_{side}": len(by_standing.get((cond, standing), []))
+                            for side, cond in (("larger", larger), ("smaller", smaller))
+                            for standing in ("void", "unscored")}})
     if args.json:
         print(json.dumps(verdicts))
     else:
+        for line in left_out:
+            print(line)
         for v in verdicts:
             word = "keep" if v["keep_larger"] else "drop"
             print(f"{word} {v['larger']}: median {v['median_larger']:g} vs {v['smaller']} "

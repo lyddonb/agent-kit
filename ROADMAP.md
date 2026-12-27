@@ -1004,6 +1004,10 @@ that loop: it reruns every task several times, and its keep-or-drop signal is we
 and a pre-registered rule. Two of its rules fit the ablation the kit already has.
 
 ### R76. An ablation scores only replicates that used the text under test
+**Done 2026-12-26** in bstack 0.79.0. The rule's `exercises` key names each condition's text, the scores carry an
+`opened` column, and `decide` leaves out void replicates and rows with an empty score, lists them,
+and refuses a condition left under `min_replicates`. `ablation.md` says how to record both.
+**Still open:** nothing writes the `opened` column for you; a harness fills it from `reads --json`.
 **What:** The pre-registration names, per condition, the files or skills that condition exists to
 test. A replicate that never opened or invoked any of them is void: it is rerun, or left out and
 counted, and it never enters a median. `context_audit.py decide` refuses a condition whose scored
