@@ -174,6 +174,9 @@ _HEAD_REF = re.compile(r"ref:\s*(refs/\S+)")
 _REQUIREMENT_HEAD = re.compile(r"[A-Za-z0-9]")
 _PROPOSAL_FILE = re.compile(r"Q[1-9][0-9]*\.json")
 _DECISION_FILE = re.compile(r"Q[1-9][0-9]*\.md")
+_READS_AS_DONE = re.compile(r"\s+[—–-]+\s*done\.?$", re.IGNORECASE)
+DECISION_RISK = "- Risk: "
+DECISION_OPTION = "- Option: "
 _MONEY = re.compile(r"[0-9]{1,7}\.[0-9]{2}")
 _FIGURE = re.compile(r"-?[0-9]{1,12}(\.[0-9]{1,6})?")
 _POINTER = re.compile(r"(/([^~/`]|~0|~1)*)+")
@@ -205,6 +208,7 @@ class BaseView:
     old_lines: int = 0
     rubric: dict | None = None
     proposals: dict | None = None
+    decisions_folder: Path | None = None
 
 
 @dataclass
@@ -952,7 +956,7 @@ class BookFiles:
     strays: tuple = ()
     cfo: bytes | None = None
     quality: bytes | None = None
-    decisions: frozenset = frozenset()
+    decisions: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -1042,15 +1046,15 @@ def read_proposals(root: Path) -> tuple[dict, tuple]:
     return {name: read_file(folder, name, True) for name in wanted}, strays
 
 
-def read_decisions(folder: Path) -> frozenset:
+def read_decisions(folder: Path) -> dict:
     if folder.is_symlink():
-        return frozenset()
+        return {}
     try:
         with os.scandir(folder) as entries:
-            return frozenset(entry.name for entry in entries
-                             if _DECISION_FILE.fullmatch(entry.name) and entry.is_file(follow_symlinks=False))
+            return {entry.name: None for entry in entries
+                    if _DECISION_FILE.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)}
     except (FileNotFoundError, NotADirectoryError):
-        return frozenset()
+        return {}
     except OSError as error:
         raise Unusable(f"cannot read {folder}: {error.strerror or error}") from error
 
@@ -1206,6 +1210,12 @@ def pointer(value: Any, where: str) -> Iterator[str]:
     yield from issues or matching(_POINTER, "a JSON pointer like /repos/alpha/ci_wall_ms, without backticks")(value, where)
 
 
+def entry_title(value: Any, where: str) -> Iterator[str]:
+    yield from written(value, where)
+    if isinstance(value, str) and _READS_AS_DONE.search(f". {value}"):
+        yield f'{where} ends in "- Done", which the roadmap reader takes as finished work'
+
+
 MONEY_SHAPE = optional(matching(_MONEY, "null or a money string like 12.50"))
 LABEL_SHAPE = one_of(LABELS)
 OPTION_SHAPE = exact(
@@ -1217,7 +1227,7 @@ OPTION_SHAPE = exact(
     undo=exact(possible=satisfies(lambda value: isinstance(value, bool), "true or false"), how=written),
     blast_radius=exact(text=written, label=LABEL_SHAPE),
     sources=each(written, at_least=1),
-    entry=exact(**{key: written for key in ENTRY_KEYS}),
+    entry=exact(**{key: entry_title if key == "title" else written for key in ENTRY_KEYS}),
 )
 PROPOSAL_SHAPE = exact(
     version=satisfies(lambda value: type(value) is int and value == 1, "1"),
@@ -1339,6 +1349,7 @@ def base_proposal_problems(files: BookFiles, rows: list[Row], proposals: dict, q
         name = f"{question}.json"
         if name not in files.proposals or proposals.get(name, {}).get("risk", risk_id) != risk_id:
             yield Problem(RISKS, row.line, f"propose needs {PROPOSALS}/{name} for {sanitize(risk_id)}")
+    yield from accept_record_problems(files, rows, view)
     for name, proposal in proposals.items():
         if name in view.proposals:
             continue
@@ -1350,6 +1361,20 @@ def base_proposal_problems(files: BookFiles, rows: list[Row], proposals: dict, q
             yield Problem(f"{PROPOSALS}/{name}", 1, "was deleted; a proposal stays as it is at the base")
         elif blob_id(files.proposals[name], blob) != blob:
             yield Problem(f"{PROPOSALS}/{name}", 1, "was edited; a proposal stays byte for byte as it is at the base")
+
+
+def accept_record_problems(files: BookFiles, rows: list[Row], view: BaseView) -> Iterator[Problem]:
+    for row in rows:
+        risk_id, question = row.cells["risk_id"], row.cells["question"]
+        if row.cells["event"] != "accept" or row.line <= view.old_lines or f"{question}.json" not in files.proposals:
+            continue
+        name = f"{question}.md"
+        data = files.decisions.get(name)
+        if data is None and name in files.decisions and view.decisions_folder is not None:
+            data = read_small(view.decisions_folder / name, MAX_FILE_BYTES)
+        found = parse_decision(data or b"")
+        if found is None or found[0] != risk_id:
+            yield Problem(RISKS, row.line, f"accept needs {DECISIONS}/{name} naming {sanitize(risk_id)} and the chosen option")
 
 
 def append_only_problems(ref: str, name: str, base_data: bytes | None, current: bytes) -> Iterator[Problem]:
@@ -1381,7 +1406,7 @@ def inspect_books(files: BookFiles, view: BaseView | None = None, project_ids: s
 
 
 def judge(books_dir: str, files: BookFiles, base: str | None = None, project_ids: set | None = None) -> tuple[Inspection, BaseView]:
-    view = BaseView()
+    view = BaseView(decisions_folder=Path(books_dir) / DECISIONS)
     base_problems: list[Problem] = []
     if base is not None:
         base_problems, shown = read_base(books_dir, base)
@@ -1547,9 +1572,13 @@ def option_lines(option: dict, staged: str) -> Iterator[str]:
     yield f"{FITS_LINE} {FITS_WORDS[option['fits']]} ({staged})"
 
 
-def render_proposal(record: dict, inputs: dict) -> str:
+def staged_text(inputs: dict) -> str:
     cfo = inputs["cfo"]
-    staged = f"CFO figures for {cfo['month']}, as of {cfo['as_of']}" if cfo else "no CFO figures staged"
+    return f"CFO figures for {cfo['month']}, as of {cfo['as_of']}" if cfo else "no CFO figures staged"
+
+
+def render_proposal(record: dict, inputs: dict) -> str:
+    staged = staged_text(inputs)
     lines = [f"### {record['risk']} ({record['tier']}, score {record['score']}): `{record['component']}`, `{record['failure_mode']}`"]
     for option in record["options"]:
         lines += ["", *option_lines(option, staged)]
@@ -1559,6 +1588,32 @@ def render_proposal(record: dict, inputs: dict) -> str:
     if recommendation["decision"]:
         lines.append(f"- Decision: {recommendation['decision']}")
     return "\n".join(lines)
+
+
+def render_decision(cells: dict, chosen: str, proposal: dict, inspection: Inspection) -> bytes:
+    risk_id, question = cells["risk_id"], cells["question"]
+    record = proposal_record(proposal, risk_record(inspection.risks[risk_id]), inspection.quality, headroom(inspection.cfo))
+    recommended = proposal["recommendation"]["option"]
+    differs = "no" if chosen == recommended else f"yes, which was {recommended}"
+    staged = staged_text(staged_inputs(inspection.cfo, inspection.quality))
+    lines = [f"# {question}: decision on risk {risk_id}", "",
+             f"{DECISION_RISK}{risk_id}", f"- Question: {question}", f"- Date: {cells['date']}",
+             f"{DECISION_OPTION}{chosen}", f"- Owner's answer: {cells['evidence']}",
+             f"- Differs from the recommendation: {differs}", "",
+             *option_lines(record["options"][OPTION_KINDS.index(chosen)], staged)]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def parse_decision(data: bytes) -> tuple[str, str] | None:
+    lines = [line.rstrip("\r") for line in data.decode("utf-8", "replace").split("\n")]
+    values = []
+    for prefix in (DECISION_RISK, DECISION_OPTION):
+        found = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+        if len(found) != 1:
+            return None
+        values.append(found[0])
+    risk_id, chosen = values
+    return (risk_id, chosen) if chosen in OPTION_KINDS else None
 
 
 def render_json(summary: dict) -> str:
@@ -3128,6 +3183,8 @@ def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection,
         for flag, value in (("--component", args.component), ("--failure-mode", args.failure_mode)):
             if value:
                 raise Unusable(f"{flag} belongs to observe; {args.event} takes the risk's own from its observe row")
+    if args.option and args.event != "accept":
+        raise Unusable(f"--option belongs to accept; {args.event} takes no option")
     cells = {column: "" for column in RISK_COLUMNS}
     scores = {column: getattr(args, column) or "" for column in SCORE_COLUMNS}
     if args.event == "observe":
@@ -3152,22 +3209,51 @@ def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection,
     return cells
 
 
+def decision_record(args: argparse.Namespace, cells: dict, inspection: Inspection) -> tuple[str, bytes] | None:
+    proposal = inspection.proposals.get(f"{args.question}.json")
+    if args.event != "accept" or proposal is None or proposal["risk"] != args.id:
+        return None
+    if not args.option:
+        raise Unusable(f"accept needs --option ({', '.join(OPTION_KINDS)}): {PROPOSALS}/{args.question}.json offers three")
+    return f"{args.question}.md", render_decision(cells, args.option, proposal, inspection)
+
+
 def run_risk(args: argparse.Namespace) -> tuple[int, str]:
     files = read_books_with_proposals(args.books)
     inspection, view = judge(args.books, files, args.base)
     cells = risk_row(args, files, inspection, view)
+    record = decision_record(args, cells, inspection)
     added = csv_bytes(RISK_COLUMNS, [cells])
-    changed = replace(files, risks=files.risks + added)
+    changed = replace(files, risks=files.risks + added,
+                      decisions={**files.decisions, **dict([record] if record else [])})
     after = judge(args.books, changed, args.base)[0]
     if after.problems:
         out = "".join(f"{problem}\n" for problem in after.problems)
         return 1, out + f"{len(after.problems)} problems; the row was not added and no file changed\n"
+    if args.option and record is None:
+        raise Unusable(f"no {PROPOSALS}/{args.question}.json offers options for {args.id}; accept it without --option")
+    folder, unwritten = Path(args.books) / DECISIONS, None
+    if record:
+        name, data = record
+        refuse_symlink(folder)
+        current = read_file(folder, name, False)
+        if current is None:
+            unwritten = record
+        elif current != data:
+            return 1, (f"{DECISIONS}/{name} exists and differs from what this accept would write; no file changed. "
+                       "If a run that stopped halfway left it, remove it and run again.\n")
     if args.dry_run:
-        return 0, f"would add: {added.decode('utf-8')}"
+        text = f"would add: {added.decode('utf-8')}"
+        if record:
+            text += f"would write {DECISIONS}/{record[0]}:\n{record[1].decode('utf-8')}"
+        return 0, text
     try:
+        if unwritten:
+            folder.mkdir(exist_ok=True)
+            write_atomic(folder, *unwritten, None)
         write_atomic(Path(args.books), RISKS, changed.risks, files.risks)
     except OSError as error:
-        raise Unusable(f"cannot write {Path(args.books) / RISKS}: {error.strerror or error}") from error
+        raise Unusable(f"cannot write in {args.books}: {error.strerror or error}") from error
     return 0, f"added {cells['risk_id']} {args.event}\n"
 
 
@@ -3439,6 +3525,7 @@ def main(argv: list[str] | None = None) -> int:
     risk.add_argument("--evidence", metavar="TEXT")
     risk.add_argument("--question", metavar="Q7")
     risk.add_argument("--note", metavar="TEXT")
+    risk.add_argument("--option", choices=OPTION_KINDS, help="accept only: the option the owner chose; needed when the question has a proposal")
     risk.add_argument("--consequence", metavar="N", help="rescore only, 1 to 4")
     risk.add_argument("--likelihood", metavar="N", help="rescore only, 1 to 4")
     risk.add_argument("--detection", metavar="N", help="rescore only, 1 to 4")
