@@ -56,7 +56,7 @@ class ReviewSizeTest(unittest.TestCase):
 
     def test_docs_config_records_and_new_tests_never_add_up_to_a_review(self):
         out = self.review({"docs/plan.md": 900, "config/app.yaml": 900, ".changes/x.json": 900,
-                           "tests/test_a.py": 900, "docs/authentication.md": 900})
+                           "tests/test_a.py": 900, "docs/authentication.md": 900, "deploy/README.md": 900})
         self.assertEqual(out["review"], "none")
 
     def test_a_larger_source_change_gets_one_reviewer_however_large(self):

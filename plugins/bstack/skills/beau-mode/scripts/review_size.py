@@ -51,11 +51,11 @@ RULES = (
     (Kind.TEST, re.compile(r"(^|/)(tests?|fixtures|cases|__tests__)/"
                            r"|(^|/)(test_[^/]*|conftest\.py|[^/]*[._]test\.[^/]*)$")),
     (Kind.CONFIG, re.compile(r"^config/")),
-    (Kind.RISKY, re.compile(r"(^|/)(migrations?|terraform|infra|deploy|hooks)/|\.tf$|(^|/)\.github/workflows/"
-                            r"|(^|/)[^/]*(auth|secret|permission|credential|iam)[^/]*\.(?!md$)\w+$", re.I)),
     (Kind.SOURCE, re.compile(r"(^|/)(AGENTS|CLAUDE|SKILL|REVIEW)\.md$"
                              r"|(^|/)(skills|playbooks|snippets|agents|commands|\.agents|\.claude)/.*\.md$")),
     (Kind.DOC, re.compile(r"\.(md|txt|rst)$")),
+    (Kind.RISKY, re.compile(r"(^|/)(migrations?|terraform|infra|deploy|hooks)/|\.tf$|(^|/)\.github/workflows/"
+                            r"|(^|/)[^/]*(auth|secret|permission|credential|iam)[^/]*\.\w+$", re.I)),
 )
 
 
