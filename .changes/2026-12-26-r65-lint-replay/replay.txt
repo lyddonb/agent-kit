@@ -1,0 +1,154 @@
+
+== the replay: merge commits on 985c70a..e7cc12f, lint at a0d5ff8
+pull requests 121, failing 44; commits 331, failing 108
+lint and reader disagree on 0 of 331 commits
+failing commits the reader says obeyed the rule (false failures): 0
+last 10 pull requests: 3 failing
+
+reason (lint's)                   commits  pull requests
+no stamp                              71          34
+outside block                         23          13
+subject                                1           1
+value not allowed                     14           7
+
+reason (reader's)                 commits  pull requests
+no stamp                              71          34
+outside block, value allowed           4           3
+outside block, value not allowed      19          10
+subject                                1           1
+value not allowed                     14           7
+a commit or a pull request can be in more than one row
+failing commits authored before the rule landed: 1443485, dfc78f5
+failing commits committed before the rule landed: none
+
+== every failing commit: lint's reason | the reader's reason | subject | the stamp's first line
+#54  1443485 agree | no stamp | no stamp | docs(qualitydirector): describe jobs.json and bump bstack to 0.16.0
+#54  dfc78f5 agree | no stamp | no stamp | feat(qualitydirector): fetch stores each run's jobs and steps
+#75  6a0b46b agree | no stamp | no stamp | docs(ideas): investigate fewer pure unit tests for agent-written code
+#89  0cc102f agree | no stamp | no stamp | docs(tasks): H16, decide where the change record check enforces
+#90  f6c9579 agree | no stamp | no stamp | ci(validate): enforce the change record check
+#91  6c728ce agree | no stamp | no stamp | docs(changes): record test volume
+#91  8726b07 agree | outside block | outside block, value not allowed | fix(qualitydirector): bound the tarball stream and keep missed volume weeks | make test OK; the reviewer's pax bomb is refused at 256 MB.
+#91  f7f6435 agree | outside block | outside block, value not allowed | feat(qualitydirector): book test and source lines per repo per week | make test (1263 tests, OK); live fetch of agent-kit W42-W47 into
+#98  115a6c5 agree | no stamp | no stamp | fix(tests): the local-ci stub gh no longer races its own state file
+#96  895aaab agree | no stamp | no stamp | ci: say how to rerun a stale merge-ref check; no persisted token on the agent-kit checkout
+#96  3f144b4 agree | no stamp | no stamp | docs(changes): record change-record-from-base
+#96  6799178 agree | no stamp | no stamp | ci(change-record): run the change record check from the base branch
+#95  c1689f6 agree | no stamp | no stamp | docs(architecture, h13): fix A on the persistent Mac runner guards against mistakes, not attacks
+#95  a868883 agree | no stamp | no stamp | docs(architecture): a checker change lands in two PRs under fix A
+#95  7de01a8 agree | no stamp | no stamp | docs(architecture, h13): the name gap is closed; H13 is now Beau's five steps
+#97  7a09267 agree | no stamp | no stamp | docs(tasks): H16 step 4 done; step 3's exempt list ships
+#97  dea8276 agree | no stamp | no stamp | docs(debrief): exempt data, never scripts, workflows, prompts or agent instructions
+#97  dcb034f agree | no stamp | no stamp | docs(changes): claim 4 of no-comments names the text its trial ran on
+#97  50b310b agree | no stamp | no stamp | feat(bstack): a repo's .changes/exempt list for the change record check
+#99  8a8a20d agree | no stamp | no stamp | docs(changes): cite the first run of change-record from main
+#99  fc235c2 agree | no stamp | no stamp | ci(validate): drop the change record step; the change-record check runs it from main
+#101 5a4d684 agree | no stamp | no stamp | docs(tasks): H16 is done: quality, finances and agent-ledger enforce
+#102 08c9c4e agree | no stamp | no stamp | docs(h13): require change-record in finances and agent-ledger too
+#102 eaa86e2 agree | no stamp | no stamp | docs(architecture, h13): fix A is done; the audit rows show who can change each check now
+#103 4f1772d agree | no stamp | no stamp | feat(bstack): .changes/exempt entries can be git globs
+#105 9a6e307 agree | no stamp | no stamp | docs(changes): link the pull request
+#105 69ae386 agree | no stamp | no stamp | docs(changes): record local-ci test records
+#105 1782b7c agree | outside block | outside block, value not allowed | feat(local-ci): publish each run's test record to refs/local-ci/records | make test OK; 11 end-to-end tests against a bare origin; five
+#107 7e09b90 agree | no stamp | no stamp | docs(changes): point the test claim at this PR
+#107 9c71550 agree | no stamp | no stamp | docs(changes): record restore-96-104
+#107 c62797b agree | no stamp | no stamp | fix: restore #96 to #104, which #105 reverted by mistake
+#110 5225684 agree | outside block | outside block, value allowed | docs: add context-loading roadmap items (R42, R43), H17 and ideas | none docs only
+#108 841ee2f agree | no stamp | no stamp | docs(changes): record the plist test fix
+#108 9140801 agree | outside block | outside block, value not allowed | test(cfo): the plist test no longer fails in a checkout whose path says "quality" | the test passes in this checkout and in one whose path contains
+#111 05a34ae agree | no stamp | no stamp | docs(changes): record local-ci runs in the quality books
+#111 a01d925 agree | outside block | outside block, value not allowed | feat(qualitydirector): book a local-ci repo's runs from refs/local-ci/records | 11 new tests and every quality test pass; six mutants each turn
+#112 9210855 agree | outside block | outside block, value allowed | docs(changes): record pr-cycle-time | none record only
+#112 c5c837a agree | outside block | outside block, value allowed | fix(qualitydirector): read every check attempt, ignore checks after the merge | tests
+#113 ac1f516 agree | no stamp | no stamp | docs(roadmap): R28 unit 3 built in the books repo, R30 done, R40 can start
+#114 cfb0389 agree | no stamp | no stamp | docs(roadmap): knowledge factory items, tokens per skill use
+#115 a9dde1d agree | no stamp | no stamp | chore(bstack): bump to 0.43.1 for beau-help's regenerated cfo entry
+#117 da19292 agree | no stamp | no stamp | docs(changes): record cfo-install-message
+#117 fbb88a8 agree | no stamp | no stamp | fix(cfo): --install says the job runs hourly from Sunday 06:00 to Monday 23:59
+#117 86ab9b8 agree | no stamp | no stamp | test(cfo): the install message states the hourly schedule
+#116 ce42ac8 agree | no stamp | no stamp | docs(roadmap): R29 unit 2 is not confirmed, only units 1 and 3
+#116 160fe86 agree | no stamp | no stamp | docs(roadmap): R29 unit 3 is built
+#116 e6abc66 agree | outside block | outside block, value not allowed | feat(verify-work): test_guard.py reports a diff that weakens Python tests | on 990c84f it reports the three tests that commit renamed or
+#125 132c69a agree | no stamp | no stamp | chore(changes): change record for R29 unit 2
+#125 b17a3ae agree | outside block | outside block, value not allowed | feat(check-product): observe a box checked in the diff that wrote its probe (R29 unit 2) | make test (1475 tests, OK); five mutants all caught; the
+#132 c2063ea agree | outside block | outside block, value not allowed | docs(roadmap): name R42's pull request | none, roadmap text only
+#132 bfd591d agree | outside block | outside block, value not allowed | docs(r42): say what the zero kb calls do and don't show | debrief.py check --base origin/main; make check validate versions
+#132 66fb55f agree | outside block | outside block, value not allowed | docs(changes): record the R42 knowledge base eval | debrief.py check --base origin/main
+#132 a67bbaa agree | outside block | outside block, value not allowed | feat(beau-mode): remove the team-knowledge step after its eval (R42) | make test (1475 tests OK, 24 skipped); eval evidence in
+#133 027ac72 agree | no stamp | no stamp | feat(parallel-next): start the next work that won't collide with other sessions
+#134 8c3687a agree | outside block | outside block, value not allowed | docs(human-tasks): record H14, bstack may ship R32's hooks | waiting.py no longer lists H14; debrief.py check and make check pass.
+#139 dd48873 agree | no stamp | no stamp | docs(changes): stop-checks record names its commit
+#139 15e8334 agree | outside block | outside block, value not allowed | feat(bstack): a Stop hook that runs each changed repo's declared cheap checks | 17 hook tests and eight mutants; make test (1533 tests); real
+#139 5069467 agree | no stamp | no stamp | docs(changes): commit-gate record names its commit
+#139 2e33104 agree | outside block | outside block, value not allowed | feat(bstack): a commit gate hook with observe and enforce modes | 17 hook tests and seven mutants; make test (1516 tests); real
+#139 c22bf99 agree | no stamp | no stamp | docs(changes): stop-checks record names its rebased commit
+#139 cc3be2a agree | no stamp | no stamp | docs(changes): record stop-checks
+#139 089468b agree | outside block | outside block, value not allowed | feat(bstack): a Stop hook that runs each changed repo's declared cheap checks | 17 hook tests and eight mutants; make test (1527 tests); real
+#139 89e357f agree | no stamp | no stamp | docs(changes): commit-gate probe output from the post-review run
+#139 5b6b0a7 agree | no stamp | no stamp | docs(bstack): 0.52.0 notes say what counts as verified and whose repo is trusted
+#139 607e876 agree | no stamp | no stamp | fix(bstack): trust the git@github.com:/owner form git's insteadOf rewrite gives
+#139 310f930 agree | no stamp | no stamp | docs(changes): commit-gate record covers the review fixes and the real-session probe
+#139 89fcb7f agree | outside block | outside block, value not allowed | fix(bstack): a repo's own policy steers the hooks only when its origin is yours | python3 -m unittest tests.test_commit_gate (16 tests).
+#139 015ba01 agree | outside block | outside block, value not allowed | fix(bstack): commit gate counts only finished verifications; fewer false matches | python3 -m unittest tests.test_commit_gate (15 tests).
+#139 cc48b1b agree | no stamp | no stamp | docs(changes): record commit-gate
+#139 5d0a098 agree | outside block | outside block, value not allowed | feat(bstack): a commit gate hook with observe and enforce modes | 14 hook tests run the script as Claude Code does; seven
+#147 48117d8 agree | no stamp | no stamp | docs(run): seal 2026-11-27-r32-hook-gates
+#147 ce74777 agree | no stamp | no stamp | docs(run): keep the session transcript out of the public repo
+#147 0f5f570 agree | no stamp | no stamp | docs(run): close entries
+#147 3ec35f1 agree | outside block | outside block, value allowed | docs: R32 done, R6 explained, H14 step 3 left for Beau; run evidence | verify-work
+#147 449a9ec agree | no stamp | no stamp | docs(run): Beau answered the public-api gate
+#147 3e11c35 agree | no stamp | no stamp | docs(run): record the probes, the rebuild and the spend so far
+#147 da85b03 agree | no stamp | no stamp | docs(run): record the two-model review and its decisions
+#147 f0d6198 agree | no stamp | no stamp | docs(run): record unit 1 to 4 decisions
+#147 acb7376 agree | no stamp | no stamp | docs(run): record the approval actor id slip as a lever
+#147 2cd4df1 agree | no stamp | no stamp | docs(run): Beau approved the R32 charter
+#147 7fd7437 agree | no stamp | no stamp | docs(run): charter for R32, gate modes and two Claude Code hooks
+#150 3915a5d agree | no stamp | no stamp | docs(changes): pin the reflect record to its commit
+#150 cdef5bf agree | outside block | outside block, value not allowed | docs(bstack): lessons from the R32 run's reflect pass | make gen validate claude-validate, make check versions, make test.
+#153 1dcb77f agree | no stamp | no stamp | docs(changes): record receipt-case-patch
+#153 934d63e agree | no stamp | no stamp | fix(cases): rebuild receipt-before-tick's rule-removed patch on main; test every patch applies
+#154 dbc0061 agree | no stamp | no stamp | docs(cases): rebuild a stale rule-removed patch; a re-check records receipts at its commit
+#155 0dd208f agree | no stamp | no stamp | docs(roadmap): R50 to R53 from the M3 close-out reflect
+#156 cbad583 agree | no stamp | no stamp | docs(changes): record r29-hook-rows
+#156 3a843c0 agree | no stamp | no stamp | docs(architecture): R32's two hooks in the gate table (R29 unit 1)
+#158 c09158a agree | no stamp | no stamp | docs(changes): record books-template-maintenance
+#158 98661fc agree | no stamp | no stamp | test(quality): no background git maintenance in the books template repo
+#157 43dd08d agree | no stamp | no stamp | docs(changes): record stop-checks-base-copy
+#157 87082c5 agree | no stamp | no stamp | feat(stop-checks): read stop: from origin's default branch, not the working tree (R29)
+#168 0c00869 agree | value not allowed | value not allowed | docs(architecture): change record for the survey and R54's status line | debrief.py check --base origin/main, run after this commit
+#169 8ca5dbf agree | value not allowed | value not allowed | docs(roadmap): R54's status after the survey merged and the books opened | pull requests 165 and 168 read as merged with gh; leak-check on the diff
+#172 3dc3dc6 agree | value not allowed | value not allowed | fix(test): inflight's raw-list test no longer expires 72 hours after a fixed date | red on CI run of this branch, green after
+#172 91a18f1 agree | value not allowed | value not allowed | ci(validate): cancel a pull request's superseded runs | audit-ci reads cancel-in-progress pull_requests_only
+#175 b89c2c7 agree | value not allowed | value not allowed | docs(roadmap): R61, the CFO's weekly job runs its tools where the books cannot configure them | tools/validate.py and tools/kitgen.py --check pass; the pattern was read in weekly-claude-code.sh
+#177 deef31b agree | value not allowed | value not allowed | fix(architecture): the books lock keeps its descriptor open while held | the three arch test modules pass on macOS; the failing case is LockTests.test_the_lock_is_never_unlinked_when_another_writer_replaced_it on CI's Linux runner
+#177 8fe6b57 agree | value not allowed | value not allowed | chore(release): architecture 0.3.0, bstack 0.68.1, and the change record for the risk commands | make check, make versions and validate pass; make unit ran 1774 tests OK with stdin closed; the three arch modules pass after the merge of main
+#177 3dbc8a5 agree | subject + no stamp | subject + no stamp | wip release files
+#177 505e2ff agree | value not allowed | value not allowed | feat(architecture): arch.py risk appends one lifecycle row, and survey and risk hold a books lock | unittest test_arch_risk test_arch_register test_arch_survey; kitgen --check; validate.py
+#180 732a830 agree | value not allowed | value not allowed | chore(release): architecture 0.4.0 and bstack 0.68.3 | make unit with stdin closed ran 1886 tests OK (skipped=27); make check, versions and validate pass
+#180 bc041e8 agree | value not allowed | value not allowed | fix(architecture): the daily job clones through its one git function; add the weekly run's steps | 58 tests in tests.test_arch_daily_survey pass under /bin/bash; a clone of a private repo with user git config off and the gh helper passed explicitly succeeds
+#180 e032036 agree | value not allowed | value not allowed | feat(architecture): daily survey job that pushes survey rows to the brief branch | unittest tests.test_arch_daily_survey (35 pass), test_weekly_claude_code, test_comments, test_arch_survey, test_arch_register (240 pass); validate.py and kitgen --check clean
+#181 dd60e2d agree | value not allowed | value not allowed | docs(changes): record race-stub-unique-commit | debrief.py check --base origin/main passes
+#181 e880ccb agree | value not allowed | value not allowed | test(architecture): the race stub's commit is different every time | with the clock pinned the old stub failed 3 of 3 runs and the new one passed 5 of 5; the module's 58 tests pass
+#181 50d3287 agree | value not allowed | value not allowed | docs(roadmap): R54's status after the daily job's first run; staging moves to R55 | make check passes; leak-check finds nothing in the changed lines
+
+== merged in the same window, not a merge commit on main, so not in the replay's count
+#84 merged into another pull request's branch: every commit is already in the history above
+#142 squash-merged: 5 commits not on main, 0 already replayed, failing 0, disagreements 0
+#145 merged into another pull request's branch: every commit is already in the history above
+#151 squash-merged: 2 commits not on main, 0 already replayed, failing 2, disagreements 0
+     ced298f | no stamp | no stamp
+     98fe96a | no stamp | no stamp
+
+== between the replay and the lint's own merge: merge commits on e7cc12f..a0d5ff8
+pull requests 3, failing 0; commits 12, failing 0
+lint and reader disagree on 0 of 12 commits
+failing commits the reader says obeyed the rule (false failures): 0
+
+== after the lint merged: merge commits on a0d5ff8..1062e4e
+pull requests 45, failing 0; commits 209, failing 0
+lint and reader disagree on 0 of 209 commits
+failing commits the reader says obeyed the rule (false failures): 0
+
+== a shape the history does not hold: `none <reason>` folded onto an indented second line
+lint fails it: value not allowed
+git reads one trailer: none docs only, and the reason wraps onto a second line

@@ -1,0 +1,20 @@
+The change-record workflow on lyddonb/agent-kit, runs created from 2026-12-04T04:12:48Z (the lint's
+merge, pull request 187) to 2026-12-26. Read with:
+
+  gh run list --workflow change-record.yml --created '>=2026-12-04T04:12:48Z' -L 400 --json databaseId,conclusion
+  gh run view <id> --log-failed      for each of the failures
+
+131 runs: 113 success, 18 failure. 2 of the 18 failed on the commit lint. The other 16 did not: the pull
+request's merge ref was missing or stale, the change record was missing, or the record named an unknown commit.
+
+Run 47708608069, 2026-12-06, fix/r66-record-version: 1 commit
+  2d55bd4  lint: 0 `Verified:` trailers. Raw message: no Verified line, only Co-Authored-By. Broke the rule.
+
+Run 48229308581, 2026-12-09, feat/local-ci-same-files-first: 4 commits
+  f1dcd3b  lint: outside the trailer block. Raw: `Verified: tests`, a blank line, then Co-Authored-By.
+  c743819  lint: the same. Raw: `Verified: none docs and generated files`, a blank line, then Co-Authored-By.
+  ad9be56  lint: the same. Raw: `Verified: tests`, a blank line, then Co-Authored-By.
+  26ce2b1  lint: the same. Raw: `Verified: tests`, a blank line, then Co-Authored-By.
+  All four broke the rule by placement only: the value is allowed, but git reads no trailer.
+
+Raw messages read with: gh api repos/lyddonb/agent-kit/commits/<sha> -q .commit.message
