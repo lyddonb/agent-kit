@@ -19,7 +19,7 @@ The books are a private git repo, never this skill or a public repo. If you don'
 | `systems.yaml` | The inventory a person writes: which component claims which job, and which jobs to ignore |
 | `questions.md` | The questions put to the user, with an `## Open` section |
 | `proposals/Q<n>.json` | Three options for one risk and a recommendation, for the question that asks the user to choose |
-| `decisions/Q<n>.md` | The owner's decisions. `risk accept --option` writes one for the option he chose |
+| `decisions/Q<n>.md` | The owner's decisions. `risk accept --option` writes one for the option they chose |
 | `inputs/cfo.json`, `inputs/quality.json` | Optional: the `summary --json` of the CFO's and the Quality Director's books, staged as files |
 
 `observations.csv` and `systems.yaml` are checked when present. [references/survey.md](references/survey.md) has their formats.
