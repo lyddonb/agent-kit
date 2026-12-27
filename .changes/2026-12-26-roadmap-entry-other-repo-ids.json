@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "goal": "`roadmap-entry` gives an entry the repo's own next free id, even when the roadmap cites another repo's higher id.",
+  "changed": [
+    "`arch.py roadmap-entry` does not count an id written after the name of another repo, alone or in a list like `other-repo R38 and R41`. It takes the names from the context-audit rows in the books and leaves out the roadmap's own repo."
+  ],
+  "claims": [
+    {
+      "claim": "A roadmap whose highest entry is R20 and that cites another repo's R45 gets R21, not R46.",
+      "verdict": "VERIFIED",
+      "check": "the new test drives the `roadmap-entry` command on made-up books; it fails on the script before the fix and passes with it",
+      "commit": "6529c30",
+      "record": ".changes/2026-12-26-roadmap-entry-other-repo-ids/proof.txt",
+      "remaining": "A bare id that refers back to another repo's id (`R42 did not`), or one inside a file path, still counts, so a number can be skipped."
+    },
+    {
+      "claim": "An id with no repo name, with a name the books do not hold, or with the roadmap's own repo name still counts, so an id is not reused.",
+      "verdict": "VERIFIED",
+      "check": "two new tests, and the existing test that a reserved R90 gives R91",
+      "commit": "6529c30",
+      "record": ".changes/2026-12-26-roadmap-entry-other-repo-ids/proof.txt",
+      "remaining": "Nothing known."
+    },
+    {
+      "claim": "The agentfiles roadmap as it stands gets R21.",
+      "verdict": "NOT VERIFIED",
+      "check": "`roadmap-entry --dry-run` on a copy of it: R46 before the fix, R43 with it when the books hold a context-audit row for agent-kit, R46 when they do not",
+      "commit": "6529c30",
+      "record": ".changes/2026-12-26-roadmap-entry-other-repo-ids/proof.txt",
+      "remaining": "It names agent-kit's R42 without the repo on line 145 and in a file path on line 139, and its R27 on line 183."
+    }
+  ],
+  "next": [
+    {
+      "item": "Name the repo beside agent-kit's R42 (line 145) and R27 (line 183) in agentfiles ROADMAP.md, and decide whether an id inside a file path should count (line 139).",
+      "source": "inferred: the NOT VERIFIED claim in this record",
+      "why_now": "Only before the next `roadmap-entry` run on agentfiles; the skipped numbers do no harm.",
+      "impact": "The next agentfiles entry is R21 instead of R43."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml architecture 0.11.1"
+  }
+}

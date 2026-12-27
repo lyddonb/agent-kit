@@ -1,0 +1,33 @@
+== the new tests on the script before the fix
+FAIL: test_an_id_that_names_another_repo_is_not_counted [**Depends on:** gear-box R45]
+AssertionError: 'R46' != 'R21'
+FAIL: test_an_id_that_names_another_repo_is_not_counted [see gear-box's R45.]
+AssertionError: 'R46' != 'R21'
+FAIL: test_an_id_that_names_another_repo_is_not_counted [(widgets R45)]
+AssertionError: 'R46' != 'R21'
+FAIL: test_an_id_that_names_another_repo_is_not_counted [gear-box
+AssertionError: 'R46' != 'R21'
+FAIL: test_an_id_that_names_another_repo_is_not_counted [Gear-Box R45 and R46]
+AssertionError: 'R47' != 'R21'
+FAIL: test_an_id_that_names_another_repo_is_not_counted [gear-box R45 to R47 and R49]
+AssertionError: 'R50' != 'R21'
+FAIL: test_an_id_that_names_another_repo_is_not_counted [gear-box R45; widgets R46]
+AssertionError: 'R47' != 'R21'
+FAIL: test_an_id_that_names_its_own_repo_counts
+AssertionError: 'R46' != 'R21'
+FAILED (failures=8)
+
+== the same tests with the fix
+test_an_id_no_other_repo_clearly_owns_still_counts ... ok
+test_an_id_that_names_another_repo_is_not_counted ... ok
+test_an_id_that_names_its_own_repo_counts ... ok
+test_tracks_need_a_section_and_fences_are_not_headings ... ok
+OK
+
+== `roadmap-entry --dry-run` on a copy of agentfiles ROADMAP.md (highest entry R20), before the fix
+context-audit rows: [] -> would add R46 under ## P0 in ROADMAP.md:
+context-audit rows: ['agent-kit'] -> would add R46 under ## P0 in ROADMAP.md:
+
+== the same with the fix
+context-audit rows: [] -> would add R46 under ## P0 in ROADMAP.md:
+context-audit rows: ['agent-kit'] -> would add R43 under ## P0 in ROADMAP.md:
