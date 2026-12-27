@@ -183,7 +183,7 @@ ENTRY_LABELS = (("What", "what"), ("Where", "where"), ("Depends on", "depends_on
                 ("Done when", "done_when"), ("Prioritize when", "prioritize_when"))
 RISK_FIELD = "**Risk:**"
 _HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*$")
-_FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)$")
+_FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _TIER_HEADING = re.compile(r"(P[0-3])\b")
 _ENTRY_ID = re.compile(r"(?P<id>(?P<prefix>[A-Za-z]+)[0-9]+[a-z]?(?:\.[0-9]+)*)\.\s")
 _MONEY = re.compile(r"[0-9]{1,7}\.[0-9]{2}")
@@ -221,6 +221,7 @@ class BaseView:
     old_lines: int = 0
     rubric: dict | None = None
     proposals: dict | None = None
+    decisions: dict = field(default_factory=dict)
     decisions_folder: Path | None = None
 
 
@@ -1133,21 +1134,22 @@ def read_base(books_dir: str, ref: str) -> tuple[list[Problem], dict]:
             if content.returncode != 0:
                 return cannot("git show failed"), {}
             shown[name] = content.stdout
-        tree = _git(books_dir, "ls-tree", "-z", ref, "--", PROPOSALS + "/")
-        if tree.returncode != 0:
-            return cannot("git ls-tree failed"), {}
-        shown[PROPOSALS] = base_blobs(tree.stdout)
+        for folder, pattern in ((PROPOSALS, _PROPOSAL_FILE), (DECISIONS, _DECISION_FILE)):
+            tree = _git(books_dir, "ls-tree", "-z", ref, "--", folder + "/")
+            if tree.returncode != 0:
+                return cannot("git ls-tree failed"), {}
+            shown[folder] = base_blobs(tree.stdout, pattern)
     except OSError as error:
         return cannot(f"git could not run ({error.strerror or error})"), {}
     return [], shown
 
 
-def base_blobs(tree: bytes) -> dict:
+def base_blobs(tree: bytes, pattern: "re.Pattern[str]") -> dict:
     blobs = {}
     for entry in tree.split(b"\0"):
         details, _, path = entry.partition(b"\t")
         name = os.fsdecode(path).rpartition("/")[2]
-        if _PROPOSAL_FILE.fullmatch(name):
+        if pattern.fullmatch(name):
             blobs[name] = details.split()[2].decode("ascii")
     return blobs
 
@@ -1323,6 +1325,8 @@ def proposal_issues(name: str, proposal: Any, files: BookFiles, risks: dict, pro
     chosen = proposal["options"][OPTION_KINDS.index(recommendation["option"])]
     if not chosen["undo"]["possible"] and f"{recommendation['decision']}.md" not in files.decisions:
         issues.append(f"the recommended option cannot be undone, so recommendation.decision must name an existing {DECISIONS}/Q<n>.md")
+    if recommendation["decision"] == question:
+        issues.append(f"recommendation.decision must be an earlier decision, not {question}, which this proposal asks")
     return issues
 
 
@@ -1381,12 +1385,17 @@ def base_proposal_problems(files: BookFiles, rows: list[Row], proposals: dict, q
 def accept_record_problems(files: BookFiles, rows: list[Row], view: BaseView) -> Iterator[Problem]:
     for row in rows:
         risk_id, question = row.cells["risk_id"], row.cells["question"]
-        if row.cells["event"] != "accept" or row.line <= view.old_lines or f"{question}.json" not in files.proposals:
+        if row.cells["event"] != "accept" or f"{question}.json" not in files.proposals:
             continue
         name = f"{question}.md"
         data = files.decisions.get(name)
         if data is None and name in files.decisions and view.decisions_folder is not None:
             data = read_small(view.decisions_folder / name, MAX_FILE_BYTES)
+        if row.line <= view.old_lines:
+            blob = view.decisions.get(name)
+            if blob is not None and (data is None or blob_id(data, blob) != blob):
+                yield Problem(f"{DECISIONS}/{name}", 1, "was edited or deleted; the record of an accepted option stays as it is at the base")
+            continue
         found = parse_decision(data or b"")
         if found is None or found[0] != risk_id:
             yield Problem(RISKS, row.line, f"accept needs {DECISIONS}/{name} naming {sanitize(risk_id)} and the chosen option")
@@ -1430,7 +1439,7 @@ def judge(books_dir: str, files: BookFiles, base: str | None = None, project_ids
         if RUBRIC in shown:
             view.rubric = read_rubric(shown[RUBRIC])[0]
         if not base_problems:
-            view.proposals = shown[PROPOSALS]
+            view.proposals, view.decisions = shown[PROPOSALS], shown[DECISIONS]
             base_problems = list(append_only_problems(base, RISKS, shown.get(RISKS), files.risks))
             if files.observations is not None or OBSERVATIONS in shown:
                 base_problems += append_only_problems(base, OBSERVATIONS, shown.get(OBSERVATIONS), files.observations or b"")
@@ -3340,27 +3349,38 @@ def tier_heading(headings: list[Heading], tier_name: str, section: str | None) -
 
 
 def next_roadmap_id(text: str, headings: list[Heading], track: int) -> str:
-    entries = [(h.line, match["prefix"]) for h in headings if h.level == 3 and (match := _ENTRY_ID.match(h.text))]
+    entries = [(h.line, match["prefix"], match["id"]) for h in headings if h.level == 3 and (match := _ENTRY_ID.match(h.text))]
     if not entries:
         raise Refused("the roadmap has no entry headings like '### R1. Title', so there is no shape to follow")
     end = next((h.line for h in headings if h.level == 1 and h.line > track), len(text))
-    prefixes = sorted({prefix for line, prefix in entries if track <= line < end})
+    prefixes = sorted({prefix for line, prefix, _ in entries if track <= line < end})
     if not prefixes:
         raise Refused("the section has no id prefix: no '### <id>. Title' heading is under it")
     if len(prefixes) > 1:
         raise Refused(f"the section has more than one id prefix ({', '.join(prefixes)}), so the next id is not clear")
+    dotted = [entry_id for line, _, entry_id in entries if track <= line < end and "." in entry_id]
+    if dotted:
+        raise Refused(f"the section numbers its entries like {dotted[0]}, so the next id is not clear")
     numbers = re.findall(rf"(?<![A-Za-z0-9]){prefixes[0]}([0-9]{{1,9}})(?![0-9])", text)
+    if not numbers:
+        raise Refused(f"no id like {prefixes[0]}1 can be read from the roadmap, so the next id is not clear")
     return f"{prefixes[0]}{max(map(int, numbers)) + 1}"
 
 
-def reader_tier(lines: list[str]) -> str | None:
-    under = ""
+def reader_place(lines: list[str]) -> tuple[str, str]:
+    track, under = "", ""
     for line in lines:
         heading = _HEADING.match(line)
-        if heading and len(heading[1]) <= 2:
-            under = plain_heading(heading[2]) if len(heading[1]) == 2 else ""
-    match = _TIER_HEADING.match(under)
-    return match[1] if match else None
+        if heading and len(heading[1]) == 1:
+            track, under = plain_heading(heading[2]), ""
+        elif heading and len(heading[1]) == 2:
+            under = plain_heading(heading[2])
+    return track, under
+
+
+def in_comment(lines: list[str]) -> bool:
+    shown = re.sub(r"`[^`\n]*`", "", "".join(lines))
+    return shown.rfind("<!--") > shown.rfind("-->")
 
 
 def place_entry(text: str, tier_name: str, section: str | None, risk_id: str, question: str,
@@ -3373,8 +3393,11 @@ def place_entry(text: str, tier_name: str, section: str | None, risk_id: str, qu
     at = next((h.line for h in headings if h.level <= 2 and h.line > under.line), len(lines))
     while at > under.line + 1 and not lines[at - 1].strip():
         at -= 1
-    if reader_tier(lines[:at]) != tier_name:
-        raise Refused(f"a heading inside a code block means the roadmap reader would not rank it {tier_name}")
+    title = next((h.text for h in headings if h.level == 1 and h.line == track), "")
+    if reader_place(lines[:at]) != (title, under.text):
+        raise Refused(f"a heading inside a code block means the roadmap reader would not place it under {tier_name} there")
+    if in_comment(lines[:at]):
+        raise Refused(f"the ## {tier_name} section ends inside an HTML comment, which would hide the entry")
     eol = "\r\n" if "\r\n" in text else "\n"
     block = eol.join([f"### {new_id}. {entry['title']}", *(f"**{label}:** {entry[key]}" for label, key in ENTRY_LABELS),
                       f"{RISK_FIELD} {risk_id} (question {question})"])

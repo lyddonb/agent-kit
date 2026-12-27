@@ -237,6 +237,21 @@ class BaseRuleTests(EntryCase):
         self.assertEqual(code, 0, out + err)
         self.assertPasses(books, "the written books", "--base", "HEAD")
 
+    def test_a_merged_record_is_frozen(self):
+        books = self.accepted("conservative")
+        commit(books)
+        path = books.dir / "decisions/Q3.md"
+        path.write_text(path.read_text().replace("- Option: conservative", "- Option: bold"))
+        self.assertPasses(books, "without a base the edit is not seen")
+        self.assertProblem(books, "decisions/Q3.md:1: was edited or deleted", "another option", "--base", "HEAD")
+        path.unlink()
+        self.assertProblem(books, "decisions/Q3.md:1: was edited or deleted", "the record is gone", "--base", "HEAD")
+
+    def test_a_proposal_cannot_rest_on_its_own_decision(self):
+        value = proposal()
+        value["recommendation"]["decision"] = "Q3"
+        self.assertProblem(self.staged(value), "must be an earlier decision, not Q3", "its own question")
+
     def test_survey_passes_on_an_accepted_risk_with_no_record(self):
         books = self.proposed()
         self.add_accept(books)
@@ -350,13 +365,25 @@ class RoadmapEntryTests(EntryCase):
             "has no id prefix": "# one\n\n## P0\n\n# two\n\n## P1\n\n### R1. a\n",
             "already has an entry for A1 and Q3: R5": "## P0\n\n### R5. a\n**Risk:** A1 (question Q3)\n",
             "code block that is not closed": "## P0\n\n### R1. a\n\n```\ntext\n",
-            "would not rank it P0": "## P0\n\n### R1. a\n\n```\n## P2\n```\n",
+            "would not place it under P0": "## P0\n\n### R1. a\n\n```\n## P2\n```\n",
+            "reader would not place it": "# Roadmap\n\n## P0\n\n### R1. a\n\n```\n# gadgets\n## P0\n```\n",
+            "ends inside an HTML comment": "## P0\n\n### R1. a\n\n<!--\n## P1\n\nold\n-->\n",
+            "like P2.9": "## P0\n\n### P2.9. a\n",
+            "no id like T1": "## P0\n\n### T20261226101500. a\n",
         }
         for message, text in cases.items():
             path = self.target(text)
             extra = ("--section", "one") if text.startswith("# one") else ()
             with self.subTest(message):
                 self.assertRefused(books, 1, message, lambda: self.entry(books, path, *extra))
+
+    def test_a_line_of_inline_code_does_not_open_a_code_block(self):
+        books = self.accepted()
+        path = self.target("# Roadmap\n\n## P0\n\n### R1. a\n```make check``` must pass.\n\n## P1\n\n"
+                           "# widgets\n\n## P0\n\n### R2. b\n\n```sh\nls\n```\n")
+        code, out, err = self.entry(books, path, "--section", "Roadmap")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(next(i for i in self.items(path) if i.id == "R3").section, "P0")
 
     def test_a_second_run_names_the_entry_it_already_wrote(self):
         books = self.accepted()
