@@ -507,6 +507,8 @@ class AppendOnlyTests(Case):
         books = self.committed()
         self.git(books, "rm", "-q", "--cached", "risks.csv")
         self.git(books, "commit", "-q", "-m", "drop")
+        from tests.test_arch_proposals import bare_proposal, put
+        put(books, "proposals/Q3.json", bare_proposal("A1", "Q3"))
         self.assertEqual(books.run("check", "--base", "HEAD")[0], 0, "no risks.csv at the base means nothing to compare")
 
 

@@ -2,7 +2,7 @@
 """Check, summarize and survey the Head of Architecture's books.
 
     uv run --python 3.12 arch.py check BOOKS [--base REF] [--projects FILE]
-    uv run --python 3.12 arch.py summary BOOKS [--json] [--base REF]
+    uv run --python 3.12 arch.py summary BOOKS [--json | --proposals] [--base REF]
     uv run --python 3.12 arch.py survey BOOKS --projects FILE --owner LOGIN [--launch-agents DIR]
         [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--dry-run]
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
@@ -32,9 +32,9 @@ import sys
 import tempfile
 import unicodedata
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterator, NamedTuple
@@ -45,6 +45,20 @@ OBSERVATIONS = "observations.csv"
 SYSTEMS = "systems.yaml"
 QUESTIONS = "questions.md"
 LOCK = ".arch.lock"
+PROPOSALS = "proposals"
+PROPOSALS_README = "README.md"
+INPUTS = "inputs"
+CFO_INPUT = "cfo.json"
+QUALITY_INPUT = "quality.json"
+DECISIONS = "decisions"
+MAX_PROPOSALS = 500
+MAX_PROPOSED_PER_WEEK = 3
+OPTION_KINDS = ("conservative", "recommended", "bold")
+LABELS = ("measured", "inferred", "guess")
+CASH_FIGURES = ("cash_once_usd", "cash_monthly_usd")
+ENTRY_KEYS = ("title", "what", "where", "depends_on", "playbook", "done_when", "prioritize_when")
+FITS_LINE = "- Fits the CFO's headroom:"
+FITS_WORDS = {"yes": "yes", "no": "no", "unjudged": "not judged"}
 OBS_COLUMNS = ("date", "sensor", "subject", "fact", "detail")
 SCHEDULE_FACTS = ("listed", "ignored", "unlisted", "missing", "gone")
 ACTIVITY_FACTS = ("consistent", "active-quiet", "dormant-busy", "unread", "gone")
@@ -158,6 +172,13 @@ _USE_DIGEST = re.compile(r"@(?:sha256:[0-9a-f]{64}|sha384:[0-9a-f]{96}|sha512:[0
 _USE_TAG = re.compile(r"v?[0-9][0-9A-Za-z._+-]*")
 _HEAD_REF = re.compile(r"ref:\s*(refs/\S+)")
 _REQUIREMENT_HEAD = re.compile(r"[A-Za-z0-9]")
+_PROPOSAL_FILE = re.compile(r"Q[1-9][0-9]*\.json")
+_DECISION_FILE = re.compile(r"Q[1-9][0-9]*\.md")
+_MONEY = re.compile(r"[0-9]{1,7}\.[0-9]{2}")
+_FIGURE = re.compile(r"-?[0-9]{1,12}(\.[0-9]{1,6})?")
+_POINTER = re.compile(r"(/([^~/`]|~0|~1)*)+")
+_MONTH = re.compile(r"[0-9]{4}-[0-9]{2}")
+_WEEK = re.compile(r"[0-9]{4}-W[0-9]{2}")
 _FORMULA_FIRST = "=+-@＝＋－＠"
 
 
@@ -183,6 +204,7 @@ class Row(NamedTuple):
 class BaseView:
     old_lines: int = 0
     rubric: dict | None = None
+    proposals: dict | None = None
 
 
 @dataclass
@@ -342,6 +364,7 @@ def fold(rows: list[Row], rubric: dict, view: BaseView | None = None) -> tuple[d
     problems: list[Problem] = []
     risks: dict = {}
     states: dict = {}
+    proposed_in_week: dict = {}
     for row in rows:
         cells = row.cells
 
@@ -375,6 +398,13 @@ def fold(rows: list[Row], rubric: dict, view: BaseView | None = None) -> tuple[d
         if moved is None:
             legal = ", ".join(e for e in EVENTS if (current, e) in TRANSITIONS)
             report(f"illegal move: {event} from {current}; from {current} the legal events are {legal}")
+        if event == "propose" and dated and moved is not None:
+            week = date.fromisoformat(when).isocalendar()[:2]
+            proposed = proposed_in_week.setdefault(week, [])
+            if risk_id not in proposed:
+                proposed.append(risk_id)
+            if view.proposals is not None and row.line > view.old_lines and risk_id not in proposed[:MAX_PROPOSED_PER_WEEK]:
+                report(f"at most {MAX_PROPOSED_PER_WEEK} risks may be proposed in one ISO week; {risk_id} is one more in {week[0]}-W{week[1]:02d}")
         if known is None and event == "observe":
             component, failure_mode = cells["component"], cells["failure_mode"]
         elif known is not None:
@@ -918,6 +948,11 @@ class BookFiles:
     rubric: bytes
     observations: bytes | None = None
     systems: bytes | None = None
+    proposals: dict = field(default_factory=dict)
+    strays: tuple = ()
+    cfo: bytes | None = None
+    quality: bytes | None = None
+    decisions: frozenset = frozenset()
 
 
 @dataclass
@@ -928,6 +963,9 @@ class Inspection:
     problems: list[Problem]
     observations: dict
     systems: "Systems | None"
+    proposals: dict = field(default_factory=dict)
+    cfo: dict = field(default_factory=dict)
+    quality: dict = field(default_factory=dict)
 
 
 def open_regular(path: Path | str, flags: int = 0, dir_fd: int | None = None) -> int:
@@ -948,10 +986,11 @@ def read_file(root: Path, name: str, required: bool) -> bytes | None:
         if error.errno == errno.ELOOP:
             raise Unusable(f"{path} is a symlink, not followed") from error
         raise Unusable(f"cannot read {path}: {error.strerror or error}") from error
+    info = os.fstat(descriptor)
+    if not stat.S_ISREG(info.st_mode):
+        os.close(descriptor)
+        raise Unusable(f"{path} is not a regular file")
     with os.fdopen(descriptor, "rb") as handle:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise Unusable(f"{path} is not a regular file")
         if info.st_size > MAX_FILE_BYTES:
             raise Unusable(f"{path} is {info.st_size} bytes, over the {MAX_FILE_BYTES} byte limit")
         try:
@@ -970,6 +1009,50 @@ def read_books(books_dir: str) -> BookFiles:
         raise Unusable(f"{root / QUESTIONS} is a symlink, not followed")
     return BookFiles(read_file(root, RISKS, True), read_file(root, RUBRIC, True),
                      read_file(root, OBSERVATIONS, False), read_file(root, SYSTEMS, False))
+
+
+def read_books_with_proposals(books_dir: str) -> BookFiles:
+    register, root = read_books(books_dir), Path(books_dir)
+    proposals, strays = read_proposals(root)
+    refuse_symlink(root / INPUTS)
+    return replace(register, proposals=proposals, strays=strays,
+                   cfo=read_file(root / INPUTS, CFO_INPUT, False),
+                   quality=read_file(root / INPUTS, QUALITY_INPUT, False),
+                   decisions=read_decisions(root / DECISIONS))
+
+
+def refuse_symlink(path: Path) -> None:
+    if path.is_symlink():
+        raise Unusable(f"{path} is a symlink, not followed")
+
+
+def read_proposals(root: Path) -> tuple[dict, tuple]:
+    folder = root / PROPOSALS
+    refuse_symlink(folder)
+    try:
+        names = sorted(os.listdir(folder))
+    except FileNotFoundError:
+        return {}, ()
+    except OSError as error:
+        raise Unusable(f"cannot read {folder}: {error.strerror or error}") from error
+    wanted = [name for name in names if _PROPOSAL_FILE.fullmatch(name)]
+    if len(wanted) > MAX_PROPOSALS:
+        raise Unusable(f"{folder} holds {len(wanted)} proposal files, over the limit of {MAX_PROPOSALS}")
+    strays = tuple(name for name in names if name != PROPOSALS_README and name not in wanted and not name.startswith("."))
+    return {name: read_file(folder, name, True) for name in wanted}, strays
+
+
+def read_decisions(folder: Path) -> frozenset:
+    if folder.is_symlink():
+        return frozenset()
+    try:
+        with os.scandir(folder) as entries:
+            return frozenset(entry.name for entry in entries
+                             if _DECISION_FILE.fullmatch(entry.name) and entry.is_file(follow_symlinks=False))
+    except (FileNotFoundError, NotADirectoryError):
+        return frozenset()
+    except OSError as error:
+        raise Unusable(f"cannot read {folder}: {error.strerror or error}") from error
 
 
 def write_atomic(root: Path, name: str, data: bytes, expected: bytes | None) -> None:
@@ -1033,9 +1116,240 @@ def read_base(books_dir: str, ref: str) -> tuple[list[Problem], dict]:
             if content.returncode != 0:
                 return cannot("git show failed"), {}
             shown[name] = content.stdout
+        tree = _git(books_dir, "ls-tree", "-z", ref, "--", PROPOSALS + "/")
+        if tree.returncode != 0:
+            return cannot("git ls-tree failed"), {}
+        shown[PROPOSALS] = base_blobs(tree.stdout)
     except OSError as error:
         return cannot(f"git could not run ({error.strerror or error})"), {}
     return [], shown
+
+
+def base_blobs(tree: bytes) -> dict:
+    blobs = {}
+    for entry in tree.split(b"\0"):
+        details, _, path = entry.partition(b"\t")
+        name = os.fsdecode(path).rpartition("/")[2]
+        if _PROPOSAL_FILE.fullmatch(name):
+            blobs[name] = details.split()[2].decode("ascii")
+    return blobs
+
+
+def blob_id(data: bytes, expected: str) -> str:
+    algorithm = hashlib.sha256 if len(expected) == 64 else hashlib.sha1
+    return algorithm(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+Shape = Callable[[Any, str], Iterator[str]]
+
+
+def exact(**fields: Shape) -> Shape:
+    def check(value: Any, where: str) -> Iterator[str]:
+        if not isinstance(value, dict):
+            yield f"{where} must be an object"
+            return
+        for key in sorted(value.keys() - fields.keys()):
+            yield f"{where} has an unknown key {sanitize(key)}"
+        for key, shape in fields.items():
+            if key not in value:
+                yield f"{where} lacks the key {key}"
+            else:
+                yield from shape(value[key], f"{where}.{key}")
+    return check
+
+
+def each(item: Shape, at_least: int = 0) -> Shape:
+    def check(value: Any, where: str) -> Iterator[str]:
+        if not isinstance(value, list) or len(value) < at_least:
+            yield f"{where} must be a list" + (f" of at least {at_least}" if at_least else "")
+            return
+        for index, entry in enumerate(value):
+            yield from item(entry, f"{where}[{index}]")
+    return check
+
+
+def satisfies(test: Callable[[Any], bool], wanted: str) -> Shape:
+    def check(value: Any, where: str) -> Iterator[str]:
+        if not test(value):
+            yield f"{where} must be {wanted}"
+    return check
+
+
+def matching(pattern: "re.Pattern[str]", wanted: str) -> Shape:
+    return satisfies(lambda value: isinstance(value, str) and bool(pattern.fullmatch(value)), wanted)
+
+
+def one_of(choices: tuple) -> Shape:
+    return satisfies(lambda value: isinstance(value, str) and value in choices, "one of " + ", ".join(choices))
+
+
+def optional(shape: Shape) -> Shape:
+    def check(value: Any, where: str) -> Iterator[str]:
+        if value is not None:
+            yield from shape(value, where)
+    return check
+
+
+def written(value: Any, where: str) -> Iterator[str]:
+    if not isinstance(value, str) or not value:
+        yield f"{where} must be non-empty text"
+        return
+    why = text_problem(value)
+    if why:
+        yield f"{where} {why}"
+    if "<!--" in value or "```" in value:
+        yield f"{where} may not contain an HTML comment opener or a backtick fence"
+
+
+def pointer(value: Any, where: str) -> Iterator[str]:
+    issues = list(written(value, where))
+    yield from issues or matching(_POINTER, "a JSON pointer like /repos/alpha/ci_wall_ms, without backticks")(value, where)
+
+
+MONEY_SHAPE = optional(matching(_MONEY, "null or a money string like 12.50"))
+LABEL_SHAPE = one_of(LABELS)
+OPTION_SHAPE = exact(
+    kind=one_of(OPTION_KINDS),
+    what=written,
+    cost=exact(cash_once_usd=MONEY_SHAPE, cash_monthly_usd=MONEY_SHAPE, api_equivalent_usd=MONEY_SHAPE,
+               label=LABEL_SHAPE, basis=written),
+    quality=each(exact(key=pointer, effect=written, label=LABEL_SHAPE)),
+    undo=exact(possible=satisfies(lambda value: isinstance(value, bool), "true or false"), how=written),
+    blast_radius=exact(text=written, label=LABEL_SHAPE),
+    sources=each(written, at_least=1),
+    entry=exact(**{key: written for key in ENTRY_KEYS}),
+)
+PROPOSAL_SHAPE = exact(
+    version=satisfies(lambda value: type(value) is int and value == 1, "1"),
+    risk=matching(_ID, "a risk id like A7"),
+    question=matching(_QUESTION, "a question id like Q3"),
+    date=satisfies(lambda value: isinstance(value, str) and valid_date(value), "a real date like 2026-11-27"),
+    options=each(OPTION_SHAPE),
+    recommendation=exact(option=one_of(OPTION_KINDS), reason=written, label=LABEL_SHAPE,
+                         decision=optional(matching(_QUESTION, "null or a question id like Q3"))),
+)
+
+
+def strict_json(data: bytes) -> Any:
+    def unique(pairs: list) -> dict:
+        found = dict(pairs)
+        if len(found) != len(pairs):
+            raise ValueError("an object has a duplicate key")
+        return found
+
+    def finite(text: str) -> float:
+        number = float(text)
+        if abs(number) == float("inf"):
+            raise ValueError("a number is too large")
+        return number
+
+    def constant(text: str) -> None:
+        raise ValueError(f"{text} is not JSON")
+
+    try:
+        return json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_float=finite, parse_constant=constant)
+    except RecursionError as error:
+        raise ValueError("it is nested too deeply") from error
+
+
+def read_object(name: str, data: bytes | None, problems: list[Problem]) -> dict:
+    if data is None:
+        return {}
+    try:
+        value = strict_json(data)
+    except ValueError as error:
+        problems.append(Problem(name, 1, f"is not a JSON object ({sanitize(str(error))})"))
+        return {}
+    if not isinstance(value, dict):
+        problems.append(Problem(name, 1, "is not a JSON object"))
+        return {}
+    return value
+
+
+def resolve(document: dict, key: str) -> tuple[bool, Any]:
+    node: Any = document
+    for token in key[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        if not isinstance(node, dict) or token not in node:
+            return False, None
+        node = node[token]
+    return (False, None) if isinstance(node, (dict, list)) else (True, node)
+
+
+def quality_items(proposal: dict) -> Iterator[dict]:
+    for option in proposal["options"]:
+        yield from option["quality"]
+
+
+def proposal_issues(name: str, proposal: Any, files: BookFiles, risks: dict, proposed: set) -> list[str]:
+    issues = list(PROPOSAL_SHAPE(proposal, "proposal"))
+    if issues:
+        return issues
+    if [option["kind"] for option in proposal["options"]] != list(OPTION_KINDS):
+        return ["proposal.options must be exactly three, in this order of kind: " + ", ".join(OPTION_KINDS)]
+    risk_id, question = proposal["risk"], proposal["question"]
+    if name != f"{question}.json":
+        issues.append(f"the file name must be {question}.json, after the question inside")
+    if risk_id not in risks:
+        issues.append(f"risk {risk_id} is not in the register")
+    elif (risk_id, question) not in proposed:
+        issues.append(f"risk {risk_id} has no propose row with question {question}")
+    recommendation = proposal["recommendation"]
+    chosen = proposal["options"][OPTION_KINDS.index(recommendation["option"])]
+    if not chosen["undo"]["possible"] and f"{recommendation['decision']}.md" not in files.decisions:
+        issues.append(f"the recommended option cannot be undone, so recommendation.decision must name an existing {DECISIONS}/Q<n>.md")
+    return issues
+
+
+def inspect_proposals(files: BookFiles, rows: list[Row], risks: dict, view: BaseView) -> tuple[dict, dict, dict, list[Problem]]:
+    problems = [Problem(f"{PROPOSALS}/{sanitize(name)}", 1, f"only Q<n>.json and {PROPOSALS_README} belong in {PROPOSALS}/")
+                for name in files.strays]
+    cfo = read_object(f"{INPUTS}/{CFO_INPUT}", files.cfo, problems)
+    quality = read_object(f"{INPUTS}/{QUALITY_INPUT}", files.quality, problems)
+    proposed = {(row.cells["risk_id"], row.cells["question"]) for row in rows if row.cells["event"] == "propose"}
+    proposals: dict = {}
+    for name, data in files.proposals.items():
+        where = f"{PROPOSALS}/{name}"
+        try:
+            proposal = strict_json(data)
+        except ValueError as error:
+            problems.append(Problem(where, 1, f"is not usable JSON ({sanitize(str(error))})"))
+            continue
+        issues = proposal_issues(name, proposal, files, risks, proposed)
+        problems += [Problem(where, 1, issue) for issue in issues]
+        if not issues:
+            proposals[name] = proposal
+    if view.proposals is not None:
+        problems += base_proposal_problems(files, rows, proposals, quality, view)
+    return proposals, cfo, quality, problems
+
+
+def base_proposal_problems(files: BookFiles, rows: list[Row], proposals: dict, quality: dict, view: BaseView) -> Iterator[Problem]:
+    asked: set = set()
+    for row in rows:
+        risk_id, question = row.cells["risk_id"], row.cells["question"]
+        if row.cells["event"] != "propose" or not _QUESTION.fullmatch(question):
+            continue
+        reused = question in asked
+        asked.add(question)
+        if row.line <= view.old_lines:
+            continue
+        if reused:
+            yield Problem(RISKS, row.line, f"{question} already asked about a proposal; propose again with a new question and a new file")
+        name = f"{question}.json"
+        if name not in files.proposals or proposals.get(name, {}).get("risk", risk_id) != risk_id:
+            yield Problem(RISKS, row.line, f"propose needs {PROPOSALS}/{name} for {sanitize(risk_id)}")
+    for name, proposal in proposals.items():
+        if name in view.proposals:
+            continue
+        for key in sorted({item["key"] for item in quality_items(proposal)}):
+            if not resolve(quality, key)[0]:
+                yield Problem(f"{PROPOSALS}/{name}", 1, f"quality key {sanitize(key)} is not found in {INPUTS}/{QUALITY_INPUT}")
+    for name, blob in sorted(view.proposals.items()):
+        if name not in files.proposals:
+            yield Problem(f"{PROPOSALS}/{name}", 1, "was deleted; a proposal stays as it is at the base")
+        elif blob_id(files.proposals[name], blob) != blob:
+            yield Problem(f"{PROPOSALS}/{name}", 1, "was edited; a proposal stays byte for byte as it is at the base")
 
 
 def append_only_problems(ref: str, name: str, base_data: bytes | None, current: bytes) -> Iterator[Problem]:
@@ -1061,7 +1375,9 @@ def inspect_books(files: BookFiles, view: BaseView | None = None, project_ids: s
     if files.systems is not None:
         systems, system_problems = read_systems(files.systems, project_ids)
         all_problems += system_problems
-    return Inspection(risks, rubric, len(rows), all_problems, latest, systems)
+    proposals, cfo, quality, proposal_problems = inspect_proposals(files, rows, risks, view or BaseView())
+    all_problems += proposal_problems
+    return Inspection(risks, rubric, len(rows), all_problems, latest, systems, proposals, cfo, quality)
 
 
 def judge(books_dir: str, files: BookFiles, base: str | None = None, project_ids: set | None = None) -> tuple[Inspection, BaseView]:
@@ -1074,6 +1390,7 @@ def judge(books_dir: str, files: BookFiles, base: str | None = None, project_ids
         if RUBRIC in shown:
             view.rubric = read_rubric(shown[RUBRIC])[0]
         if not base_problems:
+            view.proposals = shown[PROPOSALS]
             base_problems = list(append_only_problems(base, RISKS, shown.get(RISKS), files.risks))
             if files.observations is not None or OBSERVATIONS in shown:
                 base_problems += append_only_problems(base, OBSERVATIONS, shown.get(OBSERVATIONS), files.observations or b"")
@@ -1083,7 +1400,7 @@ def judge(books_dir: str, files: BookFiles, base: str | None = None, project_ids
 
 
 def load(books_dir: str, base: str | None = None, project_ids: set | None = None) -> Inspection:
-    return judge(books_dir, read_books(books_dir), base, project_ids)[0]
+    return judge(books_dir, read_books_with_proposals(books_dir), base, project_ids)[0]
 
 
 def risk_record(risk: Risk) -> dict:
@@ -1125,6 +1442,123 @@ def summarize(risks: dict) -> dict:
             live += 1
             by_tier[record["tier"]] += 1
     return {"version": 1, "risks": records, "counts": {"by_state": by_state, "by_tier": by_tier, "live": live}}
+
+
+def figure(value: Any) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    text = str(value)
+    return Decimal(text) if _FIGURE.fullmatch(text) else None
+
+
+def cfo_dates(cfo: dict) -> dict | None:
+    month, as_of = cfo.get("month"), cfo.get("as_of")
+    dated = isinstance(month, str) and _MONTH.fullmatch(month) and isinstance(as_of, str) and valid_date(as_of)
+    return {"month": month, "as_of": as_of} if dated else None
+
+
+def spend_is_partial(unknown: Any, month: str) -> bool:
+    if not isinstance(unknown, list):
+        return True
+    dates = [charge.get("charge_date") if isinstance(charge, dict) else None for charge in unknown]
+    return any(not isinstance(when, str) or not valid_date(when) or when.startswith(month) for when in dates)
+
+
+def headroom(cfo: dict) -> dict | None:
+    envelope, run_rate = cfo.get("envelope"), cfo.get("monthly_equivalent")
+    dates = cfo_dates(cfo)
+    if dates is None or not dates["as_of"].startswith(dates["month"]) or spend_is_partial(cfo.get("unknown", []), dates["month"]):
+        return None
+    if not isinstance(envelope, dict) or not isinstance(run_rate, dict) or envelope.get("status") != "confirmed":
+        return None
+    usd, spent, monthly = (figure(value) for value in (envelope.get("usd"), envelope.get("spent"), run_rate.get("total")))
+    if usd is None or spent is None or monthly is None:
+        return None
+    figures = {"envelope_usd": usd, "spent_usd": spent, "run_rate_usd": monthly,
+               "month_usd": usd - spent, "monthly_usd": usd - monthly}
+    return {name: str(value.quantize(Decimal("0.01"), rounding=ROUND_FLOOR)) for name, value in figures.items()}
+
+
+def staged_inputs(cfo: dict, quality: dict) -> dict:
+    week = quality.get("week")
+    weekly = isinstance(week, str) and _WEEK.fullmatch(week)
+    return {"cfo": cfo_dates(cfo),
+            "quality": {"week": week} if weekly else None}
+
+
+def fits(cost: dict, room: dict | None) -> str:
+    once, monthly = (None if cost[name] is None else Decimal(cost[name]) for name in CASH_FIGURES)
+    if once == 0 and monthly == 0:
+        return "yes"
+    if once is None or monthly is None or room is None:
+        return "unjudged"
+    within = once + monthly <= Decimal(room["month_usd"]) and monthly <= Decimal(room["monthly_usd"])
+    return "yes" if within else "no"
+
+
+def proposal_record(proposal: dict, risk: dict, quality: dict, room: dict | None) -> dict:
+    options = []
+    for option in proposal["options"]:
+        measured = []
+        for item in option["quality"]:
+            found, value = resolve(quality, item["key"])
+            measured.append({**item, "value": value, "found": found})
+        shown = {key: value for key, value in option.items() if key != "entry"}
+        options.append({**shown, "quality": measured, "fits": fits(option["cost"], room)})
+    ranked = {key: risk[key] for key in ("tier", "score", "component", "failure_mode")}
+    return {**proposal, **ranked, "options": options}
+
+
+def proposal_summary(inspection: Inspection, ranked: list) -> dict:
+    room = headroom(inspection.cfo)
+    records = []
+    for risk in ranked:
+        proposal = inspection.proposals.get(f"{risk['question']}.json")
+        if risk["state"] == "proposed" and proposal is not None and proposal["risk"] == risk["risk_id"]:
+            records.append(proposal_record(proposal, risk, inspection.quality, room))
+    return {"inputs": staged_inputs(inspection.cfo, inspection.quality), "headroom": room, "proposals": records}
+
+
+def quoted_value(item: dict) -> str:
+    if not item["found"]:
+        return "not in the staged summary"
+    return "`" + json.dumps(item["value"]).replace("`", "\\u0060").replace("<", "\\u003c") + "`"
+
+
+def dollars(amount: str | None) -> str:
+    return "not stated" if amount is None else f"${amount}"
+
+
+def option_lines(option: dict, staged: str) -> Iterator[str]:
+    cost, undo, radius = option["cost"], option["undo"], option["blast_radius"]
+    yield f"**{option['kind'].capitalize()}**"
+    yield ""
+    yield f"- What: {option['what']}"
+    yield (f"- Cost ({cost['label']}): cash once {dollars(cost['cash_once_usd'])}, cash monthly {dollars(cost['cash_monthly_usd'])}, "
+           f"API-equivalent {dollars(cost['api_equivalent_usd'])}. Basis: {cost['basis']}")
+    for item in option["quality"]:
+        yield f"- Quality effect on `{item['key']}`, now {quoted_value(item)} ({item['label']}): {item['effect']}"
+    if not option["quality"]:
+        yield "- Quality effect: none stated"
+    yield f"- Can be undone: yes. {undo['how']}" if undo["possible"] else f"- One-way door: {undo['how']}"
+    yield f"- Blast radius ({radius['label']}): {radius['text']}"
+    for source in option["sources"]:
+        yield f"- Source: {source}"
+    yield f"{FITS_LINE} {FITS_WORDS[option['fits']]} ({staged})"
+
+
+def render_proposal(record: dict, inputs: dict) -> str:
+    cfo = inputs["cfo"]
+    staged = f"CFO figures for {cfo['month']}, as of {cfo['as_of']}" if cfo else "no CFO figures staged"
+    lines = [f"### {record['risk']} ({record['tier']}, score {record['score']}): `{record['component']}`, `{record['failure_mode']}`"]
+    for option in record["options"]:
+        lines += ["", *option_lines(option, staged)]
+    recommendation = record["recommendation"]
+    lines += ["", f"- Recommendation: {recommendation['option']}", f"- Reason: {recommendation['reason']}",
+              f"- Label: {recommendation['label']}"]
+    if recommendation["decision"]:
+        lines.append(f"- Decision: {recommendation['decision']}")
+    return "\n".join(lines)
 
 
 def render_json(summary: dict) -> str:
@@ -2416,7 +2850,7 @@ def plan_survey(files: BookFiles, inspection: Inspection, reading: Reading, ques
     if obs_rows:
         header = b"" if observations is not None else (",".join(OBS_COLUMNS) + "\n").encode()
         observations = (observations or b"") + header + csv_bytes(OBS_COLUMNS, obs_rows)
-    new = BookFiles(files.risks + csv_bytes(RISK_COLUMNS, risk_rows), files.rubric, observations, files.systems)
+    new = replace(files, risks=files.risks + csv_bytes(RISK_COLUMNS, risk_rows), observations=observations)
     return {"current": current, "added": added, "risk_rows": risk_rows, "bullets": bullets, "files": new,
             "names": reading.names, "skips": skips, "questions": add_bullets(questions, bullets) if bullets else questions}
 
@@ -2501,8 +2935,12 @@ def cmd_summary(args: argparse.Namespace) -> int:
         return 1
     summary = summarize(inspection.risks)
     summary["observations"] = observation_summary(inspection.observations)
+    summary.update(proposal_summary(inspection, summary["risks"]))
     if args.json:
         sys.stdout.write(render_json(summary))
+    elif args.proposals:
+        blocks = [render_proposal(record, summary["inputs"]) for record in summary["proposals"]]
+        sys.stdout.write("".join(f"{block}\n" for block in ["\n\n".join(blocks)] if block))
     else:
         sys.stdout.write(render_text(summary) + render_observations(summary["observations"]))
     return 0
@@ -2715,11 +3153,11 @@ def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection,
 
 
 def run_risk(args: argparse.Namespace) -> tuple[int, str]:
-    files = read_books(args.books)
+    files = read_books_with_proposals(args.books)
     inspection, view = judge(args.books, files, args.base)
     cells = risk_row(args, files, inspection, view)
     added = csv_bytes(RISK_COLUMNS, [cells])
-    changed = BookFiles(files.risks + added, files.rubric, files.observations, files.systems)
+    changed = replace(files, risks=files.risks + added)
     after = judge(args.books, changed, args.base)[0]
     if after.problems:
         out = "".join(f"{problem}\n" for problem in after.problems)
@@ -2894,8 +3332,77 @@ def brief_check_run(prog: str, brief: str, summary_file: str | None, noun: str, 
     return 0
 
 
+def brief_shown(text: str) -> str:
+    text = re.sub(r"<!--.*?-->", brief_blank, BRIEF_FENCE.sub(brief_blank, text), flags=re.S)
+    return re.split(r"<!--|^[ \t]*(?:```|~~~)", text, maxsplit=1, flags=re.M)[0]
+
+
+def brief_proposal_problems(text: str, sources: list) -> list[str]:
+    embedded = sources[0]
+    shown = f"\n{brief_shown(text)}\n"
+    problems = []
+    blocks = set()
+    for summary in embedded if isinstance(embedded, list) else [embedded]:
+        if not isinstance(summary, dict):
+            continue
+        records = summary.get("proposals", [])
+        if not isinstance(records, list):
+            problems.append("the summary's proposals is not a list")
+            continue
+        for number, record in enumerate(records, 1):
+            try:
+                block = render_proposal(record, summary["inputs"])
+                risk = sanitize(record["risk"])
+            except (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError):
+                problems.append(f"proposal {number} in the summary is malformed; paste the output of summary --json again")
+                continue
+            if f"\n{block}\n" not in shown:
+                problems.append(f"the proposal for {risk} is not in the brief as summary --proposals prints it")
+            blocks.add(block)
+        carried = [record.get("risk") for record in records if isinstance(record, dict)]
+        problems += [f"{sanitize(risk)} is proposed and the pasted summary has no proposal for it; paste the output of summary --json again"
+                     for risk in proposed_risks(summary) if risk not in carried]
+    fit = FITS_LINE[2:].lower()
+    if not problems and unstyled(shown).count(fit) != sum(unstyled(block).count(fit) for block in blocks):
+        problems.append("the brief states a fit with the CFO's headroom outside the blocks summary --proposals prints")
+    return problems
+
+
+def unstyled(text: str) -> str:
+    return re.sub(r"[*_`]", "", text).lower()
+
+
+def proposed_risks(summary: dict) -> list[str]:
+    risks = summary.get("risks")
+    return [str(risk.get("risk_id")) for risk in (risks if isinstance(risks, list) else [])
+            if isinstance(risk, dict) and risk.get("state") == "proposed"]
+
+
+def rendered_proposals(brief: str, summary_file: str | None, shapes: tuple) -> list[str]:
+    try:
+        if summary_file:
+            found = [json.loads(Path(summary_file).read_text(encoding="utf-8"))]
+        else:
+            found = brief_embedded_summary(Path(brief).read_text(encoding="utf-8"), shapes) or []
+    except (OSError, ValueError):
+        return []
+    blocks = []
+    for summary in found:
+        records = summary.get("proposals") if isinstance(summary, dict) else None
+        for record in records if isinstance(records, list) else []:
+            with contextlib.suppress(AttributeError, IndexError, KeyError, TypeError, ValueError):
+                blocks.append(brief_prose(render_proposal(record, summary["inputs"])))
+    return blocks
+
+
 def cmd_brief_check(args: argparse.Namespace) -> int:
-    return brief_check_run("arch.py", args.brief, args.summary, "Risk", None, (frozenset({"risks", "counts"}),))
+    shapes = (frozenset({"risks", "counts"}),)
+    try:
+        return brief_check_run("arch.py", args.brief, args.summary, "Risk", None, shapes,
+                               extra=rendered_proposals(args.brief, args.summary, shapes), stricter=brief_proposal_problems)
+    except RecursionError:
+        print("the summary is nested too deeply to check")
+        return 1
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2908,7 +3415,9 @@ def main(argv: list[str] | None = None) -> int:
     check.set_defaults(func=cmd_check)
     summary = sub.add_parser("summary", help="fold the register into states, scores and tiers")
     summary.add_argument("books", metavar="BOOKS")
-    summary.add_argument("--json", action="store_true")
+    form = summary.add_mutually_exclusive_group()
+    form.add_argument("--json", action="store_true")
+    form.add_argument("--proposals", action="store_true", help="print each proposed risk's options as the markdown block a brief carries verbatim")
     summary.add_argument("--base", metavar="REF", help="refuse books whose rows at REF were edited or deleted; judge rows by the rubric at REF")
     summary.set_defaults(func=cmd_summary)
     survey = sub.add_parser("survey", help="append observations, open risks and add questions from rule-only sensors")
@@ -2940,7 +3449,7 @@ def main(argv: list[str] | None = None) -> int:
     risk.add_argument("--base", metavar="REF", help="judge as check --base REF does: rows at REF are not re-judged, new rows use the rubric at REF")
     risk.add_argument("--dry-run", action="store_true", help="print the row it would add and write nothing")
     risk.set_defaults(func=cmd_risk)
-    bc = sub.add_parser("brief-check", help="fail when a number in a brief is not in the summary JSON it embeds")
+    bc = sub.add_parser("brief-check", help="fail when a number in a brief is not in the summary JSON it embeds, or a proposal there is not in the brief as summary --proposals prints it")
     bc.add_argument("brief", metavar="BRIEF")
     bc.add_argument("--summary", metavar="FILE", help="the summary JSON to check against; by default every fenced JSON block of the brief that has the summary's top-level keys. Skipped: dates, times, week ids, #ids, URLs, code, version labels, numbers of ten digits or more")
     bc.set_defaults(func=cmd_brief_check)

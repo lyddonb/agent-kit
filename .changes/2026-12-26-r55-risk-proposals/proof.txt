@@ -1,0 +1,69 @@
+Made-up books and made-up CFO and quality summaries: envelope 500, spent 100, run-rate 50.
+Written by the real arch.py command line.
+
+$ arch.py check BOOKS --base HEAD   # the proposal passes
+exit 0
+ok, 3 rows, 0 problems
+
+$ arch.py summary BOOKS --proposals   # what the brief carries
+exit 0
+### A1 (P0, score 16): `web-app`, `single-host`
+
+**Conservative**
+
+- What: Do the conservative thing
+- Cost (inferred): cash once $0.00, cash monthly $0.00, API-equivalent not stated. Basis: A price page
+- Quality effect on `/repos/alpha/ci_wall_ms`, now `412000` (guess): Should drop
+- Can be undone: yes. Revert the change
+- Blast radius (measured): One service
+- Source: The vendor's docs
+- Fits the CFO's headroom: yes (CFO figures for 2026-12, as of 2026-12-21)
+
+**Recommended**
+
+- What: Do the recommended thing
+- Cost (inferred): cash once $100.00, cash monthly $10.00, API-equivalent not stated. Basis: A price page
+- Quality effect on `/repos/alpha/ci_wall_ms`, now `412000` (guess): Should drop
+- Can be undone: yes. Revert the change
+- Blast radius (measured): One service
+- Source: The vendor's docs
+- Fits the CFO's headroom: yes (CFO figures for 2026-12, as of 2026-12-21)
+
+**Bold**
+
+- What: Do the bold thing
+- Cost (inferred): cash once $900.00, cash monthly $10.00, API-equivalent not stated. Basis: A price page
+- Quality effect on `/repos/alpha/ci_wall_ms`, now `412000` (guess): Should drop
+- Can be undone: yes. Revert the change
+- Blast radius (measured): One service
+- Source: The vendor's docs
+- Fits the CFO's headroom: no (CFO figures for 2026-12, as of 2026-12-21)
+
+- Recommendation: recommended
+- Reason: It is enough
+- Label: inferred
+
+$ arch.py summary BOOKS --json   # verdicts
+exit 0
+{"headroom": {"envelope_usd": "500.00", "month_usd": "400.00", "monthly_usd": "450.00", "run_rate_usd": "50.00", "spent_usd": "100.00"}, "inputs": {"cfo": {"as_of": "2026-12-21", "month": "2026-12"}, "quality": {"week": "2026-W51"}}}
+[('conservative', 'yes'), ('recommended', 'yes'), ('bold', 'no')]
+
+$ arch.py brief-check BOOKS/brief.md   # block pasted as printed
+exit 0
+ok, 13 numbers, all in the summary
+
+$ arch.py brief-check BOOKS/brief.md   # "no" changed to "yes"
+exit 1
+the proposal for A1 is not in the brief as summary --proposals prints it
+1 problems
+
+$ arch.py brief-check BOOKS/brief.md   # block left out
+exit 1
+the proposal for A1 is not in the brief as summary --proposals prints it
+1 problems
+
+$ arch.py check BOOKS --base HEAD   # a merged proposal edited by one byte
+exit 1
+proposals/Q3.json:1: was edited; a proposal stays byte for byte as it is at the base
+1 problems
+

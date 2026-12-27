@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "goal": "When the weekly architecture brief names a ranked risk, give the owner three ways to fix it, each with its cost, its effect and whether it fits the CFO's headroom, in text the script writes and checks.",
+  "changed": [
+    "arch.py reads and checks `proposals/Q<n>.json`: three options, their cost, quality effect, undo, blast radius, sources, and a recommendation. A one-way door can be recommended only with a decision record that exists.",
+    "`summary --json` gains `inputs`, `headroom` and `proposals`, with each option marked yes, no or unjudged against the cash headroom in `inputs/cfo.json`. `summary --proposals` prints the markdown a brief carries.",
+    "`brief-check` refuses a brief that leaves out or changes a waiting proposal, or states a fit outside the printed text.",
+    "With `--base`: a propose row needs its file, a merged proposal is frozen, a question serves one proposal, a new proposal's quality keys must exist, and at most three risks are proposed in one ISO week.",
+    "`references/proposals.md` is new, and the weekly steps say when to write a proposal and that `mitigate` needs a roadmap id or a pull request."
+  ],
+  "claims": [
+    {
+      "claim": "On fixture books and fixture summaries, an option over the cash headroom is marked as not fitting, and one within it as fitting.",
+      "verdict": "VERIFIED",
+      "check": "the real command line on made-up books; test_fits covers the edges, null costs and an unusable CFO file",
+      "commit": "b151722",
+      "record": ".changes/2026-12-26-r55-risk-proposals/proof.txt",
+      "remaining": "The headroom leaves out renewals still due in the month."
+    },
+    {
+      "claim": "A brief that changes or drops a waiting proposal fails brief-check, and one that carries it as printed passes.",
+      "verdict": "VERIFIED",
+      "check": "the brief-check runs in the proof; a property test over 60 generated sets of proposals",
+      "commit": "b151722",
+      "record": ".changes/2026-12-26-r55-risk-proposals/proof.txt",
+      "remaining": "Free prose that contradicts a proposal without the fit line is not caught. The owner reads the brief."
+    },
+    {
+      "claim": "Books with no proposals behave as before, and a broken proposal or staged summary does not stop the survey.",
+      "verdict": "VERIFIED",
+      "check": "a throwaway replay of the previous and the new script over a real books repo's history, with identical results; a survey test with four broken files",
+      "commit": "b151722",
+      "record": ".changes/2026-12-26-r55-risk-proposals/proof.txt",
+      "remaining": "The books' own check runs an older pinned script until its pin moves."
+    }
+  ],
+  "next": [
+    {
+      "item": "An accepted risk writes its decision record and its roadmap entry.",
+      "source": "ROADMAP.md R55, Done when",
+      "why_now": "R55 is not done without it, and a proposal's `entry` text has no reader yet.",
+      "impact": "The owner's yes becomes planned work with an id, a priority and a trigger."
+    },
+    {
+      "item": "The daily job stages the CFO and quality summaries into the books.",
+      "source": "ROADMAP.md R55, What",
+      "why_now": "Until then an option that costs cash reads not judged in a cloud brief.",
+      "impact": "The owner sees a real headroom answer in each brief."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml architecture 0.9.0"
+  }
+}

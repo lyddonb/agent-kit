@@ -3,6 +3,16 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.80.1 (2026-12-26)
+
+- beau-help lists architecture 0.9.0, whose risk proposals give three options and a headroom line.
+
+## architecture 0.9.0 (2026-12-26)
+
+- A ranked risk can carry a proposal, `proposals/Q<n>.json`: a conservative, a recommended and a bold option, each with its cost, its effect on named quality figures, whether it can be undone, its blast radius and its sources. `check` holds the file to that shape, and with `--base` it freezes a merged proposal and allows three new ones a week.
+- `summary --json` marks each option as fitting the CFO's cash headroom, not fitting it, or not judged, from the CFO summary staged at `inputs/cfo.json`. `summary --proposals` prints each proposal as the markdown a brief carries.
+- `brief-check` fails a brief that leaves out or changes a waiting proposal. With `--base`, `risk propose` now needs the proposal file first.
+
 ## bstack 0.80.0 (2026-12-26)
 
 - context-audit's new `spread` command lists the probes and rubric items on which replicates of one condition disagree. Add an `item` column to the scores, with one row per replicate per item beside its total.
