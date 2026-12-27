@@ -1,0 +1,25 @@
+Checks run on commit 4238f0b (feat(cfo): import GitHub Actions usage in the weekly Mac job), 2026-12-24 UTC.
+
+1. The job's tests, against a local bare repo and stub gh and vercel
+   uv run --python 3.12 python -m unittest tests.test_weekly_claude_code
+   Result: OK. The new tests cover: last week's usage booked in one commit with the other rows;
+   the fetch starting the week after the book's latest and catching up missed weeks; no fetch when
+   the book is through the last closed week; a failed fetch and a running job booking nothing and
+   failing after the other rows are pushed; a running job holding back the complete weeks fetched
+   with it; an Actions problem reported beside a Vercel problem; a week that crosses a month booked as
+   two segments; --dry-run printing the rows.
+   With the job's restore of ledger/actions.csv removed, and with its redaction removed, the two
+   tests that guard them fail. PASS.
+   make unit: OK. make check, make validate, make versions: OK.
+
+2. One --dry-run of the real job on the Mac it is installed on, against the real books repo
+   weekly-claude-code.sh --repo <books repo> --dry-run
+   The Actions step: read the picked branch's latest week, fetched the last closed week with the
+   Mac's gh login, and printed the rows it would add for that week. Nothing was pushed. PASS.
+   The same week was already booked by hand on the books' main branch; the job's row count for the
+   week matches the count there. PASS.
+   The run as a whole exited 1 because the Vercel billing request for that week answered 404. The
+   unchanged job from main fails the same way on the same day, so this change did not cause it.
+
+Not checked: a real run that pushes (the push path ran only against the local bare repo), and the
+scheduled launchd run, which starts using this once the Mac's agent-kit checkout holds it.

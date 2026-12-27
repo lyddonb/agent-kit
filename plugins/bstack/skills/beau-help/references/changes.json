@@ -1,6 +1,27 @@
 {
   "entries": [
     {
+      "id": "bstack@0.78.3",
+      "date": "2026-12-23",
+      "plugin": "bstack",
+      "version": "0.78.3",
+      "changes": [
+        "beau-help lists cfo 0.12.0, whose weekly Mac job books GitHub Actions usage."
+      ]
+    },
+    {
+      "id": "cfo@0.12.0",
+      "date": "2026-12-23",
+      "plugin": "cfo",
+      "version": "0.12.0",
+      "changes": [
+        "The weekly Mac job (`weekly-claude-code.sh`) also books GitHub Actions usage. It reads the latest week in `ledger/actions.csv`, fetches every closed week after it with `books.py actions-fetch`, and books them with `books.py actions` in the same commit as the Claude Code and Vercel rows. A week the Mac missed is caught up on the next run.",
+        "A failed fetch, or a job still running in a closed week, books no Actions rows and fails the job after the other rows are pushed. The log holds counts and week names, never a repo name or a run id.",
+        "The job's commit may hold `ledger/charges.csv` and `ledger/actions.csv` and nothing else."
+      ],
+      "try": "weekly-claude-code.sh --repo OWNER/BOOKS --dry-run"
+    },
+    {
       "id": "bstack@0.78.2",
       "date": "2026-12-20",
       "plugin": "bstack",

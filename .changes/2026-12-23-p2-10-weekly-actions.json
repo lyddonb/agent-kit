@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "goal": "Have the weekly Mac job import GitHub Actions usage, so the books record it every Sunday without a person (the last open part of the books repo's roadmap item P2.10).",
+  "changed": [
+    "weekly-claude-code.sh reads actions.latest_week from summary --json on the picked brief branch, runs books.py actions-fetch for every closed week after it, and books them with books.py actions in the same commit as the Claude Code and Vercel rows.",
+    "A failed fetch, or an exit 1 from actions (a job still running in a closed week), books no Actions rows and fails the job after the other rows are pushed. On exit 1 the job takes back the complete weeks actions wrote, so no week is skipped.",
+    "The changed-files check and commit_holds_only allow ledger/charges.csv and ledger/actions.csv and nothing else.",
+    "The fetch file stays in the job's temp directory. Failure output is logged with every path redacted. CFO_GH names the gh the fetch uses, for tests."
+  ],
+  "claims": [
+    {
+      "claim": "Against a local books repo and a stub gh, the job books the closed weeks the book lacks in one commit with the other rows, fetches nothing for a week already booked, and on a failed fetch or a running job books no Actions rows, pushes the other rows and then fails.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_weekly_claude_code.py, and make unit",
+      "commit": "4238f0b",
+      "record": ".changes/2026-12-23-p2-10-weekly-actions/proof.txt",
+      "remaining": "The gh is a stub and the remote is a local bare repo."
+    },
+    {
+      "claim": "No repo name or run id reaches the job's output, its notification or a commit message; repo names reach only the book.",
+      "verdict": "VERIFIED",
+      "check": "the tests search stdout, stderr, the notification and commit messages for a marker repo name, on success and on a failed fetch; with the redaction removed the test fails",
+      "commit": "4238f0b",
+      "record": ".changes/2026-12-23-p2-10-weekly-actions/proof.txt",
+      "remaining": "Tested on books.py's own error messages and one gh error line. A gh error that names a repo without a slash would not be redacted."
+    },
+    {
+      "claim": "On the Mac the job is installed on, with its real gh login and the real books, --dry-run fetches the last closed week and prints the Actions rows it would add.",
+      "verdict": "VERIFIED",
+      "check": "one --dry-run of the real job; its row count for the week matches the week as booked by hand earlier",
+      "commit": "4238f0b",
+      "record": ".changes/2026-12-23-p2-10-weekly-actions/proof.txt",
+      "remaining": "The run exited 1 on a Vercel billing 404 that the unchanged job also hits. No real run has pushed Actions rows."
+    },
+    {
+      "claim": "The books record Actions usage every Sunday without a person.",
+      "verdict": "UNCHECKED",
+      "check": "",
+      "commit": "",
+      "record": "",
+      "remaining": "Needs this change in the agent-kit checkout the launch agent runs, and a scheduled Sunday run. A brief branch that is behind main in ledger/actions.csv fails check --base origin/main, so the job pushes nothing to it until main is merged into that branch."
+    }
+  ],
+  "next": [
+    {
+      "item": "Before the next Sunday run: update the Mac's agent-kit checkout, and merge the books' main into any open brief branch that predates ledger/actions.csv (or merge that brief).",
+      "source": "follow-up of this change",
+      "why_now": "The launch agent runs the script in that checkout, and the append-only check added in #230 fails a branch that lacks main's Actions rows.",
+      "impact": "Without it the Sunday job pushes nothing to that branch, Claude Code and Vercel rows included, and the brief names all three as sources that could not be read."
+    },
+    {
+      "item": "Find out why the Vercel billing request answers 404 (Costs not found) for the last closed week.",
+      "source": "inferred, from the dry-run on 2026-12-24",
+      "why_now": "The unchanged job fails on it today, so the next scheduled run may too.",
+      "impact": "A week of Vercel usage stays out of the books and the job fails every hour of its window until the request works."
+    },
+    {
+      "item": "After the owner grants the token the scope the billing usage API asks for, probe it again and compare its figures with the job-timing ones.",
+      "source": "the books repo's HUMAN_TASKS (H11)",
+      "why_now": "Only when the scope is granted.",
+      "impact": "The books could check their computed gross against GitHub's own figure each week."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml cfo 0.12.0"
+  }
+}
