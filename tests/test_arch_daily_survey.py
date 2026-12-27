@@ -128,7 +128,6 @@ done
 exec "$REAL_GIT" "$@"
 """
 
-# Hangs in the clone of the one repo named by SLOW_CLONE, after saying that it got there.
 STUB_GIT_SLOW_CLONE = """#!/bin/sh
 for a in "$@"; do
   if [ "$a" = "$SLOW_CLONE" ]; then : > "$STUB_STARTED"; exec sleep 60; fi
