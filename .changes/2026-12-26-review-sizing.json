@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "goal": "Small changes shouldn't get a broad, slow review. A review should fit the change and be worth reading.",
+  "changed": [
+    "`review_size.py` reads a diff and answers `none`, `one` or `panel`, and prints the reviewer's brief.",
+    "Opening a PR runs it once, and says which findings to fix and which to drop.",
+    "`interrogate` runs two adversaries from two model families, only when the user, a charter or the script asks.",
+    "A governed run gets its tier's panel once, on its riskiest unit, before that unit can merge."
+  ],
+  "claims": [
+    {
+      "claim": "Most past pull requests get no reviewer or one, and only large risky ones get a panel.",
+      "verdict": "VERIFIED",
+      "check": "the script's own `size` over the last 150 merged pull requests",
+      "commit": "df3b6a9",
+      "record": ".changes/2026-12-26-review-sizing/proof.txt",
+      "remaining": "The replay used each pull request's final file list, not its size when it was reviewed."
+    },
+    {
+      "claim": "One reviewer with the printed brief reports real defects without padding.",
+      "verdict": "VERIFIED",
+      "check": "the brief run on one past change and on this one",
+      "commit": "df3b6a9",
+      "record": ".changes/2026-12-26-review-sizing/proof.txt",
+      "remaining": "A handful of runs on one model. Whether it holds over weeks of work is not measured."
+    },
+    {
+      "claim": "Agents follow the new review step in a normal session.",
+      "verdict": "UNCHECKED",
+      "check": "none",
+      "commit": "",
+      "record": "",
+      "remaining": "No session has run the new playbook from start to finish."
+    }
+  ],
+  "next": [
+    {
+      "item": "Make `next_roadmap_id` ignore ids that name another repo.",
+      "source": "inferred: the finding in this record's proof",
+      "why_now": "The next accepted risk on a roadmap that mentions another repo's id gets a wrong, permanent id.",
+      "impact": "Whoever reads that roadmap sees a gap in its ids; nothing is lost."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.81.0"
+  }
+}
