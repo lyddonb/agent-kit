@@ -19,6 +19,7 @@ The books are a private git repo, never this skill or a public repo. If you don'
 | `systems.yaml` | The inventory a person writes: which component claims which job, and which jobs to ignore |
 | `questions.md` | The questions put to the user, with an `## Open` section |
 | `proposals/Q<n>.json` | Three options for one risk and a recommendation, for the question that asks the user to choose |
+| `decisions/Q<n>.md` | The owner's decisions. `risk accept --option` writes one for the option he chose |
 | `inputs/cfo.json`, `inputs/quality.json` | Optional: the `summary --json` of the CFO's and the Quality Director's books, staged as files |
 
 `observations.csv` and `systems.yaml` are checked when present. [references/survey.md](references/survey.md) has their formats.
@@ -39,6 +40,8 @@ A launchd job can run the survey every day on the Mac and push the new rows to t
 
 When a risk is ready for a fix, write three options for the user to choose from: [references/proposals.md](references/proposals.md). The script says whether each fits the CFO's cash headroom.
 
+When the owner picks an option, `risk accept --option` records it and `roadmap-entry` adds that option's entry to the owning repo's `ROADMAP.md`. `roadmap-entry` is the one command that edits a file outside the books. Run it only in a session the owner started: [references/proposals.md](references/proposals.md#when-the-owner-answers).
+
 A weekly run turns those rows and the owner's answers into a brief, as a pull request: [references/weekly-brief.md](references/weekly-brief.md).
 
 ## Run it
@@ -48,7 +51,8 @@ uv run --python 3.12 <skill dir>/scripts/arch.py check BOOKS [--base REF] [--pro
 uv run --python 3.12 <skill dir>/scripts/arch.py summary BOOKS [--json | --proposals]
 uv run --python 3.12 <skill dir>/scripts/arch.py brief-check BRIEF [--summary FILE]
 uv run --python 3.12 <skill dir>/scripts/arch.py survey BOOKS --projects FILE --owner LOGIN [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--context-audit SCRIPT] [--dry-run]
-uv run --python 3.12 <skill dir>/scripts/arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME] [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N] [--base REF] [--dry-run]
+uv run --python 3.12 <skill dir>/scripts/arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME] [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N] [--option KIND] [--base REF] [--dry-run]
+uv run --python 3.12 <skill dir>/scripts/arch.py roadmap-entry BOOKS --id A7 --roadmap PATH [--section TITLE] [--base REF] [--dry-run]
 ```
 
 It needs Python 3.10 or later and the standard library only; any such Python works if uv is not installed.

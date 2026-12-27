@@ -34,9 +34,11 @@ Read `questions.md` on the branch. For each question under `## Open` that has an
 
    | The answer | Command |
    |---|---|
-   | Accepts the proposal | `A risk accept BOOKS --id A7 --question Q12 --evidence "Q12 answered YYYY-MM-DD" --base origin/main` |
+   | Accepts one option of the proposal | `A risk accept BOOKS --id A7 --question Q12 --option bold --evidence "Q12 answered YYYY-MM-DD" --base origin/main` |
    | Declines it | `A risk decline BOOKS --id A7 --question Q12 --evidence "Q12 answered YYYY-MM-DD" --base origin/main` |
    | Changes a score | `A risk rescore BOOKS --id A7 --question Q12 --consequence N --likelihood N --detection N --evidence "Q12 answered YYYY-MM-DD" --base origin/main` |
+
+   `--option` is the option the answer names: `conservative`, `recommended` or `bold`. If an answer accepts without naming one, do not guess: leave the question open and say so in the brief. Leave `--option` out only when the question has no `proposals/Q12.json`. The command writes `decisions/Q12.md`: see [proposals.md](proposals.md#when-the-owner-answers).
 
    The scores of a `rescore` are the ones the answer states. If the answer does not state all three as numbers from 1 to 4, do not guess: leave the question open and say so in the brief.
 2. Move the question to `## Answered` as the rules at the top of `questions.md` say, adding the date and the answer. Never renumber or delete a question, and never touch one that ends with a `Key:`.
@@ -67,6 +69,7 @@ Write `BOOKS/briefs/YYYY-MM-DD.md` (the branch's date) from `BOOKS/briefs/TEMPLA
 - **Headline:** the one thing that most needs the owner, or that nothing does. A stale heartbeat, or with no heartbeat an old newest survey row (with the wording of step 3), a refused command or a source that could not be read goes in the same sentence.
 - **What was read, and what was not:** the heartbeat date, or the newest survey date when there is none, and each source the survey does not read. Never let silence read as "checked".
 - **Risks:** live risks in the order `summary` prints them. A P0 or P1 gets a paragraph: what fails and who notices. Then each block `A summary BOOKS --proposals --base origin/main` prints, pasted exactly as printed.
+- **Accepted, waiting for a roadmap entry:** under Risks, for each risk whose `state` is `accepted` (it has no `mitigate` row) and whose accepted question has a file in `decisions/`, print the command in a code span, with the books path and the owning repo's roadmap left as placeholders: `arch.py roadmap-entry BOOKS --id A7 --roadmap PATH/ROADMAP.md`. The owner runs it from a session he starts. This run never runs it.
 - **Questions:** each open question by id with its best guess, newest first. A new question is added to `questions.md` under `## Open` with the next unused number, in the format its rules give, only for a decision that is the owner's.
 - **Sources:** only what was read this run.
 - Write every job label, folder name and project name inside backticks.
@@ -84,7 +87,7 @@ A brief-check BOOKS/briefs/YYYY-MM-DD.md --summary SCRATCH/summary.json
 
 All three must pass; the last one compares the brief with the summary as it was printed, not as it was pasted. `brief-check` names each number not in the pasted summary and each proposal whose block is missing or changed. A problem in a books file, other than a proposal file this run added, is never fixed by editing the file: report what was written and why the check refused it, and stop without pushing.
 
-Commit only `briefs/YYYY-MM-DD.md`, `questions.md`, `risks.csv` and the new files in `proposals/`, by name. Push by explicit name (`git push origin HEAD:refs/heads/BRANCH`), never to `main`, never forced. If the push is refused, the daily job pushed first. Do not rebase or merge: fetch, check out the branch's new tip, and redo steps 1 to 5 once. If it is refused again, stop and report.
+Commit only `briefs/YYYY-MM-DD.md`, `questions.md`, `risks.csv` and the new files in `proposals/` and `decisions/`, by name. Push by explicit name (`git push origin HEAD:refs/heads/BRANCH`), never to `main`, never forced. If the push is refused, the daily job pushed first. Do not rebase or merge: fetch, check out the branch's new tip, and redo steps 1 to 5 once. If it is refused again, stop and report.
 
 Open or update the one pull request for the branch through the REST API (`gh api repos/OWNER/BOOKS_REPO/pulls ...`), titled `Architecture brief YYYY-MM-DD: <headline>`. Never merge, approve or close a pull request. Then read the `books` check on the pull request's head once a minute for up to ten minutes and note the result. A check that failed within seconds with no steps did not start; say so, since the books name a local stand-in for that case.
 
