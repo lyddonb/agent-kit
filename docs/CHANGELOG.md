@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## architecture 0.11.1 (2026-12-26)
+
+- `arch.py roadmap-entry` no longer counts an id written after another repo's name (`other-repo R45`) when it picks the next free id, so a roadmap that ends at R20 gets R21. It knows a repo by its context-audit row in the books' `observations.csv`; an id after any other name still counts.
+
+## bstack 0.80.4 (2026-12-26)
+
+- beau-help lists architecture 0.11.1, whose `roadmap-entry` numbers an entry without counting another repo's ids.
+
 ## architecture 0.11.0 (2026-12-26)
 
 - `daily-survey.sh --cfo-repo OWNER/NAME` and `--quality-repo OWNER/NAME` copy the CFO's and the Quality Director's `summary --json` into the books as `inputs/cfo.json` and `inputs/quality.json`, so a cloud brief can judge an option against cash headroom. Both are off until you run `--install` again with them.
