@@ -3361,7 +3361,7 @@ def next_roadmap_id(text: str, headings: list[Heading], track: int) -> str:
     dotted = [entry_id for line, _, entry_id in entries if track <= line < end and "." in entry_id]
     if dotted:
         raise Refused(f"the section numbers its entries like {dotted[0]}, so the next id is not clear")
-    numbers = re.findall(rf"(?<![A-Za-z0-9]){prefixes[0]}([0-9]{{1,9}})(?![0-9])", text)
+    numbers = re.findall(rf"(?<![A-Za-z0-9]){prefixes[0]}([0-9]{{1,9}})(?![0-9])", text, re.IGNORECASE)
     if not numbers:
         raise Refused(f"no id like {prefixes[0]}1 can be read from the roadmap, so the next id is not clear")
     return f"{prefixes[0]}{max(map(int, numbers)) + 1}"
@@ -3379,7 +3379,7 @@ def reader_place(lines: list[str]) -> tuple[str, str]:
 
 
 def in_comment(lines: list[str]) -> bool:
-    shown = re.sub(r"`[^`\n]*`", "", "".join(lines))
+    shown = re.sub(r"`[^`\n]*`", "", BRIEF_FENCE.sub("", "".join(lines)))
     return shown.rfind("<!--") > shown.rfind("-->")
 
 

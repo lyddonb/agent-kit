@@ -385,6 +385,17 @@ class RoadmapEntryTests(EntryCase):
         self.assertEqual(code, 0, out + err)
         self.assertEqual(next(i for i in self.items(path) if i.id == "R3").section, "P0")
 
+    def test_a_comment_opener_in_an_example_does_not_refuse(self):
+        books = self.accepted()
+        path = self.target("## P0\n\n### R1. a\n\n```html\n<!--\n```\n")
+        code, out, err = self.entry(books, path)
+        self.assertEqual(code, 0, out + err)
+
+    def test_an_id_that_differs_only_in_case_is_taken(self):
+        books = self.accepted()
+        path = self.target("# one\n\n## P0\n\n### R1. a\n\n# two\n\n## P1\n\n### r2. b\n")
+        self.assertIn("added R3 ", self.entry(books, path)[1])
+
     def test_a_second_run_names_the_entry_it_already_wrote(self):
         books = self.accepted()
         path = self.target()
