@@ -1315,6 +1315,9 @@ All four sensors are built. 0.8.1 fixes why the schedule skipped whole days: the
 without `Graphics` as brief, and a dark wake that background work holds up for hours reports the same. It
 now skips only a dark wake less than 15 minutes old, and `--run-now` says when the day's stamp or the
 hour means nothing will run. Not yet seen: a run the schedule started during a held dark wake.
+**Status (2026-12-26):** done. Every clause of Done when holds on 1062e4e, and weekly briefs have
+merged in the books. Two limits stay: a run the schedule started during a held dark wake is still
+not confirmed, and the activity sensor reads only when a local branch last moved.
 
 ### R61. The CFO's weekly job runs its tools where the books cannot configure them
 **Code landed 2026-12-10** in cfo 0.10.0 (this entry's pull request): every case under "Done when" that a test can reach passes, and a hand `--dry-run` of the new script against the real books exited 0. Still open: the installed agent pushing one real week's rows, which the next scheduled window (Sunday 2026-12-13) shows. Mark this done when that push lands. The commits are now authored by `agent-kit cfo weekly job`.
@@ -1392,6 +1395,10 @@ fitting, and an accepted risk produces a roadmap entry in a fixture repo with an
 priority and a trigger line (R51's reader lists it as open, once R51 is built).
 **Why not done:** there is no register to propose from.
 **Prioritize when:** two R54 briefs have merged.
+**Status (2026-12-26):** in progress. The proposal file, its checks, the headroom line and the brief's
+proposal text are in architecture 0.9.0. Next: an accepted risk writes its decision record and
+roadmap entry, then the daily job stages the two summaries. The knowledge-base notes moved to R57,
+which owns the map from risks to notes.
 
 ### R56. Structure sensors
 **What:** Three more rule-based sensors: churn and size per file over time, files that most
