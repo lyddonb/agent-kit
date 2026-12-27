@@ -329,6 +329,101 @@ class DecideExposureTest(unittest.TestCase):
         self.assertEqual(self.decide()[0], 2, "an empty list would make the check pass on nothing")
 
 
+class SpreadTest(unittest.TestCase):
+    HEADER = "task,condition,replicate,item,score,opened"
+    TOTALS = ["t1,A,1,,10,kit/s/SKILL.md", "t1,A,2,,8,kit/s/SKILL.md", "t1,A,3,,10,kit/s/SKILL.md",
+              "t1,B,1,,7,", "t1,B,2,,7,", "t1,B,3,,7,"]
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.repo = make_repo(self.tmp, "exp", {"prereg.json": json.dumps({
+            "compare": [["A", "B"]], "margin": 2, "min_replicates": 3, "exercises": {"A": ["kit/s/SKILL.md"]}})})
+        self.prereg = self.repo / "prereg.json"
+        self.scores = self.repo / "scores.csv"
+
+    def write_scores(self, rows: list) -> None:
+        self.scores.write_text("\n".join([self.HEADER, *rows]) + "\n", encoding="utf-8")
+        commit_all(self.repo, "scores")
+
+    def spread(self, *flags: str) -> tuple[int, str, str]:
+        return run_both("spread", str(self.prereg), str(self.scores), *flags)
+
+    def test_names_the_probe_that_splits_and_its_condition(self):
+        self.write_scores(self.TOTALS + [
+            "t1,A,1,probe_retry,1,", "t1,A,2,probe_retry,0,", "t1,A,3,probe_retry,1,",
+            "t1,A,1,probe_empty,1,", "t1,A,2,probe_empty,1,", "t1,A,3,probe_empty,1,",
+            "t1,B,1,probe_retry,0,", "t1,B,2,probe_retry,0,", "t1,B,3,probe_retry,0,"])
+        code, out, err = self.spread()
+        self.assertEqual(code, 0, err)
+        self.assertIn("split A t1/probe_retry: t1/1 1, t1/2 0, t1/3 1", out)
+        self.assertNotIn("probe_empty", out, "an item every replicate agrees on is not a split")
+        self.assertNotIn("split B", out, "B's replicates agree with each other; differing from A is not a split")
+        self.assertIn("widest total gap inside A: 2 (task t1)", out)
+        self.assertIn("widest total gap inside B: 0 (task t1)", out)
+
+    def test_void_and_unscored_replicates_are_not_read_as_disagreement(self):
+        self.write_scores(self.TOTALS + ["t1,A,4,,0,", "t1,A,5,,,kit/s/SKILL.md",
+            "t1,A,1,probe_retry,1,", "t1,A,2,probe_retry,1,", "t1,A,3,probe_retry,1,",
+            "t1,A,4,probe_retry,0,", "t1,A,5,probe_retry,0,", "t1,A,1,rubric_clear,,"])
+        code, out, err = self.spread()
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("split", out.replace("no item splits", ""),
+                         "replicate 4 never opened the text and 5 has no score, so their 0s are not disagreement")
+        self.assertIn("widest total gap inside A: 2", out, "the void replicate's 0 must not widen A's gap to 10")
+
+    def test_same_item_name_on_two_tasks_is_two_items(self):
+        self.write_scores(self.TOTALS + ["t2,B,1,,5,", "t2,B,2,,5,",
+            "t1,B,1,probe_a,1,", "t1,B,2,probe_a,1,", "t2,B,1,probe_a,0,", "t2,B,2,probe_a,0,"])
+        code, out, _ = self.spread()
+        self.assertNotIn("split", out.replace("no item splits", ""))
+        self.assertIn("widest total gap inside B: 0 (task t", out, "totals are compared inside one task, never across tasks")
+
+    def test_one_replicate_per_task_is_not_measured_not_a_gap_of_zero(self):
+        self.write_scores(["t1,A,1,,10,kit/s/SKILL.md", "t2,A,1,,4,kit/s/SKILL.md", "t3,A,1,,9,kit/s/SKILL.md",
+                           "t1,B,1,,7,", "t1,B,2,,6,", "t2,B,1,,7,",
+                           "t1,A,1,probe_retry,1,", "t1,B,1,probe_retry,1,", "t1,B,2,probe_retry,1,"])
+        code, out, err = self.spread()
+        self.assertEqual(code, 0, err)
+        self.assertIn("widest total gap inside A: not measured", out,
+                      "three tasks with one replicate each say nothing about A's noise")
+        self.assertIn("widest total gap inside B: 1 (task t1)", out)
+        self.assertIn("not compared: 1 items have one scored replicate", out)
+        self.assertIn("no item splits inside a condition (1 items compared)", out)
+        report = json.loads(self.spread("--json")[1])
+        self.assertEqual((report["within"]["A"]["gap"], report["items"], report["items_with_one_replicate"]),
+                         (None, 1, 1))
+        code, out, _ = run_both("decide", str(self.prereg), str(self.scores))
+        self.assertIn("widest gap inside A not measured, inside B 1", out)
+        self.assertIsNone(json.loads(run("decide", str(self.prereg), str(self.scores), "--json")[1])[0]["within_larger"])
+
+    def test_refuses_an_item_whose_replicate_has_no_total_row(self):
+        self.write_scores(self.TOTALS + ["t1,A,9,probe_retry,1,"])
+        code, _, err = self.spread()
+        self.assertEqual(code, 2)
+        self.assertIn("item probe_retry of A t1/9 has no row without an item", err)
+
+    def test_says_when_there_are_no_item_rows(self):
+        self.write_scores(self.TOTALS)
+        code, out, _ = self.spread()
+        self.assertEqual(code, 0)
+        self.assertIn("no item rows among scored replicates", out)
+
+    def test_json_lists_splits_and_gaps(self):
+        self.write_scores(self.TOTALS + ["t1,A,1,probe_retry,1,", "t1,A,2,probe_retry,0,"])
+        report = json.loads(self.spread("--json")[1])
+        self.assertEqual(report["splits"], [{"condition": "A", "task": "t1", "item": "probe_retry",
+                                             "scores": {"t1/1": 1.0, "t1/2": 0.0}}])
+        self.assertEqual(report["within"]["A"], {"gap": 2.0, "task": "t1"})
+
+    def test_decide_ignores_item_rows_and_prints_each_gap(self):
+        self.write_scores(self.TOTALS + ["t1,A,1,probe_retry,0,", "t1,A,2,probe_retry,0,", "t1,A,3,probe_retry,0,"])
+        code, out, err = run_both("decide", str(self.prereg), str(self.scores))
+        self.assertEqual(code, 0, "item scores of 0 counted as totals would pull A's median to 4: " + out + err)
+        self.assertIn("keep A: median 10 vs B 7, needs a lead of 2; gap 3, widest gap inside A 2, inside B 0", out)
+        verdict = json.loads(run("decide", str(self.prereg), str(self.scores), "--json")[1])[0]
+        self.assertEqual((verdict["gap"], verdict["within_larger"], verdict["within_smaller"]), (3.0, 2.0, 0.0))
+
+
 class DueTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())

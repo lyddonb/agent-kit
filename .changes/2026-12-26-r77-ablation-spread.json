@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "goal": "Use the replicates an ablation already paid for to show which items the loaded text leaves to chance, and how wide the noise inside one condition is.",
+  "changed": [
+    "The scores file takes an `item` column: beside each replicate's total row, one row per probe and per rubric item. `decide` reads only the total rows.",
+    "`context_audit.py spread` lists each item on which the scored replicates of one condition disagree, and each condition's widest total gap on one task.",
+    "`decide` prints each pair's gap beside the widest gap inside each of its conditions, and its `--json` verdicts gain `gap`, `within_larger` and `within_smaller`. The verdict still follows the pre-registered margin alone.",
+    "A gap or an item with fewer than two scored replicates on a task is reported as not measured, never as 0 or as agreement.",
+    "`ablation.md` says how to write item rows and how to read the splits and the gaps."
+  ],
+  "claims": [
+    {
+      "claim": "`spread` on a fixture with one split probe names that probe and its condition, and does not list an item the replicates agree on or a condition whose replicates agree with each other.",
+      "verdict": "VERIFIED",
+      "check": "verify-work by hand: the real `context_audit.py spread` on made-up committed files; the new spread tests fail on origin/main's script and pass with the change",
+      "commit": "8b109e1",
+      "record": ".changes/2026-12-26-r77-ablation-spread/proof.txt",
+      "remaining": "Nothing known."
+    },
+    {
+      "claim": "`decide` prints each pair's gap beside the widest gap inside each condition, ignores item rows, and keeps its verdict and exit code.",
+      "verdict": "VERIFIED",
+      "check": "the decide run in the proof, against origin/main's decide on the same files, which reads the item rows as replicates; the existing decide tests pass unchanged",
+      "commit": "8b109e1",
+      "record": ".changes/2026-12-26-r77-ablation-spread/proof.txt",
+      "remaining": "Nothing known."
+    },
+    {
+      "claim": "A void or unscored replicate is never read as disagreement, and a condition with one scored replicate per task reports its gap as not measured.",
+      "verdict": "VERIFIED",
+      "check": "the void fourth replicate and the last run in the proof; two tests pin both",
+      "commit": "8b109e1",
+      "record": ".changes/2026-12-26-r77-ablation-spread/proof.txt",
+      "remaining": "Nothing known."
+    },
+    {
+      "claim": "The report is useful on a real ablation's data.",
+      "verdict": "VERIFIED",
+      "check": "`spread` and `decide` on a past ablation's kept probe and rubric results, turned into item rows by a throwaway script: both ran and named splits inside every condition",
+      "commit": "8b109e1",
+      "record": ".changes/2026-12-26-r77-ablation-spread/proof.txt",
+      "remaining": "Nothing writes item rows for you; the harness that writes the scores must add them. No split from that run has been taken to the correct skill."
+    }
+  ],
+  "next": [
+    {
+      "item": "Have the next ablation's score-writing step write item rows and the `opened` column.",
+      "source": "inferred: the remaining gap in this record and in R76's",
+      "why_now": "Only when the next ablation is set up; until then `spread` has nothing to read.",
+      "impact": "Whoever reads the ablation gets the split list and the noise band without hand-building the rows."
+    },
+    {
+      "item": "The same report for agent-ledger's `harness_lab`: which assertion split across a case's runs.",
+      "source": "ROADMAP.md R77, 'Prioritize when'; not committed in agent-ledger",
+      "why_now": "Not now: it is that repo's call and has no roadmap entry there.",
+      "impact": "A harness-lab reader would see which assertions a case passes by chance."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.80.0"
+  }
+}

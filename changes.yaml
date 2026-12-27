@@ -9,6 +9,13 @@
 
 - date: 2026-12-26
   plugin: bstack
+  version: 0.80.0
+  changes:
+    - "context-audit's new `spread` command lists the probes and rubric items on which replicates of one condition disagree. Add an `item` column to the scores, with one row per replicate per item beside its total."
+    - "`decide` prints each compared pair's gap beside the widest gap inside each of its conditions, so a lead smaller than the noise shows. The verdict still follows the pre-registered margin."
+
+- date: 2026-12-26
+  plugin: bstack
   version: 0.79.0
   changes:
     - "context-audit's `decide` scores only replicates that used the text under test. Name each condition's text under `exercises` in the pre-registration and add an `opened` column to the scores; a replicate that opened none of it is void and stays out of the median."

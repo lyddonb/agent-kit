@@ -42,10 +42,20 @@ Run `context_audit.py reads` on each condition's transcripts. A file opened that
 
 ## Grade
 
-Strip branch names, commit ids, paths and notes from each result. A judge on a different model than the replicates scores the diffs and built artifacts under neutral labels in one pass, and the probes run on each build. Write `condition,replicate,score,opened` rows to a CSV, with the opened `exercises` names joined by `;`. A replicate whose judge or probes failed keeps its row with an empty score, never a 0. Commit the CSV, then:
+Strip branch names, commit ids, paths and notes from each result. A judge on a different model than the replicates scores the diffs and built artifacts under neutral labels in one pass, and the probes run on each build. Write `condition,replicate,score,opened` rows to a CSV, with the opened `exercises` names joined by `;`. Add a `task` column when there is more than one task, and an `item` column: beside each replicate's total row (empty `item`), write one row per probe and per rubric item with that item's name and score. `decide` reads only the total rows. A replicate whose judge or probes failed keeps its row with an empty score, never a 0. Commit the CSV, then:
 
 ```bash
 python3 context_audit.py decide PREREG.json SCORES.csv
 ```
 
-Exit 1 means a larger set lost. It prints each void replicate, each one without a score and each compared condition `exercises` leaves unchecked, and takes medians over the rest. Exit 2 with `has N scored replicates` means a condition fell below `min_replicates`: run more replicates. Don't lower the number. Read every output yourself before you act on the verdict; if you disagree with the judge, suspect the rubric first and say so.
+Exit 1 means a larger set lost. It prints each void replicate, each one without a score and each compared condition `exercises` leaves unchecked, and takes medians over the rest. Exit 2 with `has N scored replicates` means a condition fell below `min_replicates`: run more replicates. Don't lower the number. `decide` also prints each pair's gap beside the widest gap between replicates of one condition on one task. A pair's gap is a difference of medians and the other is a largest swing, so this is a flag, not a test: when the lead is smaller than the widest swing inside either condition, say beside the verdict that it has not cleared the noise. `not measured` means no task has two scored replicates of that condition.
+
+## Spread
+
+```bash
+python3 context_audit.py spread PREREG.json SCORES.csv
+```
+
+It lists each item on which the scored replicates of one condition disagree. Same text, same task, different result: the text leaves that item to chance. Group the splits by replicate first: one replicate that is the odd one out on every item of a task is one failed run to read, not that many findings. A probe that still splits goes to the **correct** skill as a candidate check. A rubric item that splits becomes one line of text only when no check can make the call. Void replicates and rows without a score are left out, so a split is never a replicate that skipped the text.
+
+Read every output yourself before you act on the verdict; if you disagree with the judge, suspect the rubric first and say so.
