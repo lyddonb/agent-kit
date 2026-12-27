@@ -45,7 +45,8 @@ NO_PROJECTS = "version: 1\nprojects: {}\n"
 OWN_LIST = "PID\tStatus\tLabel\n-\t0\tdev.agent-kit.arch-survey\n"
 CFO_REPO = "example/secretcfo"
 QUALITY_REPO = "example/secretquality"
-SECRET_WORDS = ("secretlabel", "secretproj", "secretcfo", "secretquality", "100.00")
+SECRET_WORDS = ("secretlabel", "secretproj", "secretcfo", "secretquality", "100.00",
+                "acme cloud", "ci_wall_ms")
 FIXTURES = ROOT / "tests/fixtures"
 
 STUB_GH = r"""#!/usr/bin/env python3
@@ -1351,8 +1352,40 @@ class Staging(Job):
         self.commit_to_books({".gitignore": "inputs/cfo.json\n"})
         r = self.run_job(*self.BOTH)
         self.assertEqual(self.state(r), "pushed", r.stdout + r.stderr)
-        self.assert_not_staged(r, "cfo", "ignored")
+        self.assert_not_staged(r, "cfo", "path")
         self.assertIn(f", staged quality on {BRANCH}", r.stdout)
+
+    def test_books_that_spell_the_folder_in_another_case_keep_their_rows(self):
+        self.commit_to_books({"Inputs/README.md": "notes\n"})
+        r = self.run_job(*self.BOTH)
+        self.assertEqual((r.returncode, self.state(r)), (0, "pushed"), r.stdout + r.stderr)
+        self.assertTrue({"observations.csv", "risks.csv"} <= self.names_on())
+
+    def test_a_symlink_in_a_summary_repo_is_never_followed(self):
+        outside = self.tmp / "outside.csv"
+        shutil.copy(FIXTURES / "books/ledger/charges.csv", outside)
+        fifo = self.tmp / "fifo"
+        os.mkfifo(fifo)
+        for target in (outside, fifo):
+            with self.subTest(target.name):
+                seed = self.tmp / "cfo-seed"
+                charges = seed / "ledger/charges.csv"
+                charges.unlink()
+                charges.symlink_to(target)
+                self.git(seed, "add", ".")
+                self.git(seed, "commit", "-q", "-m", "link")
+                self.git(seed, "push", "-q", str(self.inputs_origin["cfo"]), "main")
+                r = self.run_job(*self.BOTH, "--dry-run")
+                self.assertEqual((r.returncode, self.state(r)), (0, "dry-run"), r.stdout + r.stderr)
+                self.assert_not_staged(r, "cfo", "summary")
+                self.assertIn("; would stage quality; ", r.stdout)
+
+    def test_the_summary_repos_are_never_written_to(self):
+        def refs():
+            return {name: self.git(bare, "for-each-ref") for name, bare in self.inputs_origin.items()}
+        before = refs()
+        self.assertEqual(self.state(self.run_job(*self.BOTH)), "pushed")
+        self.assertEqual(refs(), before)
 
     def test_dry_run_reports_what_it_would_stage_and_pushes_nothing(self):
         r = self.run_job(*self.BOTH, "--dry-run")

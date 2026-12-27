@@ -41,15 +41,15 @@ The survey and its check run first, exactly as without the flags, so a summary c
 
 | Step | What failed |
 |---|---|
-| `clone` | The repo could not be cloned |
+| `clone` | The repo could not be cloned, or the download stalled for a minute |
 | `summary` | The summary exited non-zero, as for books that fail their own check or a quality repo with no runs booked |
 | `json` | The output was not one JSON object with something in it |
 | `symlink` | `inputs` or the file in the books is a symlink. It is never followed, and `arch.py check` already fails such books |
 | `write` | The file could not be put in place |
-| `ignored` | The books' `.gitignore` covers the file |
+| `path` | Git does not list the file under that exact name: the books' `.gitignore` covers it, or they spell the path in another case, like `Inputs/` |
 | `check` | The books fail `check` with the new file, for instance a quality summary that no longer has a key a waiting proposal cites |
 
-A run that could not stage still counts as the day's run, so the next try is tomorrow's. To see why, run the summary by hand on a clone of that repo. The CFO's summary carries its `as_of` date, so with `--cfo-repo` each new local day changes the file and the run ends `pushed` where it would have ended `nothing-to-add`. Nothing in the cloned repos is executed: the scripts come from this kit and read the clone's files.
+A run that could not stage still counts as the day's run, so the next try is tomorrow's. To see why, run the summary by hand on a clone of that repo. The CFO's summary carries its `as_of` date, so with `--cfo-repo` each new local day changes the file and the run ends `pushed` where it would have ended `nothing-to-add`. Nothing in the cloned repos is executed: the scripts come from this kit and read the clone's files. A symlink in those repos is checked out as a plain text file, so it is never followed.
 
 ## One run
 
@@ -87,7 +87,7 @@ Steps:
 
 - One function pushes, and only to a name matching `^arch/brief-[0-9]{4}-[0-9]{2}-[0-9]{2}$`. The script has no force flag, no `+` refspec and no `--force-with-lease`. It never pushes to `main`, never merges, approves or closes a pull request and never deletes a branch.
 - `gh` is called to list open pull requests, to list the pull requests of one `arch/brief-DATE` head in any state, and to open one. `git` and `gh` talk only to the books repo and, with the summary flags, clone those two repos; nothing is pushed or opened there.
-- The books repo cannot configure the tools the job runs. Every git command goes through one function that sets `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, and passes `core.hooksPath=/dev/null`, `core.fsmonitor=false`, the `gh` credential helper and the commit identity as `-c` options, always. So a filter, hook or fsmonitor program named in your own git config cannot be selected by a `.gitattributes` or a hooks folder in the books. The clone, including the one `gh` makes, runs the same way. `arch.py` runs through `uv run --no-config --no-project --quiet --python 3.12 python -I`, never the system Python, from an empty folder next to the clone, so a `uv.toml` in the books is never read.
+- The books repo cannot configure the tools the job runs. Every git command the script runs goes through one function that sets `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, and passes `core.hooksPath=/dev/null`, `core.fsmonitor=false`, the `gh` credential helper and the commit identity as `-c` options, always. So a filter, hook or fsmonitor program named in your own git config cannot be selected by a `.gitattributes` or a hooks folder in the books. The clone, including the one `gh` makes, runs the same way. `arch.py` runs through `uv run --no-config --no-project --quiet --python 3.12 python -I`, never the system Python, from an empty folder next to the clone, so a `uv.toml` in the books is never read.
 - The job is written never to load, unload, start, stop or signal a launchd job, other than the agent it installs itself in `--install`, `--uninstall`, `--run-now` and `--status`, which name only its own label, domain and plist. The one other `launchctl` call is `launchctl list`, which only reads. `tests/test_arch_daily_survey.py` holds this with a text check of the script: it fails on a launchctl verb, `pkill` or `killall` outside that code, and on any line that names `launchctl` other than the list call and the message that names it. It catches a plain edit and is not a proof: a command built from split quotes or a variable would evade it.
 - Everything read from the clone, from `gh` or from the survey is data. It is quoted and never evaluated, and no branch name comes from it: a pull request head or a remote branch that does not match the date pattern is ignored, and a name that does match is only ever passed behind `origin/`, `refs/heads/` or `-B`.
 - The job reads and prints no token. Git uses the `gh` credential helper.

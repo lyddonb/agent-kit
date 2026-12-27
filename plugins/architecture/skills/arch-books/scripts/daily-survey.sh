@@ -20,7 +20,7 @@
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN [--dry-run]   # one run
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN --scheduled   # what launchd runs
 #   daily-survey.sh --repo OWNER/NAME --projects FILE --owner LOGIN --print-plist
-#   add --sensors LIST, --cfo-repo OWNER/NAME, --quality-repo OWNER/NAME to any of the three above
+#   add --sensors LIST, --cfo-repo OWNER/NAME, --quality-repo OWNER/NAME to --install or any of the three above
 # --install takes the same --repo, --projects and --owner and stores them in the agent. --projects is
 # the projects file arch.py reads and --owner the GitHub login whose clones the activity sensor may
 # read. Optional: --sensors LIST (like schedule,activity,liveness; stored in the agent and passed to
@@ -488,6 +488,22 @@ run_check() {
   check_books || finish failed "check exited $CHECK_CODE; nothing committed or pushed"
 }
 
+# A symlink is checked out as a small text file, so no summary reads outside its clone or from a device,
+# and a download that stalls for a minute gives up.
+clone_input() {
+  git_safe clone -q -c core.symlinks=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 "$1" "$2" >/dev/null 2>&1
+}
+
+# True when git lists exactly this path as changed: not ignored, and not tracked under another case.
+listed_as_changed() {
+  local rec
+  g status --porcelain=v1 -z --untracked-files=all >"$W/listed.out" 2>/dev/null || return 1
+  while IFS= read -r -d '' rec; do
+    [ "${rec:3}" != "$1" ] || return 0
+  done <"$W/listed.out"
+  return 1
+}
+
 summarize_input() {
   case "$1" in
     cfo) bg "${PY[@]}" "$CFO_BOOKS" summary "$W/cfo-books" --month "${TODAY%-*}" --as-of "$TODAY" --json ;;
@@ -499,10 +515,10 @@ summarize_input() {
 # and returns 1. The caller tests the result, so set -e and the ERR trap are off in here: every command
 # that can fail says what happens then. Adds NAME to STAGED only when the file changed.
 stage_input() {
-  local name=$1 url=$2 folder="$B/inputs" dest new had=0 made=0 rc=0
+  local name=$1 url=$2 folder="$B/inputs" dest new had=0 made=0
   dest="$folder/$name.json"; new="$W/$name.json"
   STEP=clone
-  git_safe clone -q "$url" "$W/$name-books" >/dev/null 2>&1 || return 1
+  clone_input "$url" "$W/$name-books" || return 1
   STEP=summary
   summarize_input "$name" >"$new" 2>"$W/$name.err" || return 1
   STEP=json
@@ -518,9 +534,8 @@ sys.exit(0 if isinstance(value, dict) and value else 1)' "$new" >/dev/null 2>&1 
   if [ ! -d "$folder" ]; then mkdir "$folder" 2>/dev/null || return 1; made=1; fi
   if [ -f "$dest" ]; then mv "$dest" "$W/$name.previous" 2>/dev/null || return 1; had=1; fi
   if cp "$new" "$dest" 2>/dev/null; then
-    g check-ignore -q "inputs/$name.json" >/dev/null 2>&1 || rc=$?
-    STEP=ignored
-    if [ "$rc" = 1 ]; then
+    STEP=path
+    if listed_as_changed "inputs/$name.json"; then
       STEP=check
       if check_books; then STAGED="${STAGED:+$STAGED, }$name"; return 0; fi
     fi
@@ -605,7 +620,7 @@ run_job() {
     finish nothing-to-add "survey added nothing"
   fi
 
-  g add -- "${add[@]}"
+  g add -- "${add[@]}" >/dev/null 2>&1 || finish failed "could not add the changed files"
   g commit -q -m "Survey $SURVEY_DATE: $OBS observations, $RISKS risks, $QS questions${STAGED:+; staged $STAGED}" \
     -m "Added by the Mac job (agent-kit plugins/architecture daily-survey.sh)." >/dev/null 2>&1 || finish failed "commit"
   local committed=0 other=0
