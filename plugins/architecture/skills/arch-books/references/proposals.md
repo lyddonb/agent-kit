@@ -49,10 +49,21 @@ The example shows one option. A real file has exactly three, in the order `conse
 | `key` | A JSON pointer into `inputs/quality.json` that ends at a single value |
 | `undo` | `possible` false means a one-way door. `how` then says what it would take to live with it |
 | `recommendation.option` | One of the three kinds; it need not be `recommended` |
-| `recommendation.decision` | Needed when the option you recommend cannot be undone: the question id of an existing `decisions/Q<n>.md` in which the owner allowed it |
-| `entry` | The roadmap entry this option becomes if the owner picks it, so each option has its own. The owning repo may be public, so write it with no private name, path or figure |
+| `recommendation.decision` | Needed when the option you recommend cannot be undone: the question id of an existing `decisions/Q<n>.md` in which the owner allowed it, not this proposal's own question |
+| `entry` | The roadmap entry this option becomes if the owner picks it, so each option has its own. The owning repo may be public, so write it with no private name, path or figure. A `title` may not end in a dash and `done`, which the roadmap reader takes as finished work, or start like `step 2.`, which it takes as part of the id |
 
 A proposal on `main` is never edited. A changed mind is a new question and a new file.
+
+## When the owner answers
+
+The answer names one of the three options. If it names none, leave the question open and ask.
+
+1. `arch.py risk accept BOOKS --id A7 --question Q26 --option bold --evidence "Q26 answered YYYY-MM-DD" --base origin/main`
+   It writes `decisions/Q26.md` and then adds the row. The script writes that record, so do not write or edit it; `check --base` fails if a merged one changes. `--option` is required when `proposals/Q26.json` offers options for the risk, and refused when it does not; either mistake exits 2. A different `decisions/Q26.md` is never overwritten (exit 1). The record holds the date, the answer and the staged CFO figures. So if a run stopped before the row was added and any of those changed since, remove that uncommitted file by hand and run again.
+2. Commit the decision record with the row. `check --base` fails an `accept` row added since the base whose question has a proposal, unless the record names the same risk and an option.
+3. In a session the owner starts, in a new branch from the owning repo's up-to-date default branch, run `arch.py roadmap-entry BOOKS --id A7 --roadmap PATH/ROADMAP.md --base origin/main`. Add several accepted risks for one repo in the same branch: the next id is read from that file, so two branches would take the same one. Add `--section TITLE` when more than one `#` heading has the risk's `## P0` to `## P3` section; the refusal lists them. `--dry-run` prints the entry and writes nothing. The command edits only that file and prints the new id. It exits 1 when the books or the roadmap's layout do not allow it, and 2 when a file cannot be used.
+4. Read the entry for private names, paths and figures before a public push.
+5. When the pull request is open, record it: `arch.py risk mitigate BOOKS --id A7 --evidence "R12"`, with the new roadmap id.
 
 ## What fits the headroom
 

@@ -3,6 +3,15 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## architecture 0.10.0 (2026-12-26)
+
+- `risk accept --option conservative|recommended|bold` records which option of a proposal the owner chose. It writes `decisions/Q<n>.md` and then the row. The option is required when the question has a proposal, and `check --base` fails an accept without its record or a merged record that changed.
+- `arch.py roadmap-entry BOOKS --id A7 --roadmap PATH` adds the chosen option's entry to a repo's `ROADMAP.md`, under the risk's priority, with the next free id and a trigger line. It edits that one file and refuses a layout it cannot place an entry in.
+
+## bstack 0.80.2 (2026-12-26)
+
+- beau-help lists architecture 0.10.0, whose `roadmap-entry` turns an accepted risk into a roadmap entry.
+
 ## bstack 0.80.1 (2026-12-26)
 
 - beau-help lists architecture 0.9.0, whose risk proposals give three options and a headroom line.

@@ -1,0 +1,74 @@
+Made-up books and a made-up roadmap, through the real arch.py command line.
+
+# an accept that names no option is refused
+$ arch.py risk accept BOOKS --id A1 --question Q3 --evidence Q3-answered --base HEAD
+exit 2
+arch.py: accept needs --option (conservative, recommended, bold): proposals/Q3.json offers three
+
+# the owner chose the bold option
+$ arch.py risk accept BOOKS --id A1 --question Q3 --evidence Q3-answered --base HEAD --option bold
+exit 0
+added A1 accept
+
+# decisions/Q3.md
+# Q3: decision on risk A1
+
+- Risk: A1
+- Question: Q3
+- Date: 2026-12-27
+- Option: bold
+- Owner's answer: Q3-answered
+- Differs from the recommendation: yes, which was recommended
+
+**Bold**
+
+- What: Do the bold thing
+- Cost (inferred): cash once $100.00, cash monthly $10.00, API-equivalent not stated. Basis: A price page
+- Quality effect on `/repos/alpha/ci_wall_ms`, now `412000` (guess): Should drop
+- Can be undone: yes. Revert the change
+- Blast radius (measured): One service
+- Source: The vendor's docs
+- Fits the CFO's headroom: yes (CFO figures for 2026-12, as of 2026-12-21)
+
+# the books pass
+$ arch.py check BOOKS --base HEAD
+exit 0
+ok, 4 rows, 0 problems
+
+# its entry goes on the roadmap
+$ arch.py roadmap-entry BOOKS --id A1 --roadmap REPO/ROADMAP.md --base HEAD
+exit 0
+added R9 under ## P0 in ROADMAP.md
+### R9. The bold title
+
+# REPO/ROADMAP.md
+# Demo
+
+## P0
+
+### R7. Keep the lights on
+**What:** Something.
+
+### R9. The bold title
+**What:** The bold what
+**Where:** The bold where
+**Depends on:** The bold depends_on
+**Playbook:** The bold playbook
+**Done when:** The bold done_when
+**Prioritize when:** The bold prioritize_when
+**Risk:** A1 (question Q3)
+
+## P1
+
+### R8. Later
+**What:** Something.
+
+# a second run is refused
+$ arch.py roadmap-entry BOOKS --id A1 --roadmap REPO/ROADMAP.md --base HEAD
+exit 1
+arch.py: the roadmap already has an entry for A1 and Q3: R9
+
+# read back by parallel-next roadmap.py
+R7 P0 open | trigger: None | Keep the lights on
+R9 P0 open | trigger: The bold prioritize_when | The bold title
+R8 P1 open | trigger: None | Later

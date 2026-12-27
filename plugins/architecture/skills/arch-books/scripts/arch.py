@@ -7,7 +7,8 @@
         [--tasks-dir DIR] [--home DIR] [--window-days N] [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--dry-run]
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
         [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
-        [--base REF] [--dry-run]
+        [--option KIND] [--base REF] [--dry-run]
+    uv run --python 3.12 arch.py roadmap-entry BOOKS --id A12 --roadmap PATH [--section TITLE] [--base REF] [--dry-run]
 
 Exit 0 when clean, 1 when the books have problems, 2 when an input is missing or unusable,
 3 when another writer holds the books lock (retry later).
@@ -174,6 +175,17 @@ _HEAD_REF = re.compile(r"ref:\s*(refs/\S+)")
 _REQUIREMENT_HEAD = re.compile(r"[A-Za-z0-9]")
 _PROPOSAL_FILE = re.compile(r"Q[1-9][0-9]*\.json")
 _DECISION_FILE = re.compile(r"Q[1-9][0-9]*\.md")
+_READS_AS_DONE = re.compile(r"\s+[—–-]+\s*done\.?$", re.IGNORECASE)
+_READS_AS_ID = re.compile(r"[a-z]+ \d+\.\s")
+DECISION_RISK = "- Risk: "
+DECISION_OPTION = "- Option: "
+ENTRY_LABELS = (("What", "what"), ("Where", "where"), ("Depends on", "depends_on"), ("Playbook", "playbook"),
+                ("Done when", "done_when"), ("Prioritize when", "prioritize_when"))
+RISK_FIELD = "**Risk:**"
+_HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*$")
+_FENCE = re.compile(r"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+_TIER_HEADING = re.compile(r"(P[0-3])\b")
+_ENTRY_ID = re.compile(r"(?P<id>(?P<prefix>[A-Za-z]+)[0-9]+[a-z]?(?:\.[0-9]+)*)\.\s")
 _MONEY = re.compile(r"[0-9]{1,7}\.[0-9]{2}")
 _FIGURE = re.compile(r"-?[0-9]{1,12}(\.[0-9]{1,6})?")
 _POINTER = re.compile(r"(/([^~/`]|~0|~1)*)+")
@@ -183,6 +195,10 @@ _FORMULA_FIRST = "=+-@＝＋－＠"
 
 
 class Unusable(Exception):
+    pass
+
+
+class Refused(Exception):
     pass
 
 
@@ -205,6 +221,8 @@ class BaseView:
     old_lines: int = 0
     rubric: dict | None = None
     proposals: dict | None = None
+    decisions: dict = field(default_factory=dict)
+    decisions_folder: Path | None = None
 
 
 @dataclass
@@ -952,7 +970,7 @@ class BookFiles:
     strays: tuple = ()
     cfo: bytes | None = None
     quality: bytes | None = None
-    decisions: frozenset = frozenset()
+    decisions: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -1042,15 +1060,15 @@ def read_proposals(root: Path) -> tuple[dict, tuple]:
     return {name: read_file(folder, name, True) for name in wanted}, strays
 
 
-def read_decisions(folder: Path) -> frozenset:
+def read_decisions(folder: Path) -> dict:
     if folder.is_symlink():
-        return frozenset()
+        return {}
     try:
         with os.scandir(folder) as entries:
-            return frozenset(entry.name for entry in entries
-                             if _DECISION_FILE.fullmatch(entry.name) and entry.is_file(follow_symlinks=False))
+            return {entry.name: None for entry in entries
+                    if _DECISION_FILE.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)}
     except (FileNotFoundError, NotADirectoryError):
-        return frozenset()
+        return {}
     except OSError as error:
         raise Unusable(f"cannot read {folder}: {error.strerror or error}") from error
 
@@ -1116,21 +1134,22 @@ def read_base(books_dir: str, ref: str) -> tuple[list[Problem], dict]:
             if content.returncode != 0:
                 return cannot("git show failed"), {}
             shown[name] = content.stdout
-        tree = _git(books_dir, "ls-tree", "-z", ref, "--", PROPOSALS + "/")
-        if tree.returncode != 0:
-            return cannot("git ls-tree failed"), {}
-        shown[PROPOSALS] = base_blobs(tree.stdout)
+        for folder, pattern in ((PROPOSALS, _PROPOSAL_FILE), (DECISIONS, _DECISION_FILE)):
+            tree = _git(books_dir, "ls-tree", "-z", ref, "--", folder + "/")
+            if tree.returncode != 0:
+                return cannot("git ls-tree failed"), {}
+            shown[folder] = base_blobs(tree.stdout, pattern)
     except OSError as error:
         return cannot(f"git could not run ({error.strerror or error})"), {}
     return [], shown
 
 
-def base_blobs(tree: bytes) -> dict:
+def base_blobs(tree: bytes, pattern: "re.Pattern[str]") -> dict:
     blobs = {}
     for entry in tree.split(b"\0"):
         details, _, path = entry.partition(b"\t")
         name = os.fsdecode(path).rpartition("/")[2]
-        if _PROPOSAL_FILE.fullmatch(name):
+        if pattern.fullmatch(name):
             blobs[name] = details.split()[2].decode("ascii")
     return blobs
 
@@ -1206,6 +1225,14 @@ def pointer(value: Any, where: str) -> Iterator[str]:
     yield from issues or matching(_POINTER, "a JSON pointer like /repos/alpha/ci_wall_ms, without backticks")(value, where)
 
 
+def entry_title(value: Any, where: str) -> Iterator[str]:
+    yield from written(value, where)
+    if isinstance(value, str) and _READS_AS_DONE.search(f". {value}"):
+        yield f'{where} ends in "- Done", which the roadmap reader takes as finished work'
+    if isinstance(value, str) and _READS_AS_ID.match(value):
+        yield f"{where} starts like 'step 2.', which the roadmap reader takes as part of the entry's id"
+
+
 MONEY_SHAPE = optional(matching(_MONEY, "null or a money string like 12.50"))
 LABEL_SHAPE = one_of(LABELS)
 OPTION_SHAPE = exact(
@@ -1217,7 +1244,7 @@ OPTION_SHAPE = exact(
     undo=exact(possible=satisfies(lambda value: isinstance(value, bool), "true or false"), how=written),
     blast_radius=exact(text=written, label=LABEL_SHAPE),
     sources=each(written, at_least=1),
-    entry=exact(**{key: written for key in ENTRY_KEYS}),
+    entry=exact(**{key: entry_title if key == "title" else written for key in ENTRY_KEYS}),
 )
 PROPOSAL_SHAPE = exact(
     version=satisfies(lambda value: type(value) is int and value == 1, "1"),
@@ -1298,6 +1325,8 @@ def proposal_issues(name: str, proposal: Any, files: BookFiles, risks: dict, pro
     chosen = proposal["options"][OPTION_KINDS.index(recommendation["option"])]
     if not chosen["undo"]["possible"] and f"{recommendation['decision']}.md" not in files.decisions:
         issues.append(f"the recommended option cannot be undone, so recommendation.decision must name an existing {DECISIONS}/Q<n>.md")
+    if recommendation["decision"] == question:
+        issues.append(f"recommendation.decision must be an earlier decision, not {question}, which this proposal asks")
     return issues
 
 
@@ -1339,6 +1368,7 @@ def base_proposal_problems(files: BookFiles, rows: list[Row], proposals: dict, q
         name = f"{question}.json"
         if name not in files.proposals or proposals.get(name, {}).get("risk", risk_id) != risk_id:
             yield Problem(RISKS, row.line, f"propose needs {PROPOSALS}/{name} for {sanitize(risk_id)}")
+    yield from accept_record_problems(files, rows, view)
     for name, proposal in proposals.items():
         if name in view.proposals:
             continue
@@ -1350,6 +1380,25 @@ def base_proposal_problems(files: BookFiles, rows: list[Row], proposals: dict, q
             yield Problem(f"{PROPOSALS}/{name}", 1, "was deleted; a proposal stays as it is at the base")
         elif blob_id(files.proposals[name], blob) != blob:
             yield Problem(f"{PROPOSALS}/{name}", 1, "was edited; a proposal stays byte for byte as it is at the base")
+
+
+def accept_record_problems(files: BookFiles, rows: list[Row], view: BaseView) -> Iterator[Problem]:
+    for row in rows:
+        risk_id, question = row.cells["risk_id"], row.cells["question"]
+        if row.cells["event"] != "accept" or f"{question}.json" not in files.proposals:
+            continue
+        name = f"{question}.md"
+        data = files.decisions.get(name)
+        if data is None and name in files.decisions and view.decisions_folder is not None:
+            data = read_small(view.decisions_folder / name, MAX_FILE_BYTES)
+        if row.line <= view.old_lines:
+            blob = view.decisions.get(name)
+            if blob is not None and (data is None or blob_id(data, blob) != blob):
+                yield Problem(f"{DECISIONS}/{name}", 1, "was edited or deleted; the record of an accepted option stays as it is at the base")
+            continue
+        found = parse_decision(data or b"")
+        if found is None or found[0] != risk_id:
+            yield Problem(RISKS, row.line, f"accept needs {DECISIONS}/{name} naming {sanitize(risk_id)} and the chosen option")
 
 
 def append_only_problems(ref: str, name: str, base_data: bytes | None, current: bytes) -> Iterator[Problem]:
@@ -1381,7 +1430,7 @@ def inspect_books(files: BookFiles, view: BaseView | None = None, project_ids: s
 
 
 def judge(books_dir: str, files: BookFiles, base: str | None = None, project_ids: set | None = None) -> tuple[Inspection, BaseView]:
-    view = BaseView()
+    view = BaseView(decisions_folder=Path(books_dir) / DECISIONS)
     base_problems: list[Problem] = []
     if base is not None:
         base_problems, shown = read_base(books_dir, base)
@@ -1390,7 +1439,7 @@ def judge(books_dir: str, files: BookFiles, base: str | None = None, project_ids
         if RUBRIC in shown:
             view.rubric = read_rubric(shown[RUBRIC])[0]
         if not base_problems:
-            view.proposals = shown[PROPOSALS]
+            view.proposals, view.decisions = shown[PROPOSALS], shown[DECISIONS]
             base_problems = list(append_only_problems(base, RISKS, shown.get(RISKS), files.risks))
             if files.observations is not None or OBSERVATIONS in shown:
                 base_problems += append_only_problems(base, OBSERVATIONS, shown.get(OBSERVATIONS), files.observations or b"")
@@ -1547,9 +1596,13 @@ def option_lines(option: dict, staged: str) -> Iterator[str]:
     yield f"{FITS_LINE} {FITS_WORDS[option['fits']]} ({staged})"
 
 
-def render_proposal(record: dict, inputs: dict) -> str:
+def staged_text(inputs: dict) -> str:
     cfo = inputs["cfo"]
-    staged = f"CFO figures for {cfo['month']}, as of {cfo['as_of']}" if cfo else "no CFO figures staged"
+    return f"CFO figures for {cfo['month']}, as of {cfo['as_of']}" if cfo else "no CFO figures staged"
+
+
+def render_proposal(record: dict, inputs: dict) -> str:
+    staged = staged_text(inputs)
     lines = [f"### {record['risk']} ({record['tier']}, score {record['score']}): `{record['component']}`, `{record['failure_mode']}`"]
     for option in record["options"]:
         lines += ["", *option_lines(option, staged)]
@@ -1559,6 +1612,32 @@ def render_proposal(record: dict, inputs: dict) -> str:
     if recommendation["decision"]:
         lines.append(f"- Decision: {recommendation['decision']}")
     return "\n".join(lines)
+
+
+def render_decision(cells: dict, chosen: str, proposal: dict, inspection: Inspection) -> bytes:
+    risk_id, question = cells["risk_id"], cells["question"]
+    record = proposal_record(proposal, risk_record(inspection.risks[risk_id]), inspection.quality, headroom(inspection.cfo))
+    recommended = proposal["recommendation"]["option"]
+    differs = "no" if chosen == recommended else f"yes, which was {recommended}"
+    staged = staged_text(staged_inputs(inspection.cfo, inspection.quality))
+    lines = [f"# {question}: decision on risk {risk_id}", "",
+             f"{DECISION_RISK}{risk_id}", f"- Question: {question}", f"- Date: {cells['date']}",
+             f"{DECISION_OPTION}{chosen}", f"- Owner's answer: {cells['evidence']}",
+             f"- Differs from the recommendation: {differs}", "",
+             *option_lines(record["options"][OPTION_KINDS.index(chosen)], staged)]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def parse_decision(data: bytes) -> tuple[str, str] | None:
+    lines = [line.rstrip("\r") for line in data.decode("utf-8", "replace").split("\n")]
+    values = []
+    for prefix in (DECISION_RISK, DECISION_OPTION):
+        found = [line[len(prefix):] for line in lines if line.startswith(prefix)]
+        if len(found) != 1:
+            return None
+        values.append(found[0])
+    risk_id, chosen = values
+    return (risk_id, chosen) if chosen in OPTION_KINDS else None
 
 
 def render_json(summary: dict) -> str:
@@ -3128,6 +3207,8 @@ def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection,
         for flag, value in (("--component", args.component), ("--failure-mode", args.failure_mode)):
             if value:
                 raise Unusable(f"{flag} belongs to observe; {args.event} takes the risk's own from its observe row")
+    if args.option and args.event != "accept":
+        raise Unusable(f"--option belongs to accept; {args.event} takes no option")
     cells = {column: "" for column in RISK_COLUMNS}
     scores = {column: getattr(args, column) or "" for column in SCORE_COLUMNS}
     if args.event == "observe":
@@ -3152,22 +3233,51 @@ def risk_row(args: argparse.Namespace, files: BookFiles, inspection: Inspection,
     return cells
 
 
+def decision_record(args: argparse.Namespace, cells: dict, inspection: Inspection) -> tuple[str, bytes] | None:
+    proposal = inspection.proposals.get(f"{args.question}.json")
+    if args.event != "accept" or proposal is None or proposal["risk"] != args.id:
+        return None
+    if not args.option:
+        raise Unusable(f"accept needs --option ({', '.join(OPTION_KINDS)}): {PROPOSALS}/{args.question}.json offers three")
+    return f"{args.question}.md", render_decision(cells, args.option, proposal, inspection)
+
+
 def run_risk(args: argparse.Namespace) -> tuple[int, str]:
     files = read_books_with_proposals(args.books)
     inspection, view = judge(args.books, files, args.base)
     cells = risk_row(args, files, inspection, view)
+    record = decision_record(args, cells, inspection)
     added = csv_bytes(RISK_COLUMNS, [cells])
-    changed = replace(files, risks=files.risks + added)
+    changed = replace(files, risks=files.risks + added,
+                      decisions={**files.decisions, **dict([record] if record else [])})
     after = judge(args.books, changed, args.base)[0]
     if after.problems:
         out = "".join(f"{problem}\n" for problem in after.problems)
         return 1, out + f"{len(after.problems)} problems; the row was not added and no file changed\n"
+    if args.option and record is None:
+        raise Unusable(f"no {PROPOSALS}/{args.question}.json offers options for {args.id}; accept it without --option")
+    folder, unwritten = Path(args.books) / DECISIONS, None
+    if record:
+        name, data = record
+        refuse_symlink(folder)
+        current = read_file(folder, name, False)
+        if current is None:
+            unwritten = record
+        elif current != data:
+            return 1, (f"{DECISIONS}/{name} exists and differs from what this accept would write; no file changed. "
+                       "If a run that stopped halfway left it, remove it and run again.\n")
     if args.dry_run:
-        return 0, f"would add: {added.decode('utf-8')}"
+        text = f"would add: {added.decode('utf-8')}"
+        if record:
+            text += f"would write {DECISIONS}/{record[0]}:\n{record[1].decode('utf-8')}"
+        return 0, text
     try:
+        if unwritten:
+            folder.mkdir(exist_ok=True)
+            write_atomic(folder, *unwritten, None)
         write_atomic(Path(args.books), RISKS, changed.risks, files.risks)
     except OSError as error:
-        raise Unusable(f"cannot write {Path(args.books) / RISKS}: {error.strerror or error}") from error
+        raise Unusable(f"cannot write in {args.books}: {error.strerror or error}") from error
     return 0, f"added {cells['risk_id']} {args.event}\n"
 
 
@@ -3182,6 +3292,174 @@ def cmd_risk(args: argparse.Namespace) -> int:
     except Unusable as error:
         print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
         return 2
+    emit(text)
+    return code
+
+
+class Heading(NamedTuple):
+    line: int
+    level: int
+    text: str
+
+
+def plain_heading(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace("**", "")).strip()
+
+
+def roadmap_headings(lines: list[str]) -> list[Heading]:
+    found, fence = [], ""
+    for index, line in enumerate(lines):
+        mark = _FENCE.match(line.rstrip("\r\n"))
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        elif heading := _HEADING.match(line):
+            found.append(Heading(index, len(heading[1]), plain_heading(heading[2])))
+    if fence:
+        raise Refused("the roadmap has a code block that is not closed")
+    return found
+
+
+def refuse_second_entry(lines: list[str], risk_id: str, question: str) -> None:
+    owner = "outside any entry"
+    for line in lines:
+        heading = _HEADING.match(line)
+        if heading and len(heading[1]) == 3 and (entry := _ENTRY_ID.match(heading[2])):
+            owner = entry["id"]
+        if line.startswith(RISK_FIELD) and all(re.search(rf"\b{word}\b", line) for word in (risk_id, question)):
+            raise Refused(f"the roadmap already has an entry for {risk_id} and {question}: {owner}")
+
+
+def tier_heading(headings: list[Heading], tier_name: str, section: str | None) -> tuple[Heading, int]:
+    found, track = [], Heading(0, 1, "")
+    for heading in headings:
+        if heading.level == 1:
+            track = heading
+        elif heading.level == 2 and (match := _TIER_HEADING.match(heading.text)) and match[1] == tier_name:
+            found.append((heading, track))
+    if not found:
+        raise Refused(f"the roadmap has no ## {tier_name} heading")
+    chosen = [pair for pair in found if section is None or pair[1].text == plain_heading(section)]
+    if len(chosen) != 1:
+        titles = ", ".join(sanitize(above.text) or "(none)" for _, above in found)
+        raise Refused(f"--section must name one # heading that has one ## {tier_name}; the choices are: {titles}")
+    return chosen[0][0], chosen[0][1].line
+
+
+def next_roadmap_id(text: str, headings: list[Heading], track: int) -> str:
+    entries = [(h.line, match["prefix"], match["id"]) for h in headings if h.level == 3 and (match := _ENTRY_ID.match(h.text))]
+    if not entries:
+        raise Refused("the roadmap has no entry headings like '### R1. Title', so there is no shape to follow")
+    end = next((h.line for h in headings if h.level == 1 and h.line > track), len(text))
+    prefixes = sorted({prefix for line, prefix, _ in entries if track <= line < end})
+    if not prefixes:
+        raise Refused("the section has no id prefix: no '### <id>. Title' heading is under it")
+    if len(prefixes) > 1:
+        raise Refused(f"the section has more than one id prefix ({', '.join(prefixes)}), so the next id is not clear")
+    dotted = [entry_id for line, _, entry_id in entries if track <= line < end and "." in entry_id]
+    if dotted:
+        raise Refused(f"the section numbers its entries like {dotted[0]}, so the next id is not clear")
+    numbers = re.findall(rf"(?<![A-Za-z0-9]){prefixes[0]}([0-9]{{1,9}})(?![0-9])", text, re.IGNORECASE)
+    if not numbers:
+        raise Refused(f"no id like {prefixes[0]}1 can be read from the roadmap, so the next id is not clear")
+    return f"{prefixes[0]}{max(map(int, numbers)) + 1}"
+
+
+def reader_place(lines: list[str]) -> tuple[str, str]:
+    track, under = "", ""
+    for line in lines:
+        heading = _HEADING.match(line)
+        if heading and len(heading[1]) == 1:
+            track, under = plain_heading(heading[2]), ""
+        elif heading and len(heading[1]) == 2:
+            under = plain_heading(heading[2])
+    return track, under
+
+
+def in_comment(lines: list[str]) -> bool:
+    shown = re.sub(r"`[^`\n]*`", "", BRIEF_FENCE.sub("", "".join(lines)))
+    return shown.rfind("<!--") > shown.rfind("-->")
+
+
+def place_entry(text: str, tier_name: str, section: str | None, risk_id: str, question: str,
+                entry: dict) -> tuple[str, str, str]:
+    lines = text.splitlines(keepends=True)
+    headings = roadmap_headings(lines)
+    refuse_second_entry(lines, risk_id, question)
+    under, track = tier_heading(headings, tier_name, section)
+    new_id = next_roadmap_id(text, headings, track)
+    at = next((h.line for h in headings if h.level <= 2 and h.line > under.line), len(lines))
+    while at > under.line + 1 and not lines[at - 1].strip():
+        at -= 1
+    title = next((h.text for h in headings if h.level == 1 and h.line == track), "")
+    if reader_place(lines[:at]) != (title, under.text):
+        raise Refused(f"a heading inside a code block means the roadmap reader would not place it under {tier_name} there")
+    if in_comment(lines[:at]):
+        raise Refused(f"the ## {tier_name} section ends inside an HTML comment, which would hide the entry")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    block = eol.join([f"### {new_id}. {entry['title']}", *(f"**{label}:** {entry[key]}" for label, key in ENTRY_LABELS),
+                      f"{RISK_FIELD} {risk_id} (question {question})"])
+    head, tail = "".join(lines[:at]), "".join(lines[at:])
+    ended = head.endswith(("\n", "\r"))
+    if not tail:
+        return f"{head}{eol}{block}{eol}" if ended else f"{head}{eol}{eol}{block}", new_id, block
+    gap = eol if lines[at].strip() else ""
+    return f"{head}{eol}{block}{eol}{gap}{tail}", new_id, block
+
+
+def accepted_entry(args: argparse.Namespace, files: BookFiles, inspection: Inspection) -> tuple[str, str, dict]:
+    risk = inspection.risks.get(args.id)
+    if risk is None:
+        raise Refused(f"{sanitize(args.id)} is not in the register")
+    if risk.state != "accepted":
+        raise Refused(f"{args.id} is {risk.state}, not accepted")
+    rows = read_table(RISKS, files.risks, RISK_COLUMNS)[0]
+    question = [row.cells["question"] for row in rows
+                if row.cells["risk_id"] == args.id and row.cells["event"] == "accept"][-1]
+    proposal = inspection.proposals.get(f"{question}.json")
+    if proposal is None or proposal["risk"] != args.id:
+        raise Refused(f"no {PROPOSALS}/{question}.json offers options for {args.id}")
+    folder = Path(args.books) / DECISIONS
+    refuse_symlink(folder)
+    found = parse_decision(read_file(folder, f"{question}.md", False) or b"")
+    if found is None or found[0] != args.id:
+        raise Refused(f"{args.id} needs {DECISIONS}/{question}.md naming it and the chosen option")
+    entry = proposal["options"][OPTION_KINDS.index(found[1])]["entry"]
+    return risk_record(risk)["tier"], question, entry
+
+
+def run_roadmap_entry(args: argparse.Namespace) -> tuple[int, str]:
+    files = read_books_with_proposals(args.books)
+    inspection = judge(args.books, files, args.base)[0]
+    if inspection.problems:
+        out = "".join(f"{problem}\n" for problem in inspection.problems)
+        return 1, out + f"{len(inspection.problems)} problems in the books; no file changed\n"
+    tier_name, question, entry = accepted_entry(args, files, inspection)
+    path = Path(args.roadmap)
+    data = read_file(path.parent, path.name, True)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Unusable(f"{path} is not UTF-8") from error
+    changed, new_id, block = place_entry(text, tier_name, args.section, args.id, question, entry)
+    if args.dry_run:
+        return 0, f"would add {new_id} under ## {tier_name} in {path.name}:\n\n{block}\n"
+    try:
+        write_atomic(path.parent, path.name, changed.encode("utf-8"), data)
+    except OSError as error:
+        raise Unusable(f"cannot write {path}: {error.strerror or error}") from error
+    return 0, f"added {new_id} under ## {tier_name} in {path.name}\n### {new_id}. {entry['title']}\n"
+
+
+def cmd_roadmap_entry(args: argparse.Namespace) -> int:
+    home = home_folder(None)
+    try:
+        code, text = run_roadmap_entry(args)
+    except (Unusable, Refused) as error:
+        print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
+        return 2 if isinstance(error, Unusable) else 1
     emit(text)
     return code
 
@@ -3443,12 +3721,21 @@ def main(argv: list[str] | None = None) -> int:
     risk.add_argument("--evidence", metavar="TEXT")
     risk.add_argument("--question", metavar="Q7")
     risk.add_argument("--note", metavar="TEXT")
+    risk.add_argument("--option", choices=OPTION_KINDS, help="accept only: the option the owner chose; needed when the question has a proposal")
     risk.add_argument("--consequence", metavar="N", help="rescore only, 1 to 4")
     risk.add_argument("--likelihood", metavar="N", help="rescore only, 1 to 4")
     risk.add_argument("--detection", metavar="N", help="rescore only, 1 to 4")
     risk.add_argument("--base", metavar="REF", help="judge as check --base REF does: rows at REF are not re-judged, new rows use the rubric at REF")
     risk.add_argument("--dry-run", action="store_true", help="print the row it would add and write nothing")
     risk.set_defaults(func=cmd_risk)
+    entry = sub.add_parser("roadmap-entry", help="add the roadmap entry of an accepted risk's chosen option to a ROADMAP.md")
+    entry.add_argument("books", metavar="BOOKS")
+    entry.add_argument("--id", metavar="A12", required=True, help="an accepted risk with a proposal and a decision record")
+    entry.add_argument("--roadmap", metavar="PATH", required=True, help="the owning repo's ROADMAP.md, the one file this command edits")
+    entry.add_argument("--section", metavar="TITLE", help="the # heading to add under, when more than one has the risk's ## tier")
+    entry.add_argument("--base", metavar="REF", help="judge the books as check --base REF does")
+    entry.add_argument("--dry-run", action="store_true", help="print the entry and write nothing")
+    entry.set_defaults(func=cmd_roadmap_entry)
     bc = sub.add_parser("brief-check", help="fail when a number in a brief is not in the summary JSON it embeds, or a proposal there is not in the brief as summary --proposals prints it")
     bc.add_argument("brief", metavar="BRIEF")
     bc.add_argument("--summary", metavar="FILE", help="the summary JSON to check against; by default every fenced JSON block of the brief that has the summary's top-level keys. Skipped: dates, times, week ids, #ids, URLs, code, version labels, numbers of ten digits or more")
