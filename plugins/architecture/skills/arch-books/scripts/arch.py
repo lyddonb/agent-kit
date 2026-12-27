@@ -8,6 +8,7 @@
     uv run --python 3.12 arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME]
         [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N]
         [--base REF] [--dry-run]
+    uv run --python 3.12 arch.py roadmap-entry BOOKS --id A12 --roadmap PATH [--section TITLE] [--base REF] [--dry-run]
 
 Exit 0 when clean, 1 when the books have problems, 2 when an input is missing or unusable,
 3 when another writer holds the books lock (retry later).
@@ -177,6 +178,13 @@ _DECISION_FILE = re.compile(r"Q[1-9][0-9]*\.md")
 _READS_AS_DONE = re.compile(r"\s+[—–-]+\s*done\.?$", re.IGNORECASE)
 DECISION_RISK = "- Risk: "
 DECISION_OPTION = "- Option: "
+ENTRY_LABELS = (("What", "what"), ("Where", "where"), ("Depends on", "depends_on"), ("Playbook", "playbook"),
+                ("Done when", "done_when"), ("Prioritize when", "prioritize_when"))
+RISK_FIELD = "**Risk:**"
+_HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*$")
+_FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)$")
+_TIER_HEADING = re.compile(r"(P[0-3])\b")
+_ENTRY_ID = re.compile(r"(?P<id>(?P<prefix>[A-Za-z]+)[0-9]+[a-z]?(?:\.[0-9]+)*)\.\s")
 _MONEY = re.compile(r"[0-9]{1,7}\.[0-9]{2}")
 _FIGURE = re.compile(r"-?[0-9]{1,12}(\.[0-9]{1,6})?")
 _POINTER = re.compile(r"(/([^~/`]|~0|~1)*)+")
@@ -186,6 +194,10 @@ _FORMULA_FIRST = "=+-@＝＋－＠"
 
 
 class Unusable(Exception):
+    pass
+
+
+class Refused(Exception):
     pass
 
 
@@ -3272,6 +3284,160 @@ def cmd_risk(args: argparse.Namespace) -> int:
     return code
 
 
+class Heading(NamedTuple):
+    line: int
+    level: int
+    text: str
+
+
+def plain_heading(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace("**", "")).strip()
+
+
+def roadmap_headings(lines: list[str]) -> list[Heading]:
+    found, fence = [], ""
+    for index, line in enumerate(lines):
+        mark = _FENCE.match(line.rstrip("\r\n"))
+        if fence:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        elif heading := _HEADING.match(line):
+            found.append(Heading(index, len(heading[1]), plain_heading(heading[2])))
+    if fence:
+        raise Refused("the roadmap has a code block that is not closed")
+    return found
+
+
+def refuse_second_entry(lines: list[str], risk_id: str, question: str) -> None:
+    owner = "outside any entry"
+    for line in lines:
+        heading = _HEADING.match(line)
+        if heading and len(heading[1]) == 3 and (entry := _ENTRY_ID.match(heading[2])):
+            owner = entry["id"]
+        if line.startswith(RISK_FIELD) and all(re.search(rf"\b{word}\b", line) for word in (risk_id, question)):
+            raise Refused(f"the roadmap already has an entry for {risk_id} and {question}: {owner}")
+
+
+def tier_heading(headings: list[Heading], tier_name: str, section: str | None) -> tuple[Heading, int]:
+    found, track = [], Heading(0, 1, "")
+    for heading in headings:
+        if heading.level == 1:
+            track = heading
+        elif heading.level == 2 and (match := _TIER_HEADING.match(heading.text)) and match[1] == tier_name:
+            found.append((heading, track))
+    if not found:
+        raise Refused(f"the roadmap has no ## {tier_name} heading")
+    chosen = [pair for pair in found if section is None or pair[1].text == plain_heading(section)]
+    if len(chosen) != 1:
+        titles = ", ".join(sanitize(above.text) or "(none)" for _, above in found)
+        raise Refused(f"--section must name one # heading that has one ## {tier_name}; the choices are: {titles}")
+    return chosen[0][0], chosen[0][1].line
+
+
+def next_roadmap_id(text: str, headings: list[Heading], track: int) -> str:
+    entries = [(h.line, match["prefix"]) for h in headings if h.level == 3 and (match := _ENTRY_ID.match(h.text))]
+    if not entries:
+        raise Refused("the roadmap has no entry headings like '### R1. Title', so there is no shape to follow")
+    end = next((h.line for h in headings if h.level == 1 and h.line > track), len(text))
+    prefixes = sorted({prefix for line, prefix in entries if track <= line < end})
+    if not prefixes:
+        raise Refused("the section has no id prefix: no '### <id>. Title' heading is under it")
+    if len(prefixes) > 1:
+        raise Refused(f"the section has more than one id prefix ({', '.join(prefixes)}), so the next id is not clear")
+    numbers = re.findall(rf"(?<![A-Za-z0-9]){prefixes[0]}([0-9]{{1,9}})(?![0-9])", text)
+    return f"{prefixes[0]}{max(map(int, numbers)) + 1}"
+
+
+def reader_tier(lines: list[str]) -> str | None:
+    under = ""
+    for line in lines:
+        heading = _HEADING.match(line)
+        if heading and len(heading[1]) <= 2:
+            under = plain_heading(heading[2]) if len(heading[1]) == 2 else ""
+    match = _TIER_HEADING.match(under)
+    return match[1] if match else None
+
+
+def place_entry(text: str, tier_name: str, section: str | None, risk_id: str, question: str,
+                entry: dict) -> tuple[str, str, str]:
+    lines = text.splitlines(keepends=True)
+    headings = roadmap_headings(lines)
+    refuse_second_entry(lines, risk_id, question)
+    under, track = tier_heading(headings, tier_name, section)
+    new_id = next_roadmap_id(text, headings, track)
+    at = next((h.line for h in headings if h.level <= 2 and h.line > under.line), len(lines))
+    while at > under.line + 1 and not lines[at - 1].strip():
+        at -= 1
+    if reader_tier(lines[:at]) != tier_name:
+        raise Refused(f"a heading inside a code block means the roadmap reader would not rank it {tier_name}")
+    eol = "\r\n" if "\r\n" in text else "\n"
+    block = eol.join([f"### {new_id}. {entry['title']}", *(f"**{label}:** {entry[key]}" for label, key in ENTRY_LABELS),
+                      f"{RISK_FIELD} {risk_id} (question {question})"])
+    head, tail = "".join(lines[:at]), "".join(lines[at:])
+    ended = head.endswith(("\n", "\r"))
+    if not tail:
+        return f"{head}{eol}{block}{eol}" if ended else f"{head}{eol}{eol}{block}", new_id, block
+    gap = eol if lines[at].strip() else ""
+    return f"{head}{eol}{block}{eol}{gap}{tail}", new_id, block
+
+
+def accepted_entry(args: argparse.Namespace, files: BookFiles, inspection: Inspection) -> tuple[str, str, dict]:
+    risk = inspection.risks.get(args.id)
+    if risk is None:
+        raise Refused(f"{sanitize(args.id)} is not in the register")
+    if risk.state != "accepted":
+        raise Refused(f"{args.id} is {risk.state}, not accepted")
+    rows = read_table(RISKS, files.risks, RISK_COLUMNS)[0]
+    question = [row.cells["question"] for row in rows
+                if row.cells["risk_id"] == args.id and row.cells["event"] == "accept"][-1]
+    proposal = inspection.proposals.get(f"{question}.json")
+    if proposal is None or proposal["risk"] != args.id:
+        raise Refused(f"no {PROPOSALS}/{question}.json offers options for {args.id}")
+    folder = Path(args.books) / DECISIONS
+    refuse_symlink(folder)
+    found = parse_decision(read_file(folder, f"{question}.md", False) or b"")
+    if found is None or found[0] != args.id:
+        raise Refused(f"{args.id} needs {DECISIONS}/{question}.md naming it and the chosen option")
+    entry = proposal["options"][OPTION_KINDS.index(found[1])]["entry"]
+    return risk_record(risk)["tier"], question, entry
+
+
+def run_roadmap_entry(args: argparse.Namespace) -> tuple[int, str]:
+    files = read_books_with_proposals(args.books)
+    inspection = judge(args.books, files, args.base)[0]
+    if inspection.problems:
+        out = "".join(f"{problem}\n" for problem in inspection.problems)
+        return 1, out + f"{len(inspection.problems)} problems in the books; no file changed\n"
+    tier_name, question, entry = accepted_entry(args, files, inspection)
+    path = Path(args.roadmap)
+    data = read_file(path.parent, path.name, True)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Unusable(f"{path} is not UTF-8") from error
+    changed, new_id, block = place_entry(text, tier_name, args.section, args.id, question, entry)
+    if args.dry_run:
+        return 0, f"would add {new_id} under ## {tier_name} in {path.name}:\n\n{block}\n"
+    try:
+        write_atomic(path.parent, path.name, changed.encode("utf-8"), data)
+    except OSError as error:
+        raise Unusable(f"cannot write {path}: {error.strerror or error}") from error
+    return 0, f"added {new_id} under ## {tier_name} in {path.name}\n### {new_id}. {entry['title']}\n"
+
+
+def cmd_roadmap_entry(args: argparse.Namespace) -> int:
+    home = home_folder(None)
+    try:
+        code, text = run_roadmap_entry(args)
+    except (Unusable, Refused) as error:
+        print(f"arch.py: {tilde(str(error), home)}", file=sys.stderr)
+        return 2 if isinstance(error, Unusable) else 1
+    emit(text)
+    return code
+
+
 BRIEF_FENCE = re.compile(r"^[ \t]*(?P<mark>```|~~~)[^\n]*\n(?P<body>.*?)^[ \t]*(?P=mark)[ \t]*$", re.S | re.M)
 BRIEF_MONTH = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 BRIEF_DAY = r"(?:[0-2]?\d|3[01])(?:st|nd|rd|th)?"
@@ -3532,6 +3698,14 @@ def main(argv: list[str] | None = None) -> int:
     risk.add_argument("--base", metavar="REF", help="judge as check --base REF does: rows at REF are not re-judged, new rows use the rubric at REF")
     risk.add_argument("--dry-run", action="store_true", help="print the row it would add and write nothing")
     risk.set_defaults(func=cmd_risk)
+    entry = sub.add_parser("roadmap-entry", help="add the roadmap entry of an accepted risk's chosen option to a ROADMAP.md")
+    entry.add_argument("books", metavar="BOOKS")
+    entry.add_argument("--id", metavar="A12", required=True, help="an accepted risk with a proposal and a decision record")
+    entry.add_argument("--roadmap", metavar="PATH", required=True, help="the owning repo's ROADMAP.md, the one file this command edits")
+    entry.add_argument("--section", metavar="TITLE", help="the # heading to add under, when more than one has the risk's ## tier")
+    entry.add_argument("--base", metavar="REF", help="judge the books as check --base REF does")
+    entry.add_argument("--dry-run", action="store_true", help="print the entry and write nothing")
+    entry.set_defaults(func=cmd_roadmap_entry)
     bc = sub.add_parser("brief-check", help="fail when a number in a brief is not in the summary JSON it embeds, or a proposal there is not in the brief as summary --proposals prints it")
     bc.add_argument("brief", metavar="BRIEF")
     bc.add_argument("--summary", metavar="FILE", help="the summary JSON to check against; by default every fenced JSON block of the brief that has the summary's top-level keys. Skipped: dates, times, week ids, #ids, URLs, code, version labels, numbers of ten digits or more")
