@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "goal": "Let agents trust that a commit `debrief.py check` fails really broke the commit rule, by checking the one claim about the lint that was left unchecked.",
+  "changed": [
+    "The replay behind the lint is rebuilt as a script anyone can rerun, with every failing commit classified in a kept file.",
+    "R65 in ROADMAP.md reads done and points at that file. The lint itself is unchanged: the replay found no false failure to fix."
+  ],
+  "claims": [
+    {
+      "claim": "Replayed over the 121 pull requests merged to main with a merge commit from the Verified rule's landing (985c70a) to pull request 185 (e7cc12f), the lint as merged fails 44, on 108 commits, and none of those commits obeyed the rule.",
+      "verdict": "VERIFIED",
+      "check": "replay.py reruns the lint at a0d5ff8 and reads each commit's raw message with a second reader that uses neither git's trailer parser nor the lint's code: the two agree on all 331 commits. An agent also read the subject, stamp lines and last paragraph of all 108. A rerun from a clean clone gave identical output. With the lint broken on purpose to reject `Verified: tests`, the reader reported false failures (run once, output not kept).",
+      "commit": "200fed0",
+      "record": ".changes/2026-12-26-r65-lint-replay/replay.txt",
+      "remaining": "It covers only shapes the history holds. Four of the 108 have an allowed value and broke the rule by placement only. This corrects the UNCHECKED claim in .changes/2026-12-03-r65-trailer-lint.json, which still reads UNCHECKED because it is another session's record."
+    },
+    {
+      "claim": "The replay matches pull request 187's published counts: 121 and 44, the pull requests per reason (34, 13, 7 and 1), and 72 commits with no `Verified` text.",
+      "verdict": "VERIFIED",
+      "check": "replay.py with the range ending at e7cc12f, the only end that gives 121 merge commits. It counts 71 commits with no stamp; the 72nd is 77b5de9, the squash commit of pull request 151, which a count over the whole range includes and a count per merge does not (a one-off git log count, output not kept).",
+      "commit": "200fed0",
+      "record": ".changes/2026-12-26-r65-lint-replay/replay.txt",
+      "remaining": "Pull request 187 cites dd60e2d as a typed-in line above Co-Authored-By. Git does read that line as a trailer: the commit failed because its value is not allowed."
+    },
+    {
+      "claim": "Of the 125 pull requests merged in that window, four are not in the 121. Two were squash-merged: 142 passes, and 151 fails because neither of its commits has a stamp, so the count for every pull request merged to main is 45 of 123. Two merged into another pull request's branch, and their commits are in the replay.",
+      "verdict": "VERIFIED",
+      "check": "GitHub's list of merged pull requests compared with main's merge commits; replay.py lints the two squash-merged branches from their pull request heads",
+      "commit": "200fed0",
+      "record": ".changes/2026-12-26-r65-lint-replay/replay.txt",
+      "remaining": "Nothing known."
+    },
+    {
+      "claim": "Since the lint merged, all 45 pull requests merged to main up to 1062e4e pass it, and it turned the change-record check red on 2 of 131 CI runs. All five commits it failed there broke the rule, four of them by placement only.",
+      "verdict": "VERIFIED",
+      "check": "replay.py for the merged pull requests; the logs of all 18 failed change-record runs and the five commits' raw messages for CI",
+      "commit": "200fed0",
+      "record": ".changes/2026-12-26-r65-lint-replay/ci-since-merge.txt",
+      "remaining": "Failures an agent fixed locally before pushing leave no trace, so how often the lint fires before a push is unknown."
+    },
+    {
+      "claim": "The lint never fails a commit that obeys the rule, whatever its shape.",
+      "verdict": "NOT VERIFIED",
+      "check": "A made-up commit whose `none <reason>` is folded onto an indented second line: git reads one trailer and the lint fails it",
+      "commit": "200fed0",
+      "record": ".changes/2026-12-26-r65-lint-replay/replay.txt",
+      "remaining": "No commit in the replay, or that failed in CI since, has this shape. The rule's first text asked for a reason in a few words, so whether a folded one obeys it is arguable."
+    }
+  ],
+  "next": [
+    {
+      "item": "Beau decides whether CI keeps the commit lint enforcing or runs it with --observe for a week.",
+      "source": ".changes/2026-12-03-r65-trailer-lint.json, next",
+      "why_now": "The evidence it waited for is in: no false failure in 121 replayed pull requests, and 2 red runs of 131 since, both true breaches.",
+      "impact": "Enforcing keeps every merged commit stamped, at the cost of an amend and a push for each breach, including a stamp with an allowed value in the wrong place. Observing removes that cost and would let unstamped commits merge again."
+    },
+    {
+      "item": "Make the lint accept a `none <reason>` folded onto a second line, with a test.",
+      "source": "inferred: the NOT VERIFIED claim in this record",
+      "why_now": "Not urgent: no real commit has hit it. It needs a bstack release, so it can ride with the next one.",
+      "impact": "An agent whose commit tool wraps a long reason would not be told a valid stamp is wrong."
+    }
+  ],
+  "release": {
+    "none": "Evidence and a roadmap entry; the lint behaves as before."
+  }
+}

@@ -875,7 +875,7 @@ this repo arrive as their own entries.
 **Playbook:** Feature.
 **Done when:** replayed over the repo's merged history with the false-failure rate written in the PR first; a commit with a typed-in `Verified:` line set apart from the trailer block fails.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
-**Status (2026-12-10):** built and merged in pull request 187 (2026-12-04): the lint runs in `debrief.py check`, and a `Verified:` line outside the trailer block fails. Still open: its change record marks the replay's claim, that no failing commit obeyed the rule, as unchecked.
+**Status (2026-12-26):** done. Built and merged in pull request 187 (2026-12-04). The replay is rebuilt and kept in `.changes/2026-12-26-r65-lint-replay/replay.txt`: of the 121 pull requests merged with a merge commit since the rule landed, 44 fail, on 108 commits, and none of those commits obeyed the rule. Whether CI keeps enforcing the lint or observes is Beau's call; the evidence is in that folder's record.
 
 ### R66. `role.py` answers which model a role uses
 **What:** A script prints a role's entry for the current tool (a model, `inherit`, or a `cli:` spec) from the project's and the user's `roles.yaml`. The roles snippet that beau-mode and every skill with subagents inline shrinks to one line naming the script.
