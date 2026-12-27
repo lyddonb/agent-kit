@@ -1,0 +1,53 @@
+A made-up ablation. Condition A has three replicates that opened its skill and a fourth that did not.
+One probe splits inside A; B fails it every time. prereg.json and scores.csv:
+
+{"compare": [["A", "B"]], "margin": 2, "min_replicates": 3, "exercises": {"A": ["kit/skills/mode/SKILL.md"]}}
+
+task,condition,replicate,item,score,opened
+t1,A,1,,10,kit/skills/mode/SKILL.md
+t1,A,2,,8,kit/skills/mode/SKILL.md
+t1,A,3,,10,kit/skills/mode/SKILL.md
+t1,A,4,,0,
+t1,B,1,,7,
+t1,B,2,,7,
+t1,B,3,,7,
+t1,A,1,probe_retry,1,
+t1,A,2,probe_retry,0,
+t1,A,3,probe_retry,1,
+t1,A,4,probe_retry,0,
+t1,A,1,probe_empty_input,1,
+t1,A,2,probe_empty_input,1,
+t1,A,3,probe_empty_input,1,
+t1,B,1,probe_retry,0,
+t1,B,2,probe_retry,0,
+t1,B,3,probe_retry,0,
+
+$ context_audit.py spread prereg.json scores.csv   (this change)
+split A t1/probe_retry: t1/1 1, t1/2 0, t1/3 1
+widest total gap inside A: 2 (task t1)
+widest total gap inside B: 0 (task t1)
+exit 0
+
+$ context_audit.py decide prereg.json scores.csv   (this change)
+exposure not checked: B
+void A: t1/4 opened none of kit/skills/mode/SKILL.md
+keep A: median 10 vs B 7, needs a lead of 2; gap 3, widest gap inside A 2, inside B 0
+exit 0
+
+$ context_audit.py decide prereg.json scores.csv   (origin/main, before)
+exposure not checked: B
+void A: t1/4, t1/1, t1/2, t1/3, t1/4, t1/1, t1/2, t1/3 opened none of kit/skills/mode/SKILL.md
+keep A: median 10 vs B 3.5, needs a lead of 2
+exit 0
+
+origin/main has no spread command, and its decide reads the item rows as replicates.
+
+One replicate per task, so no gap inside A can be measured:
+$ context_audit.py decide prereg.json scores.csv   (this change)
+exposure not checked: B
+keep A: median 9 vs B 7, needs a lead of 2; gap 2, widest gap inside A not measured, inside B 1
+exit 0
+
+tests/test_context_audit.py: the new spread tests fail on origin/main's script and the module passes on this change.
+Real data, pass or fail only: spread and decide ran on a past ablation's kept probe and rubric results
+and named splits inside every condition (pass).
