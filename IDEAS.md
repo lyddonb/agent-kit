@@ -203,3 +203,39 @@ makes no paid search calls today, so nothing here is committed:
   that grounds a model on the web and expects a fixed output shape.
 - **Set retrieval depth from an eval.** Their curve: big gain from 2 to 6 results, almost none
   past 6. A prior for any skill's search or KB depth, not a number to copy.
+
+## From NVIDIA NeMo Guardrails 0.25.0 (2026-12-26)
+
+[NeMo Guardrails](https://github.com/NVIDIA-NeMo/Guardrails) added a
+[hooks server](https://docs.nvidia.com/nemo/guardrails/run-guardrailed-inference/using-hooks-server/overview):
+a local service that checks a coding agent's tool calls before they run, from Claude Code's
+`PreToolUse` hook or Codex's. Its policy is declarative (allowed and blocked tools by name and
+argument, plus regex, CEL or an LLM judge per tool), and one policy serves every agent through a
+thin adapter per tool. We don't run it: it's a daemon and a dependency, it has no observe mode,
+and name-and-regex rules can't express what `push_gate.py` or `commit_gate.py` check. Not
+committed to:
+
+- **Tool rules in `policy.yaml`, read by one generic pre-tool hook.** Rules keyed by exact tool
+  name: a blocked tool, a blocked argument, or a regex on one argument. Each rule has a check id,
+  so the modes (`off`, `observe`, `enforce`), the would-block log and the two-blocks escape apply
+  as they do to the R32 hooks. The default gates with no machine check could get one in observe:
+  `secrets` (reads of `.env` and key files), `deploy`, `delete-data` (`rm -rf` outside the
+  worktree, a forced push, `git branch -D`) and `new-dependency` (`pip install`, `uv add`,
+  `npm install <pkg>`). Regex is bypassable, so these inform in observe and never stand in for a
+  gate that waits for a person. No CEL (a dependency) and no LLM judge (a model call per tool
+  call). Standard-library Python, fails open, like the other hooks.
+- **The same gates in Codex: R6's concrete case.** Guardrails' docs say Codex has a `PreToolUse`
+  command hook (0.124.0; from 0.129.0 it runs only after you trust it). If so, `push_gate.py` can
+  run there, and a push to a default branch from Codex stops being unguarded. First proof, before
+  any build: a throwaway Codex hook that denies one `Bash` call on the installed version. Codex
+  sends edits as `apply_patch` with the patch in `command`, so rules keyed by Claude Code's
+  `Write` and `Edit` don't carry over.
+- **Config rules worth copying into the policy check.** An allowlist must say what happens to
+  unlisted tools. A rule that names an argument its tool entry doesn't list is an error. An MCP
+  tool is matched by its full `mcp__server__tool` name, never by a pattern.
+- **Deny text names the tool, not the arguments.** Theirs gives the model the tool and a count of
+  arguments. Check that our block messages say what to do next and never echo an argument that
+  could hold a secret.
+
+Prioritize when: R6's trigger is read as met by the Codex push gap, or the would-block log shows
+agents doing something a default gate names with no check to catch it.
