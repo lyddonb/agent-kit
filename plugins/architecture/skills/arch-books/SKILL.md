@@ -18,6 +18,8 @@ The books are a private git repo, never this skill or a public repo. If you don'
 | `observations.csv` | What the survey saw, appended only by `survey`: `date,sensor,subject,fact,detail` |
 | `systems.yaml` | The inventory a person writes: which component claims which job, and which jobs to ignore |
 | `questions.md` | The questions put to the user, with an `## Open` section |
+| `proposals/Q<n>.json` | Three options for one risk and a recommendation, for the question that asks the user to choose |
+| `inputs/cfo.json`, `inputs/quality.json` | Optional: the `summary --json` of the CFO's and the Quality Director's books, staged as files |
 
 `observations.csv` and `systems.yaml` are checked when present. [references/survey.md](references/survey.md) has their formats.
 
@@ -35,13 +37,15 @@ The states, the move each event makes and what each event must carry are in [ref
 
 A launchd job can run the survey every day on the Mac and push the new rows to the week's brief branch: [references/daily-job.md](references/daily-job.md). Its `--sensors LIST` flag turns on the `liveness` sensor, which makes the job run `launchctl list` once, read-only, and add a daily heartbeat row.
 
+When a risk is ready for a fix, write three options for the user to choose from: [references/proposals.md](references/proposals.md). The script says whether each fits the CFO's cash headroom.
+
 A weekly run turns those rows and the owner's answers into a brief, as a pull request: [references/weekly-brief.md](references/weekly-brief.md).
 
 ## Run it
 
 ```sh
 uv run --python 3.12 <skill dir>/scripts/arch.py check BOOKS [--base REF] [--projects FILE]
-uv run --python 3.12 <skill dir>/scripts/arch.py summary BOOKS [--json]
+uv run --python 3.12 <skill dir>/scripts/arch.py summary BOOKS [--json | --proposals]
 uv run --python 3.12 <skill dir>/scripts/arch.py brief-check BRIEF [--summary FILE]
 uv run --python 3.12 <skill dir>/scripts/arch.py survey BOOKS --projects FILE --owner LOGIN [--sensors LIST] [--launchd-list FILE] [--heartbeat] [--context-audit SCRIPT] [--dry-run]
 uv run --python 3.12 <skill dir>/scripts/arch.py risk EVENT BOOKS [--id A12] [--component NAME] [--failure-mode NAME] [--evidence TEXT] [--question Q7] [--note TEXT] [--consequence N --likelihood N --detection N] [--base REF] [--dry-run]
@@ -53,7 +57,7 @@ Run `check` after every row you add. Each problem prints as `file:line: message`
 
 `summary` refuses books that fail `check` (exit 1, problems on stderr). Give it `--base REF` too, so books whose history was edited or deleted are refused instead of summarized. Its JSON has `version`, `risks` and `counts`. A risk is live in `open`, `proposed`, `accepted` and `mitigating`, and each record says `live`. Live risks come first by tier, score and id, then observed ones, then declined and closed ones, which keep their last score and tier. `counts.by_tier` counts live risks only, and `counts.live` is how many there are. The same books give the same bytes every run.
 
-`check --projects FILE` also fails a component in `systems.yaml` whose project is not in that projects file. `check` reads `observations.csv` and `systems.yaml` when they exist and, with `--base`, fails a past row of `observations.csv` that was edited or deleted. `summary --json` adds an `observations` object: the latest row per key, sorted, and counts by sensor and fact. The text output adds one line of counts.
+`check --projects FILE` also fails a component in `systems.yaml` whose project is not in that projects file. `check` reads `observations.csv` and `systems.yaml` when they exist and, with `--base`, fails a past row of `observations.csv` that was edited or deleted. `summary --json` adds an `observations` object: the latest row per key, sorted, and counts by sensor and fact. The text output adds one line of counts. It also has `inputs` (which staged summaries were read, and their dates), `headroom` and `proposals` (the ones waiting for an answer, with a `fits` verdict per option). `summary --proposals` prints each as the block a brief must contain.
 
 ## Record an event
 

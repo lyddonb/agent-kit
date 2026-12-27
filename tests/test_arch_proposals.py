@@ -174,6 +174,9 @@ class CheckTests(ProposalCase):
             put(books, f"proposals/{name}", "{}")
             with self.subTest(name):
                 self.assertProblem(books, f"proposals/{name}:1: only Q<n>.json and README.md", name)
+        books = self.staged()
+        put(books, "proposals/.DS_Store", "x")
+        self.assertPasses(books, "a hidden file the desktop leaves is ignored")
 
     def test_symlinks_non_files_and_too_many_files_are_unusable(self):
         def linked_file(books):
@@ -232,25 +235,32 @@ class CheckTests(ProposalCase):
         other["options"][2]["undo"] = one_way
         self.assertPasses(self.staged(other), "a one-way option that is not recommended")
 
-    def test_at_most_three_risks_are_proposed_in_one_iso_week(self):
-        def rows(days):
-            found = []
-            for n, day in enumerate(days, 1):
-                found += proposed_life(f"A{n}", f"Q{n}", "stale-pin", day)
-            return found
+    def proposed_on(self, days, extra=()):
+        lives = [life(f"A{n}", "stale-pin", ["observe", "open"], "2026-11-02") for n in range(1, len(days) + 1)]
+        books = self.books([line for each in lives for line in each])
+        commit(books)
+        rows = [line for each in lives for line in each]
+        for n, day in enumerate(days, 1):
+            rows.append(row(f"A{n}", day, "propose", question=f"Q{n}"))
+            put(books, f"proposals/Q{n}.json", bare_proposal(f"A{n}", f"Q{n}"))
+        books.write_rows([*rows, *extra])
+        return books
 
-        books = self.books(rows(["2026-11-02", "2026-11-04", "2026-11-08", "2026-11-08"]))
-        out = self.assertProblem(books, "at most 3 risks may be proposed in one ISO week; A4 is one more in 2026-W45", "a fourth risk")
+    def test_at_most_three_risks_are_proposed_in_one_iso_week(self):
+        books = self.proposed_on(["2026-11-02", "2026-11-04", "2026-11-08", "2026-11-08"])
+        out = self.assertProblem(books, "at most 3 risks may be proposed in one ISO week; A4 is one more in 2026-W45", "a fourth risk", "--base", "HEAD")
         self.assertIn("risks.csv:13:", out, "reported on the fourth risk's propose row")
         self.assertIn("1 problems", out)
-        self.assertPasses(self.books(rows(["2026-11-02", "2026-11-04", "2026-11-08", "2026-11-09"])), "the fourth is in the next week")
-        again = rows(["2026-11-02"] * 3) + [row("A1", "2026-11-03", "decline", evidence="no", question="Q1"),
-                                             row("A1", "2026-11-03", "reopen", evidence="again"),
-                                             row("A1", "2026-11-03", "propose", question="Q7")]
-        self.assertPasses(self.books(again), "the same risk proposed twice counts once")
-        old = self.books(rows(["2026-11-02"] * 4))
-        commit(old)
-        self.assertPasses(old, "rows already at the base are not judged again", "--base", "HEAD")
+        self.assertPasses(books, "the daily survey judges with no base, so the cap never stops it")
+        self.assertPasses(self.proposed_on(["2026-11-02", "2026-11-04", "2026-11-08", "2026-11-09"]), "the fourth is in the next week", "--base", "HEAD")
+        again = self.proposed_on(["2026-11-02"] * 3, [
+            row("A1", "2026-11-03", "decline", evidence="no", question="Q1"),
+            row("A1", "2026-11-03", "reopen", evidence="again"),
+            row("A1", "2026-11-03", "propose", question="Q7")])
+        put(again, "proposals/Q7.json", bare_proposal("A1", "Q7"))
+        self.assertPasses(again, "the same risk proposed twice counts once", "--base", "HEAD")
+        commit(books)
+        self.assertPasses(books, "rows already at the base are not judged again", "--base", "HEAD")
 
 
 class BaseTests(ProposalCase):

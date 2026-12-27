@@ -402,7 +402,7 @@ def fold(rows: list[Row], rubric: dict, view: BaseView | None = None) -> tuple[d
             proposed = proposed_in_week.setdefault(week, [])
             if risk_id not in proposed:
                 proposed.append(risk_id)
-            if row.line > view.old_lines and risk_id not in proposed[:MAX_PROPOSED_PER_WEEK]:
+            if view.proposals is not None and row.line > view.old_lines and risk_id not in proposed[:MAX_PROPOSED_PER_WEEK]:
                 report(f"at most {MAX_PROPOSED_PER_WEEK} risks may be proposed in one ISO week; {risk_id} is one more in {week[0]}-W{week[1]:02d}")
         if known is None and event == "observe":
             component, failure_mode = cells["component"], cells["failure_mode"]
@@ -1031,7 +1031,7 @@ def read_proposals(root: Path) -> tuple[dict, tuple]:
     wanted = [name for name in names if _PROPOSAL_FILE.fullmatch(name)]
     if len(wanted) > MAX_PROPOSALS:
         raise Unusable(f"{folder} holds {len(wanted)} proposal files, over the limit of {MAX_PROPOSALS}")
-    strays = tuple(name for name in names if name != PROPOSALS_README and name not in wanted)
+    strays = tuple(name for name in names if name != PROPOSALS_README and name not in wanted and not name.startswith("."))
     return {name: read_file(folder, name, True) for name in wanted}, strays
 
 

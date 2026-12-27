@@ -42,7 +42,7 @@ initial: unseen
 | observe | `risk observe BOOKS --component C --failure-mode F --evidence E` (prints the new id) |
 | open | `risk open BOOKS --id A12` (scores from the rubric, never from flags) |
 | rescore | `risk rescore BOOKS --id A12 --consequence N --likelihood N --detection N --evidence E --question Q7` |
-| propose | `risk propose BOOKS --id A12 --question Q7` |
+| propose | `risk propose BOOKS --id A12 --question Q7` (write `proposals/Q7.json` first: [proposals.md](proposals.md)) |
 | accept | `risk accept BOOKS --id A12 --question Q7 --evidence E` |
 | decline | `risk decline BOOKS --id A12 --question Q7 --evidence E` |
 | mitigate | `risk mitigate BOOKS --id A12 --evidence E` |
@@ -74,6 +74,8 @@ Every cell is plain text: no control, format, private-use, surrogate or line-sep
 A risk is live in `open`, `proposed`, `accepted` and `mitigating`. `summary` ranks live risks first, then `observed`, then `declined` and `closed`, and counts tiers over live risks only.
 
 With `--base REF`, rows already in `risks.csv` at REF are not judged against the rubric again. Rows added since are judged against the rubric at REF when it has their failure_mode, and against the working-tree rubric for a failure_mode that is new.
+
+With `--base REF`, a `propose` row added since REF needs the file `proposals/<question>.json`. At most three different risks are proposed in one ISO week. [proposals.md](proposals.md) has the file's format.
 
 ## Invariants
 - A risk is in exactly one state, the fold of its own rows; rows of other risks never change it.
