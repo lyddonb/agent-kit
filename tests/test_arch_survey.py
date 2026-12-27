@@ -2129,6 +2129,16 @@ class RunRuleTests(Case):
         self.assertIn("illegal move", out, "the problem is shown")
         self.assertEqual(world.snapshot(), before, "nothing is written")
 
+    def test_a_broken_proposal_or_staged_summary_does_not_stop_the_survey(self):
+        world = self.populated()
+        for name, text in (("inputs/cfo.json", '{"envelope": '), ("inputs/quality.json", ""), ("proposals/notes.md", "x"), ("proposals/Q3.json", "{")):
+            path = world.books / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+        code, out, err = world.survey()
+        self.assertEqual(code, 0, f"the survey reads neither folder: {out}{err}")
+        self.assertTrue((world.books / "observations.csv").exists(), "the day's rows are written")
+
     def test_unusable_inputs_exit_two_and_write_nothing(self):
         cases = []
         world = self.populated()

@@ -317,6 +317,13 @@ class BaseTests(ProposalCase):
         books.write_rows(proposed_life() + proposed_life("A2", "Q3", "stale-pin"))
         self.assertProblem(books, "propose needs proposals/Q3.json for A2", "Q3 is A1's", "--base", "HEAD")
 
+    def test_a_question_is_used_for_one_proposal(self):
+        books = self.staged()
+        commit(books)
+        books.write_rows(proposed_life() + [row("A1", DAY, "decline", evidence="no", question="Q3"),
+                                            row("A1", DAY, "reopen", evidence="again"), row("A1", DAY, "propose", question="Q3")])
+        self.assertProblem(books, "Q3 already asked about a proposal", "the declined file is put again", "--base", "HEAD")
+
     def test_risk_propose_takes_the_file_first_and_refuses_without_it_under_a_base(self):
         books = self.before_proposing()
         before = (books.dir / "risks.csv").read_bytes()
@@ -349,10 +356,16 @@ class SummaryTests(ProposalCase):
                                                "month_usd": "400.00", "monthly_usd": "450.00"})
         self.assertEqual(summary["inputs"], {"cfo": {"month": "2026-12", "as_of": STAGED_DAY}, "quality": {"week": "2026-W51"}})
         unusable = [cfo(status="proposed"), cfo(usd="NaN"), cfo(usd="1E+999999"), cfo(spent=True), cfo(total=None),
-                    {**cfo(), "envelope": None}, {**cfo(), "monthly_equivalent": []}]
+                    {**cfo(), "envelope": None}, {**cfo(), "monthly_equivalent": []},
+                    {**cfo(), "as_of": None}, {**cfo(), "month": "2026-07"}, {**cfo(), "unknown": 3},
+                    {**cfo(), "unknown": [{"charge_date": "2026-12-03"}]}, {**cfo(), "unknown": [{"charge_date": ""}]}]
         for figures in unusable:
             with self.subTest(figures=figures):
                 self.assertIsNone(self.staged(figures=figures).summary()[1]["headroom"])
+
+    def test_a_charge_of_unknown_amount_in_another_month_does_not_hide_the_headroom(self):
+        figures = {**cfo(), "unknown": [{"charge_date": "2026-11-03"}]}
+        self.assertEqual(self.staged(figures=figures).summary()[1]["headroom"]["month_usd"], "400.00")
 
     def test_fits(self):
         cases = [
@@ -361,6 +374,8 @@ class SummaryTests(ProposalCase):
             ("no", "0.00", "450.01", cfo(spent="-900.00")),
             ("yes", "0.00", "0.00", cfo(spent="900.00", total="900.00")),
             ("yes", "0.00", "0.00", {}),
+            ("no", "1.01", "0.00", cfo(usd="1.009", spent="0", total="0")),
+            ("yes", "1.00", "0.00", cfo(usd="1.009", spent="0", total="0")),
             ("unjudged", None, "0.00", cfo()),
             ("unjudged", "1.00", None, cfo()),
             ("unjudged", "1.00", "1.00", {}),
@@ -394,7 +409,7 @@ class SummaryTests(ProposalCase):
                      "- Cost (inferred): cash once $100.00, cash monthly $10.00, API-equivalent not stated. Basis: A price page",
                      f"- Quality effect on `{KEY}`, now `412000` (guess): Should drop",
                      "- Can be undone: yes. Revert the change", "- Blast radius (measured): One service",
-                     "- Source: The vendor's docs", f"- Fits the CFO's headroom: yes (CFO figures staged {STAGED_DAY})",
+                     "- Source: The vendor's docs", f"- Fits the CFO's headroom: yes (CFO figures for 2026-12, as of {STAGED_DAY})",
                      "- Recommendation: recommended", "- Reason: It is enough", "- Label: inferred"):
             self.assertIn(line + "\n", out)
 
@@ -459,6 +474,33 @@ class BriefTests(ProposalCase):
         code, out = self.brief(f"# Brief\n\n{block}\n{summary}")
         self.assertEqual(code, 0, out)
 
+    def test_a_number_before_backticked_code_and_a_direction_word_passes(self):
+        value = proposal()
+        value["options"][0]["what"] = "Cut 40 `ubuntu` fewer jobs"
+        block, summary = self.parts(self.staged(value))
+        code, out = self.brief(f"# Brief\n\n{block}\n{summary}")
+        self.assertEqual(code, 0, out)
+
+    def test_a_verdict_outside_the_printed_blocks_is_refused(self):
+        value = proposal()
+        value["options"][0]["what"] = "Check that it fits the CFO's headroom: then do it"
+        block, summary = self.parts(self.staged(value))
+        for step, text in (("a text quotes the line", f"{block}\n{summary}"), ("one summary pasted twice", f"{block}\n{summary}\n{summary}")):
+            code, out = self.brief(f"# Brief\n\n{text}")
+            self.assertEqual(code, 0, f"{step}: {out}")
+        code, out = self.brief(f"# Brief\n\n{block}\n{block.replace('headroom: yes', 'headroom: no')}\n{summary}")
+        self.assertEqual(code, 1, "an altered copy sits beside the printed block")
+        self.assertIn("outside the blocks", out)
+
+    def test_a_pasted_summary_cannot_drop_a_proposal(self):
+        _, summary = self.parts(self.staged())
+        good = json.loads(summary.split("\n", 1)[1].rsplit("```", 1)[0])
+        for step, changed in (("emptied", {**good, "proposals": []}), ("removed", {k: v for k, v in good.items() if k != "proposals"})):
+            with self.subTest(step):
+                code, out = self.brief(f"# Brief\n\n```json\n{json.dumps(changed)}\n```\n")
+                self.assertEqual(code, 1, out)
+                self.assertIn("A1 is proposed and the pasted summary has no proposal for it", out)
+
     def test_a_malformed_embedded_proposal_is_a_problem_line(self):
         block, summary = self.parts(self.staged())
         good = json.loads(summary.split("\n", 1)[1].rsplit("```", 1)[0])
@@ -490,7 +532,7 @@ class BriefTests(ProposalCase):
 
 
 WORDS = ("cut", "the", "job", "lower", "faster", "fewer", "3", "12%", "40", "ms", "1.", "#4", "May", "2026-01-04",
-         "v1.2", "3-4", "$5.00", "a`b", "Python 3.12", "https://example.test/9", "0.5x", "(7)", "-->", "~~~", "é")
+         "v1.2", "3-4", "$5.00", "a`b", "`p95`", "Python 3.12", "https://example.test/9", "0.5x", "(7)", "-->", "~~~", "é")
 
 
 def phrase(chance):
@@ -518,6 +560,9 @@ def random_option(chance, kind):
 class PropertyTests(BriefTests):
     test_a_brief_carries_each_block_verbatim = None
     test_digits_and_direction_words_in_texts_survive_the_number_check = None
+    test_a_number_before_backticked_code_and_a_direction_word_passes = None
+    test_a_verdict_outside_the_printed_blocks_is_refused = None
+    test_a_pasted_summary_cannot_drop_a_proposal = None
     test_a_malformed_embedded_proposal_is_a_problem_line = None
     test_a_summary_without_proposals_is_checked_as_before = None
 

@@ -61,13 +61,16 @@ The headroom is cash only and comes from the staged `inputs/cfo.json`:
 - this month: the confirmed envelope minus this month's spend
 - every month: the confirmed envelope minus the monthly run-rate
 
-An option reads `yes` when its first-month cash (once plus monthly) is within the first and its monthly cash is within the second. An option that costs no cash always reads `yes`. It reads `unjudged` when a cash figure is `null` or the headroom is not known: no staged file, an envelope the owner has not confirmed, or a missing figure. The brief gives the date of the staged summary. When its month is not the current month, say so in the brief's **What was read** section.
+An option reads `yes` when its first-month cash (once plus monthly) is within the first and its monthly cash is within the second. An option that costs no cash always reads `yes`. It reads `unjudged` when a cash figure is `null` or the headroom is not known: no staged file, one whose date is outside its month, an envelope the owner has not confirmed, a missing figure, or a charge this month whose amount the CFO does not know. Spend so far leaves out renewals still due this month. Each block gives the month and date of the staged summary. When its month is not the current month, say so in the brief's **What was read** section.
 
 ## Write, check, show
 
+Do steps 1 and 2 for one risk before you start the next: a file with no `propose` row fails `check`.
+
 1. Add the question to `questions.md` with your recommendation as its best guess, and write the file.
 2. `arch.py risk propose BOOKS --id A7 --question Q26 --base origin/main`
+   If it is refused, fix the file you just wrote, or delete it when the week already has its three proposals, and take its question out again. That is the one books file you may edit or delete, and only until it is on `main`.
 3. `arch.py check BOOKS --base origin/main`
 4. `arch.py summary BOOKS --proposals --base origin/main` prints one block per proposal that waits for an answer. Paste each into the brief as printed. `brief-check` fails a brief that leaves one out or changes it.
 
-Rules that compare with the staged summaries or with past files need `--base`: a new `propose` row needs its file, a new file's quality keys must be found, a file already at the base cannot change, and a fourth risk proposed in one ISO week is refused. Without `--base` those are not checked, because a staged summary changes over time and an old proposal must not start to fail.
+Rules that compare with the staged summaries or with past files need `--base`: a new `propose` row needs its file, a new file's quality keys must be found, a file already at the base cannot change, a question is used for one proposal only, and a fourth risk proposed in one ISO week is refused. Without `--base` those are not checked, because a staged summary changes over time and an old proposal must not start to fail.
