@@ -3,6 +3,13 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.81.0 (2026-12-26)
+
+- Reviews fit the diff. `review_size.py` reads the change and answers `none`, `one` or `panel`, and Opening a PR runs it once. A change of 60 source lines or fewer gets no reviewer unless it is risky, most others get one, and only a large risky change (secrets, deploys, migrations, hooks) gets a panel.
+- The script prints the reviewer's brief. A finding counts only when this diff causes it, it happens today, and the reviewer ran it. Latent risks, areas checked and found fine, and second rounds are out.
+- `interrogate` runs two adversaries from two model families instead of every `reviewers` entry, and doesn't wait on a slow one. A governed run gets its tier's panel once, on its riskiest unit, instead of on every pull request.
+- Try: `Run `python3 <beau-mode skill folder>/scripts/review_size.py` on a branch before you open its pull request.`
+
 ## architecture 0.10.0 (2026-12-26)
 
 - `risk accept --option conservative|recommended|bold` records which option of a proposal the owner chose. It writes `decisions/Q<n>.md` and then the row. The option is required when the question has a proposal, and `check --base` fails an accept without its record or a merged record that changed.

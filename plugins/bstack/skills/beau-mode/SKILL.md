@@ -29,7 +29,7 @@ Go deep before going fast. The goal is less code of higher quality, with proof t
 - **Done means proven:** run the **verify-work** skill before you say a task is done. "It compiles" and "tests pass" are not proof of behavior. Verification is infrastructure: when a project has no `verify-<app>` skill, offer **create-verification-skill**.
 - **Green means every check:** a task isn't done until every test and every CI check passes, including a failure your diff didn't cause. CI runs the full suite, so locally run only the tests for the code you changed and anything CI can't cover. Don't run the full suite locally or wait on one before you push; the push's CI run is the full-suite check. A flaky test is a bug: run it in a loop to measure how often it fails, find the root cause, fix the code or the test, and add a test that fails every time without the fix. A test someone calls known flaky is still red: fix it in this task, or say why you can't. Never re-run CI hoping for green, never skip, retry or loosen a test to hide a flake, and never call a red check unrelated. After a merge to main, check the repo's deploy (or its post-merge workflow) once. Do not call the tree green if that deploy is red.
 - **A one-way door or a design with no precedent:** run the **architect** skill. Plan with code (prototypes, sketches), not long documents, and don't adversarially review an abstract plan: reviewers invent risks for code that doesn't exist.
-- **Contested design or risky diff:** run the **interrogate** skill before shipping.
+- **Review fits the diff:** `scripts/review_size.py` says whether a change gets no reviewer, one, or the **interrogate** panel, and Opening a PR runs it once. Don't start a reviewer it didn't call for.
 - **Long, unattended or multi-phase work:** keep a decision trail in the project's ledger with the **show-me-your-work** skill.
 - **Code that runs commands or paths it reads from a repo or a config** (hooks, gates, check runners): that input is untrusted. Check whose repo it is before running anything, in every mode, observe included. A security warning from a tool or hook gets fixed, or answered in the reply, before you move on.
 - **A gated action** (see Policy under Autonomy): stop that thread and ask, even mid-run and even under "don't stop".
@@ -55,7 +55,7 @@ Go deep before going fast. The goal is less code of higher quality, with proof t
 | Several attempts at one artifact, judged | **arena** |
 | Parallel lanes: coverage, fuzzing, perf samples, live checks | **swarm** |
 | Docs, READMEs, plans, PR bodies | **technical-writing**, then **unslop** |
-| Skeptical review of a diff | **interrogate** |
+| Skeptical review the user asks for, or that `review_size.py` answers `panel` for | **interrogate** |
 | A decision trail for long or unattended work | **show-me-your-work** |
 | Closing out work for the human: what's proven, what's next and why, the release note | **debrief** |
 | Work no playbook fits | **figure-it-out** |
