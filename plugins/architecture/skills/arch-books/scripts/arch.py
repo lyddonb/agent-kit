@@ -3363,9 +3363,13 @@ def brief_proposal_problems(text: str, sources: list) -> list[str]:
         problems += [f"{sanitize(risk)} is proposed and the pasted summary has no proposal for it; paste the output of summary --json again"
                      for risk in proposed_risks(summary) if risk not in carried]
     fit = FITS_LINE[2:].lower()
-    if not problems and shown.lower().count(fit) != sum(block.lower().count(fit) for block in blocks):
+    if not problems and unstyled(shown).count(fit) != sum(unstyled(block).count(fit) for block in blocks):
         problems.append("the brief states a fit with the CFO's headroom outside the blocks summary --proposals prints")
     return problems
+
+
+def unstyled(text: str) -> str:
+    return re.sub(r"[*_`]", "", text).lower()
 
 
 def proposed_risks(summary: dict) -> list[str]:

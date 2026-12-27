@@ -491,6 +491,9 @@ class BriefTests(ProposalCase):
         code, out = self.brief(f"# Brief\n\n{block}\n{block.replace('headroom: yes', 'headroom: no')}\n{summary}")
         self.assertEqual(code, 1, "an altered copy sits beside the printed block")
         self.assertIn("outside the blocks", out)
+        code, out = self.brief(f"# Brief\n\n{block}\n- **Fits the CFO's headroom**: no\n\n{summary}")
+        self.assertEqual(code, 1, "bold text does not hide the line")
+        self.assertIn("outside the blocks", out)
 
     def test_a_pasted_summary_cannot_drop_a_proposal(self):
         _, summary = self.parts(self.staged())
