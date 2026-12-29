@@ -1,8 +1,8 @@
 {
   "version": 1,
-  "goal": "Give agents working on agent-kit written goals and principles to judge an idea against, for Beau to confirm.",
+  "goal": "Give agents working on agent-kit written goals and principles, confirmed by Beau, to judge an idea against.",
   "changed": [
-    "docs/VISION.md is new: five goals, three subsystems, non-goals and seven principles, each marked as a draft with its source.",
+    "docs/VISION.md is new: five goals, three subsystems, non-goals and seven principles, each with its source. Beau confirmed them on 2026-12-28; blanks he has not filled say Not known (draft).",
     "README.md links to it."
   ],
   "claims": [
@@ -15,20 +15,20 @@
       "remaining": "M1 changes with every new pull request. The other goal measures have no reading, and the file says so."
     },
     {
-      "claim": "The goals and principles are what Beau wants.",
+      "claim": "Agents make calls closer to Beau's with these goals and principles than without them.",
       "verdict": "UNCHECKED",
-      "check": "Drafted from recorded calls; Beau has not confirmed any",
-      "commit": "0061c2c",
+      "check": "Not run. Beau confirmed the wording in chat (\"Confirm all\"), which does not show the effect",
+      "commit": "0226898",
       "record": "",
-      "remaining": "All of it. No set of past calls is left that the drafter had not seen, so a replay needs later calls."
+      "remaining": "No set of past calls is left that the drafter had not seen, so a replay needs calls made after 2026-12-28."
     }
   ],
   "next": [
     {
-      "item": "Beau confirms, rewords or drops each draft and fills in the good-looks-like cells.",
-      "source": "docs/VISION.md draft markers",
-      "why_now": "A draft settles nothing, so agents gain little until it is confirmed.",
-      "impact": "Agents can turn down or rank an idea against a goal Beau agreed to."
+      "item": "Beau sets what good looks like for the five goals and two subsystems, and G4's next move.",
+      "source": "The Not known (draft) cells in docs/VISION.md",
+      "why_now": "Without a target an agent can tell which way a number moved, not whether it is good enough.",
+      "impact": "Agents can say when a goal is met and stop spending on it."
     }
   ],
   "release": {
