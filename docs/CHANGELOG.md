@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.83.0 (2026-12-28)
+
+- New `project-goals` skill sets and reads how a project and each of its subsystems measure success. Goals stay in `docs/VISION.md`, and a new optional `## Subsystems` table gives each part its own measure and the thing that must not get worse.
+- New `design-principles` skill writes a project's own decision principles from calls you already made, applies them to a new call, and tests them by having fresh agents replay past calls with and without them. It decides alone only when a confirmed principle settles a reversible call and you have let agents make that kind; otherwise it asks.
+- New `empirical-research` skill takes a post, tool or idea, checks it against your goals, principles, skills and roadmap, tests the claim that matters, and returns adopt, adapt, reject or not proven.
+- The AGENTS.md that `scaffold-product` writes now points agents at the project's principles. A repo with a vision but no `docs/phases/` still gets scaffolded when Product phase starts.
+- Try: `/empirical-research should we adopt what this post describes? <link>`
+
 ## bstack 0.82.0 (2026-12-28)
 
 - `quality.py check` validates `deps.yaml`, the register of packages and CI actions your watched repos use for tests: fields, scopes, dates and duplicates. Books without the file see no change, and a bad register never blocks booking a week.

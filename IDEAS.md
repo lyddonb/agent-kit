@@ -239,3 +239,27 @@ committed to:
 
 Prioritize when: R6's trigger is read as met by the Codex push gap, or the would-block log shows
 agents doing something a default gate names with no check to catch it.
+
+## From Lauren Tan's three skills (2026-12-28)
+
+Her [post](https://x.com/poteto/status/2137630422595231887) says goals, principles and
+empirical research may be the only skills needed in 2027, once you have enough of them and eval
+them. The three skills are built (R78). Not committed to:
+
+- **Goals and principles for the kit's own repos.** Agents working on agent-kit have a roadmap but
+  no written goal to judge an idea against. Run `project-goals` and `design-principles` here.
+  Beau has to answer and confirm.
+- **Replay past decisions, with harder calls.** A first small replay on a private repo
+  (2026-12-28) did not show that written goals and principles help: agents without them matched the
+  owner's calls at least as often, and agents with them followed two rules past where the owner
+  stops. Most of its calls were accepted recommendations, which are weak evidence. Repeat it
+  once ten or so calls exist where Beau overrode an agent (R23's rejections would supply them).
+- **beau-mode decides from confirmed principles before it asks.** Today every product or
+  preference call goes to the human. Letting a confirmed principle settle a reversible one changes
+  a core rule, so it waits for a replay that shows the principles help. The first one did not.
+- **Principles where agents already look.** In R43 no run opened a principle file. A project's
+  principles may need to sit in `AGENTS.md` itself, not one link away. Check it by looking at which
+  files sessions open.
+- **Retire skills that goals and principles make redundant.** The post's strongest claim, and
+  untested. R25 already owns the method and R41 the usage numbers. Skills that hold a gate, a
+  check or a record stay whatever the result.

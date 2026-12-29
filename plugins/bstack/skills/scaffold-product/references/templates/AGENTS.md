@@ -5,7 +5,7 @@ Instructions for coding agents building {{product}}. `CLAUDE.md` imports this fi
 ## Read before you start
 
 1. [README.md](README.md) for what this is and how to run it.
-2. [docs/VISION.md](docs/VISION.md) for the goals (G1, G2, ...) and non-goals.
+2. [docs/VISION.md](docs/VISION.md) for the goals (G1, G2, ...), non-goals and principles.
 3. The phase spec you are working on, in `docs/phases/`: its ideal state, criteria and anti-criteria are what done means. Then its plan in `docs/plans/` if one exists.
 4. [docs/DECISIONS.md](docs/DECISIONS.md) before you change anything it covers. To reverse a decision, add a new one. Don't edit the old one.
 

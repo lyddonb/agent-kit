@@ -940,6 +940,15 @@ this repo arrive as their own entries.
 **Done when:** `decide`'s output and every replicate's score are in the PR, with R43's noise band beside each verdict.
 **Prioritize when:** now. The context-prune charter was approved 2026-12-03 (a private run; this entry is its unit in this repo).
 
+### R78. Goals, principles and research as skills
+**Done 2026-12-28** in bstack 0.83.0 (this entry's pull request): `project-goals`,
+`design-principles` and `empirical-research`, after Lauren Tan's
+[post](https://x.com/poteto/status/2137630422595231887) naming three skills she uses so agents can
+decide more on her behalf. The skills behind the post are not published, so the text is ours,
+written from one line each. They work on `docs/VISION.md` and the files a repo already has.
+**Not shown:** that agents ask less or decide better with them. The post gives no numbers, and a
+first small replay of past calls found no gain (IDEAS, "From Lauren Tan's three skills").
+
 ### R42. Knowledge base lookup only behind a passing eval
 **Done 2026-11-26** in bstack 0.50.0 (pull request 132). Step 4 is removed. With the KB MCP server installed as it is,
 none of 30 runs called it, so the KB arms were replicates of no KB. That includes an arm given
