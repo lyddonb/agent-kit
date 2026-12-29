@@ -1,0 +1,17 @@
+All 15 tests/test_quality*.py files: 902 tests, OK. 43 of them are for coverage. Eight rules were then broken on
+purpose, one at a time (among them the unfinished-run rule, the stale-attempt rule and the public-summary rule), and
+the coverage tests failed each time.
+
+Real coverage.py 7.18.0 reports of three public repos, through record-coverage, ingest, check and summary:
+agentfiles 2356 of 2750 lines, agent-ledger 3515 of 3704, agent-kit 16488 of 17741, equal to a separate count.
+A second ingest left the book byte for byte the same.
+
+On a copy of the author's books, `summary --json` without the coverage book is byte for byte what the version before
+printed, and with it only the `coverage` keys differ.
+
+An independent review reproduced seven defects, all fixed with a test that failed first or a broken rule the tests
+now catch: a stale record from an earlier attempt booked as this week's, a report that covered nothing booked as 0,
+an archive that could fill memory, a damaged archive that stopped fetch, a repo name fetch passed over without a word,
+the books repo named in a public summary, and rules no test held.
+
+Not run: fetch against a real coverage workflow, since none exists yet. It has met only a fake gh.

@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "goal": "A person who reads the weekly quality brief can see which code no test runs, and never mistakes a missing measurement for a zero.",
+  "changed": [
+    "`quality.py record-coverage` turns coverage.py's JSON report into one record.",
+    "`fetch --coverage-repo`, `ingest` and `summary` carry those records into an optional `books/coverage.csv` and the week's summary.",
+    "`leak-check` looks for a private repo's booked source paths.",
+    "The weekly brief's steps name the lines run and the largest untested files."
+  ],
+  "claims": [
+    {
+      "claim": "The booked totals equal a separate count of the same coverage reports, and a second ingest changes nothing.",
+      "verdict": "VERIFIED",
+      "check": "three real reports through record-coverage, ingest, check and summary",
+      "commit": "3bce7bf",
+      "record": ".changes/2026-12-28-coverage-book/proof.txt",
+      "remaining": "The reports came from one machine; a hosted runner has not made one yet."
+    },
+    {
+      "claim": "Books without coverage.csv see no change.",
+      "verdict": "VERIFIED",
+      "check": "summary --json compared byte for byte on a copy of real books, and tests/test_quality_coverage.py",
+      "commit": "3bce7bf",
+      "record": ".changes/2026-12-28-coverage-book/proof.txt",
+      "remaining": ""
+    },
+    {
+      "claim": "A failed, unfinished, stale or empty measurement is never booked as a number.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_quality_coverage.py, with the rules broken on purpose",
+      "commit": "3bce7bf",
+      "record": ".changes/2026-12-28-coverage-book/proof.txt",
+      "remaining": "A test file whose data is lost while others report still lowers the number; record-coverage names such files."
+    },
+    {
+      "claim": "fetch reads the records of a real coverage workflow.",
+      "verdict": "UNCHECKED",
+      "check": "none",
+      "commit": "",
+      "record": "",
+      "remaining": "No such workflow exists yet. The books repo's first run will show it."
+    }
+  ],
+  "next": [
+    {
+      "item": "Add the weekly coverage workflow and the empty book in the books repo, and move its pin.",
+      "source": "the quality roadmap, phase 2",
+      "why_now": "Nothing is measured until that workflow runs.",
+      "impact": "The weekly brief starts to name code no test runs."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.84.0"
+  }
+}

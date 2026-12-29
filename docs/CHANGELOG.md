@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.84.0 (2026-12-28)
+
+- The quality books can hold which lines of each source file a repo's tests run. Create `books/coverage.csv` with its header to turn it on; without it every command prints and writes what it did before.
+- `quality.py record-coverage` turns coverage.py's JSON report into one small record. `fetch --coverage-repo OWNER/NAME` reads those records from that repo's weekly `coverage` workflow, and `ingest` books the first complete run of a week in which every test file passed.
+- `summary` and the weekly brief give each repo's lines run and the five files with the most lines no test runs. A repo with no complete passing run that week is "not measured", never 0. Coverage is a measurement only: no target, and no check fails on it.
+- `leak-check` also looks for a private repo's source paths once they are booked.
+- Try: `quality.py help coverage`
+
 ## bstack 0.83.0 (2026-12-28)
 
 - New `project-goals` skill sets and reads how a project and each of its subsystems measure success. Goals stay in `docs/VISION.md`, and a new optional `## Subsystems` table gives each part its own measure and the thing that must not get worse.
