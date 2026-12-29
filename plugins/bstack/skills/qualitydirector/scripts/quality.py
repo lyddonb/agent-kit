@@ -6,8 +6,8 @@ workflow files, not the books. `audit-deps` compares a repo clone with the books
 Usage:
     uv run --python 3.12 quality.py record TESTS_DIR --out FILE --repo NAME [--sha SHA] [--workers N]
     uv run python quality.py record-junit --junit FILE --out OUT --repo NAME [--sha SHA] -- COMMAND [ARG ...]
-    uv run --python 3.12 quality.py fetch BOOKS_DIR OUT_DIR [--since YYYY-MM-DD] [--repo SLUG]
-    uv run --python 3.12 quality.py ingest BOOKS_DIR FETCH_DIR [--dry-run] [--json] [--only jobs|visibility]
+    uv run --python 3.12 quality.py fetch BOOKS_DIR OUT_DIR [--since YYYY-MM-DD] [--repo SLUG] [--coverage-repo OWNER/NAME]
+    uv run --python 3.12 quality.py ingest BOOKS_DIR FETCH_DIR [--dry-run] [--json] [--only jobs|visibility|coverage]
     uv run --python 3.12 quality.py check BOOKS_DIR [--base REF]
     uv run --python 3.12 quality.py summary BOOKS_DIR [--week YYYY-Www] [--json] [--public-only]
     uv run --python 3.12 quality.py audit-ci REPO_DIR [--json]
@@ -16,6 +16,7 @@ Usage:
     uv run --python 3.12 quality.py book-skills BOOKS_DIR [--claude-logs DIR] [--cursor-logs DIR] [--lock FILE]
                                                 [--since YYYY-MM-DD] [--dry-run] [--json]
     uv run --python 3.12 quality.py migrate-skills BOOKS_DIR [--dry-run]
+    uv run --python 3.12 quality.py record-coverage REPORT --outcomes FILE --repo SLUG --sha SHA --out FILE
 
 `record-junit` runs COMMAND (pytest, with `--junitxml=FILE`) and writes the same record from the XML file it left.
 `record` runs `python -m unittest discover -s TESTS_DIR` and writes what happened to FILE as
@@ -131,6 +132,10 @@ the fetch's since date and not yet booked, with its commits, check runs, commit 
 OUT_DIR/<repo>/pulls/<number>.json; `ingest` books it and `summary` adds `pulls` per repo. SKILL.md, "The pulls book", has the
 bucket rule: CI is the union of check and status intervals clipped to the time since ready, wait is the time after the head
 commit's last interval that no interval covers, and rework is the rest of the open time (derived by `summary`, never booked).
+
+Coverage. `record-coverage` turns a coverage.py report into one record. Once BOOKS_DIR/books/coverage.csv exists,
+`fetch --coverage-repo` reads those records from the `coverage` workflow's runs, `ingest` books them and `summary` adds
+`coverage` per repo. See `quality.py help coverage`.
 
 `check` validates the files (the four books, kinds.csv when it exists, and the two job books when they exist) and prints one `path:line: message` line per problem (path
 relative to BOOKS_DIR), then `ok, N rows, 0 problems` or `N problems`. Exit 0 when clean, 1 when
@@ -323,6 +328,7 @@ REPOS = "books/repos.csv"  # optional until created with its header: what GitHub
 SKILLS = "books/skill-uses.csv"  # optional until created with its header: one row per skill invocation, append only
 VOLUME = "books/volume.csv"  # optional until created with its header: test and source lines per repo per week, append only
 PULLS = "books/pulls.csv"
+COVERAGE = "books/coverage.csv"
 RUNS_SCHEMA = ("started", "repo", "sha", "event", "workflow", "python",
                "tests", "failed", "skipped", "wall_ms", "exit_code", "evidence")
 FAILURES_SCHEMA = ("started", "repo", "sha", "python", "test_id", "outcome", "evidence")
@@ -343,8 +349,10 @@ SKILLS_SCHEMA = SKILLS_LEGACY_SCHEMA + SKILL_TOKENS
 VOLUME_SCHEMA = ("week", "repo", "sha", "rule", "test_files", "test_lines", "source_files", "source_lines", "evidence")
 PULLS_SCHEMA = ("merged", "repo", "number", "opened", "ready", "head_ci_done", "ci_ms", "wait_ms", "shas", "checks",
                 "force_pushes", "evidence")
+COVERAGE_SCHEMA = ("week", "repo", "sha", "path", "lines", "covered", "attributed", "python", "system", "tool", "evidence")
 OPTIONAL_SCHEMAS = {KINDS: KINDS_SCHEMA, JOBS: JOBS_SCHEMA, STEPS: STEPS_SCHEMA, SKILLS: SKILLS_SCHEMA, REPOS: REPOS_SCHEMA,
-                    VOLUME: VOLUME_SCHEMA, PULLS: PULLS_SCHEMA}
+                    VOLUME: VOLUME_SCHEMA, PULLS: PULLS_SCHEMA,
+                    COVERAGE: COVERAGE_SCHEMA}
 LEGACY_SCHEMAS = {SKILLS: SKILLS_LEGACY_SCHEMA}
 SKILL_TOOLS = ("claude-code", "cursor")
 SKILL_HOWS = ("typed", "named", "auto", "subagent")
@@ -1468,6 +1476,53 @@ VOLUME_ROW_RULES: dict[str, Rule] = {"week": _week_rule, "repo": _repo_rule, "sh
                                      "counts": _count_rule(VOLUME_COUNTS), "evidence": _evidence_rule}
 
 
+MAX_COVERAGE_PATH = 300
+COVERAGE_COUNTS = ("lines", "covered", "attributed")
+COVERAGE_RUN_CELLS = ("sha", "python", "system", "tool", "evidence")
+_SYSTEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}")
+_TOOL_VERSION = re.compile(r"[0-9][0-9A-Za-z.+_-]{0,39}")
+
+
+def coverage_path_problem(path: str) -> str | None:
+    """Why `path` is not a file inside a repo as the coverage book writes one: relative, POSIX, printable, short."""
+    if not path or len(path) > MAX_COVERAGE_PATH:
+        return f"must be 1 to {MAX_COVERAGE_PATH} characters"
+    if not path.isprintable() or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+        return "must be a relative POSIX path of printable characters without empty, `.` or `..` parts"
+    return text_problem(path)
+
+
+def _coverage_path_rule(cells: dict) -> Iterator[str]:
+    why = coverage_path_problem(cells["path"])
+    if why:
+        yield f"path {why}, got {_show(cells['path'])}"
+
+
+def _system_rule(cells: dict) -> Iterator[str]:
+    if not _SYSTEM.fullmatch(cells["system"]):
+        yield f"system must be a plain name like Linux, got {_show(cells['system'])}"
+
+
+def _tool_rule(cells: dict) -> Iterator[str]:
+    if not _TOOL_VERSION.fullmatch(cells["tool"]):
+        yield f"tool must be a version like 7.18.0, got {_show(cells['tool'])}"
+
+
+def _coverage_limits_rule(cells: dict) -> Iterator[str]:
+    values = _counts_ok(cells, COVERAGE_COUNTS)
+    if values:
+        lines, covered, attributed = values
+        if lines < 1:
+            yield "lines must be at least 1"
+        if not attributed <= covered <= lines:
+            yield f"attributed <= covered <= lines does not hold: {attributed}, {covered}, {lines}"
+
+
+COVERAGE_ROW_RULES: dict[str, Rule] = {"week": _week_rule, "repo": _repo_rule, "sha": _sha_rule, "path": _coverage_path_rule,
+                                       "counts": _count_rule(COVERAGE_COUNTS), "limits": _coverage_limits_rule, "python": _python_rule,
+                                       "system": _system_rule, "tool": _tool_rule, "evidence": _evidence_rule}
+
+
 _PULL_LINK = re.compile(r"https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_][A-Za-z0-9._-]{0,99})/pull/([1-9][0-9]*)")
 PULL_COUNTS = ("ci_ms", "wait_ms", "shas", "checks", "force_pushes")
 
@@ -1747,6 +1802,18 @@ def check_pulls(books: Books) -> Iterator[Problem]:
     yield from _unique_rows(books, PULLS, lambda c: (c["repo"], c["number"]), "repo and number")
 
 
+def check_coverage(books: Books) -> Iterator[Problem]:
+    """One row per week, repo and file, and one run behind all the rows of a week and repo. Not sorted."""
+    yield from _check_rows(books, COVERAGE, COVERAGE_ROW_RULES)
+    yield from _unique_rows(books, COVERAGE, lambda c: (c["week"], c["repo"], c["path"]), "week, repo and path")
+    first: dict[tuple[str, str], Row] = {}
+    for row in books.tables[COVERAGE].rows:
+        head = first.setdefault((row.cells["week"], row.cells["repo"]), row)
+        for name in COVERAGE_RUN_CELLS:
+            if row.cells[name] != head.cells[name]:
+                yield Problem(COVERAGE, row.line, f"{name} differs from line {head.line} (same week and repo)")
+
+
 def check_repos(books: Books) -> Iterator[Problem]:
     """The form of books/repos.csv: sorted by (seen, repo), one row per repo and stamp. Whether each row is a change
     from the repo's row before it is ingest's rule, not a check: a hand-added row that repeats a value is harmless."""
@@ -1802,7 +1869,7 @@ def check_append_only(books: Books) -> Iterator[Problem]:
         yield Problem(RUNS, 1, f"cannot check against {ref}: the books folder must be the top level of its git "
                                f"work tree, but {where}")
         return
-    for rel in APPEND_ONLY + JOB_BOOKS + (SKILLS, REPOS, VOLUME, PULLS):
+    for rel in APPEND_ONLY + JOB_BOOKS + (SKILLS, REPOS, VOLUME, PULLS, COVERAGE):
         yield from _append_only(books, rel)
 
 
@@ -1867,6 +1934,7 @@ CHECKS: tuple[tuple[str, Check], ...] = (
     ("repos", check_repos),
     ("volume", check_volume),
     ("pulls", check_pulls),
+    ("coverage", check_coverage),
     ("append-only", check_append_only),
 )
 
@@ -1993,6 +2061,20 @@ class VolumeRow(NamedTuple):
     evidence: str
 
 
+class CoverageRow(NamedTuple):
+    week: str
+    repo: str
+    sha: str
+    path: str
+    lines: int
+    covered: int
+    attributed: int
+    python: str
+    system: str
+    tool: str
+    evidence: str
+
+
 class PullRow(NamedTuple):
     merged: str
     repo: str
@@ -2041,14 +2123,15 @@ def private_repos(books: Books) -> set[str]:
 
 def repo_slugs(books: Books) -> dict[str, set[str]]:
     """Every OWNER/NAME (lower case) the books tie to each repo name: the watch list, the visibility rows and the run links.
-    A name tied to two slugs is private: its `public` row may be about the other repository."""
+    A name tied to two slugs is private: its `public` row may be about the other repository. A coverage row's link is the
+    books repo's own run, so it names no repo."""
     slugs: dict[str, set[str]] = {}
     for rel, table in books.tables.items():
         if "repo" not in TABLE_SCHEMAS[rel]:
             continue
         for row in table.rows:
             c = row.cells
-            found = _LINK_SLUG.match(c["evidence"]) if "evidence" in c else None
+            found = _LINK_SLUG.match(c["evidence"]) if "evidence" in c and rel != COVERAGE else None
             for slug in (c.get("github"), found[1] if found else None):
                 if slug:
                     slugs.setdefault(c["repo"], set()).add(slug.lower())
@@ -2116,6 +2199,135 @@ def _cell(text: str) -> str:
 
 def _csv_line(cells: Iterable[object]) -> str:
     return ",".join(_cell(str(c)) for c in cells) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# record-coverage: coverage.py's JSON report into one record
+# ---------------------------------------------------------------------------
+
+COVERAGE_REPORT_FORMAT = 3
+MAX_COVERAGE_REPORT_BYTES = 512 << 20
+MAX_COVERAGE_OUTCOMES_BYTES = 1 << 20
+MAX_COVERAGE_BYTES = 1 << 20
+MAX_COVERAGE_FILES = 2000
+COVERAGE_RECORD_KINDS = {"v": int, "repo": str, "sha": str, "python": str, "system": str, "tool": str, "test_files": int,
+                         "failed": int, "unfinished": int, "files": list}
+COVERAGE_ENTRY_KINDS = {"path": str, "lines": int, "covered": int, "attributed": int}
+
+
+def check_coverage_record(obj: object, week: str, repo: str, evidence: str) -> list[CoverageRow]:
+    """The record, checked, as the rows it would book for `repo` in `week`. Raises Rejected."""
+    record = _check_fields(obj, COVERAGE_RECORD_KINDS, "record")
+    if record["v"] != RECORD_VERSION:
+        raise Rejected(f"record v must be {RECORD_VERSION}, got {_show(record['v'])}")
+    if record["repo"] != repo:
+        raise Rejected(f"record repo {printable(record['repo'])} is not {printable(repo)}")
+    if record["test_files"] < 1 or record["failed"] + record["unfinished"] > record["test_files"]:
+        raise Rejected("record test_files must be at least 1 and no less than failed and unfinished together")
+    if not record["files"]:
+        raise Rejected("record has no files")
+    if len(record["files"]) > MAX_COVERAGE_FILES:
+        raise Rejected(f"record has more than {MAX_COVERAGE_FILES} files")
+    rows, seen = [], set()
+    for entry in record["files"]:
+        entry = _check_fields(entry, COVERAGE_ENTRY_KINDS, "record file")
+        cells = _cells(COVERAGE_SCHEMA, week=week, repo=repo, evidence=evidence, **entry,
+                       **{k: record[k] for k in ("sha", "python", "system", "tool")})
+        _fail_if(rule_messages(COVERAGE_ROW_RULES, cells))
+        if entry["path"] in seen:
+            raise Rejected(f"record lists {_show(entry['path'])} twice")
+        seen.add(entry["path"])
+        rows.append(CoverageRow(**{**cells, **{k: entry[k] for k in COVERAGE_COUNTS}}))
+    if not any(r.covered for r in rows):
+        raise Rejected("record covers no line at all: it measured nothing")
+    if not any(r.attributed for r in rows):
+        raise Rejected("record ties no line to a test file")
+    return rows
+
+
+def _line_numbers(value: object, what: str) -> set[int]:
+    if type(value) is not list or not all(type(n) is int and n >= 0 for n in value) or len(set(value)) != len(value):
+        raise Rejected(f"{what} must be a list of distinct line numbers")
+    return set(value)
+
+
+def coverage_report_files(report: object, outcomes: dict) -> tuple[str, list[dict], list[str]]:
+    """The tool version, the counts per source file (one with no statement is left out), and the test files that ran no line."""
+    meta = report.get("meta") if isinstance(report, dict) else None
+    if not isinstance(meta, dict) or type(meta.get("format")) is not int or meta["format"] != COVERAGE_REPORT_FORMAT:
+        raise Rejected(f"meta.format must be {COVERAGE_REPORT_FORMAT}")
+    if meta.get("show_contexts") is not True:
+        raise Rejected("meta.show_contexts must be true: run `coverage json --show-contexts`")
+    if meta.get("branch_coverage") is not False:
+        raise Rejected("branch coverage is not read: meta.branch_coverage must be false")
+    version = meta.get("version")
+    if type(version) is not str or not _TOOL_VERSION.fullmatch(version):
+        raise Rejected(f"meta.version must be a version like 7.18.0, got {_show(version)}")
+    files = report.get("files")
+    if not isinstance(files, dict) or not files:
+        raise Rejected("the report has no files")
+    found, seen = [], set()
+    for path, entry in sorted(files.items()):
+        why = coverage_path_problem(path)
+        if why:
+            raise Rejected(f"path {_show(path, 80)} {why}")
+        if not isinstance(entry, dict) or not isinstance(entry.get("summary"), dict) or not isinstance(entry.get("contexts"), dict):
+            raise Rejected(f"{_show(path, 80)} has no summary or contexts")
+        executed = _line_numbers(entry.get("executed_lines"), f"{_show(path, 80)} executed_lines")
+        missing = _line_numbers(entry.get("missing_lines"), f"{_show(path, 80)} missing_lines")
+        statements = entry["summary"].get("num_statements")
+        if type(statements) is not int or statements != len(executed) + len(missing) or executed & missing:
+            raise Rejected(f"{_show(path, 80)} num_statements is not its executed and missing lines")
+        named = set()
+        for line, labels in entry["contexts"].items():
+            if type(labels) is not list or not all(type(label) is str for label in labels):
+                raise Rejected(f"{_show(path, 80)} contexts must be lists of names")
+            for label in labels:
+                if label and label not in outcomes:
+                    raise Rejected(f"context {_show(label)} is not named in the outcomes file")
+            seen.update(labels)
+            if any(labels):
+                named.add(line)
+        if statements:
+            found.append({"path": path, "lines": statements, "covered": len(executed),
+                          "attributed": sum(str(n) in named for n in executed)})
+    if not found:
+        raise Rejected("no file has a statement")
+    return version, found, sorted(set(outcomes) - seen)
+
+
+def cmd_record_coverage(args: argparse.Namespace) -> int:
+    if not _REPO.fullmatch(args.repo):
+        print(f"quality.py: --repo must match [a-z0-9][a-z0-9-]*, got {_show(args.repo)}", file=sys.stderr)
+        return 2
+    out = os.path.abspath(args.out)
+    problem = _output_problem(out)
+    if problem:
+        print(f"quality.py: {problem}", file=sys.stderr)
+        return 2
+    try:
+        outcomes = _load_json(_read_file(args.outcomes, MAX_COVERAGE_OUTCOMES_BYTES), "the outcomes file")
+        if not isinstance(outcomes, dict) or not outcomes:
+            raise Rejected("the outcomes file is empty or not an object")
+        if not all(code is None or type(code) is int for code in outcomes.values()):
+            raise Rejected("the outcomes file must give each test file its exit code, or null when it did not finish")
+        report = _load_json(_read_file(args.report, MAX_COVERAGE_REPORT_BYTES), "the report")
+        version, files, idle = coverage_report_files(report, outcomes)
+        record = {"v": RECORD_VERSION, "repo": args.repo, "sha": args.sha,
+                  "python": f"{sys.version_info[0]}.{sys.version_info[1]}", "system": os.environ.get("RUNNER_OS") or sys.platform,
+                  "tool": version, "test_files": len(outcomes), "failed": sum(code not in (0, None) for code in outcomes.values()),
+                  "unfinished": sum(code is None for code in outcomes.values()), "files": files}
+        check_coverage_record(record, week_of(utc_stamp()), args.repo, "https://github.com/o/r/actions/runs/1/attempts/1")
+        if len(json.dumps(record, sort_keys=True, indent=2)) >= MAX_COVERAGE_BYTES:
+            raise Rejected(f"the record would be larger than {_size(MAX_COVERAGE_BYTES)}")
+    except Rejected as e:
+        print(f"quality.py: record-coverage refused: {e}", file=sys.stderr)
+        return 1
+    _write_json(out, record)
+    print(f"recorded coverage of {len(files)} files, {sum(f['covered'] for f in files)} of {sum(f['lines'] for f in files)} lines -> {args.out}")
+    if idle:
+        print(f"ran no measured line: {', '.join(map(printable, idle))}")
+    return 0
 
 
 # ---------------------------------------------------------------------------
@@ -2750,6 +2962,10 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         return 1
     only_jobs = args.only == "jobs"
     only_visibility = args.only == "visibility"
+    only_coverage = args.only == "coverage"
+    if only_coverage and not books.tables[COVERAGE].present:
+        print(f"quality.py: --only coverage needs {COVERAGE}: create it (with its header) in the books folder first", file=sys.stderr)
+        return 2
     if only_jobs and not adopted(books):
         print(f"quality.py: --only jobs needs the job books: create {JOBS} and {STEPS} (each with its header) in the books "
               "folder first", file=sys.stderr)
@@ -2758,15 +2974,15 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         print(f"quality.py: --only visibility needs {REPOS}: create it (with its header) in the books folder first", file=sys.stderr)
         return 2
     booked = {(r.evidence, r.python) for r in _typed_rows(books, RUNS, RunRow)}
-    found = scan_fetched(args.fetch_dir, watch_list(books), booked, None if only_visibility else jobs_booked_evidence(books),
-                         read_artifacts=not (only_jobs or only_visibility))
+    found = scan_fetched(args.fetch_dir, watch_list(books), booked, None if only_visibility or only_coverage else jobs_booked_evidence(books),
+                         read_artifacts=not (only_jobs or only_visibility or only_coverage))
     scans = found.scans
     settle_duplicates(scans)
     new = choose_new_runs(scans, booked)
     plan = plan_ingest(books, new)
     job_files = plan_jobs(books, found.jobs)
     plan.files.update(job_files)
-    visibility = scan_repo_files(args.fetch_dir, watch_list(books), books) if books.tables[REPOS].present and not only_jobs else None
+    visibility = scan_repo_files(args.fetch_dir, watch_list(books), books) if books.tables[REPOS].present and not (only_jobs or only_coverage) else None
     repo_files = plan_repos(books, visibility) if visibility is not None else {}
     plan.files.update(repo_files)
     volume = scan_volume_files(args.fetch_dir, watch_list(books), books) if books.tables[VOLUME].present and args.only is None else None
@@ -2775,7 +2991,11 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     pulls = scan_pull_files(args.fetch_dir, watch_list(books), books) if books.tables[PULLS].present and args.only is None else None
     pull_files = plan_pulls(books, pulls) if pulls is not None else {}
     plan.files.update(pull_files)
-    if new or job_files or repo_files or volume_files or pull_files:
+    coverage = (scan_coverage_files(args.fetch_dir, watch_list(books), books)
+                if books.tables[COVERAGE].present and args.only in (None, "coverage") else None)
+    coverage_files = plan_coverage(books, coverage) if coverage is not None else {}
+    plan.files.update(coverage_files)
+    if new or job_files or repo_files or volume_files or pull_files or coverage_files:
         unchanged = {rel: books.tables[rel].data if books.tables[rel].present else None for rel in OPTIONAL_SCHEMAS}
         after = run_checks(books_from_bytes(args.books_dir, {**unchanged, **{rel: data if data is not None else books.tables[rel].data
                                                                               for rel, data in plan.files.items()}}))
@@ -2783,7 +3003,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             _print_problems(after)
             print(f"{len(after)} problems; nothing written")
             return 1
-    wrote = bool(new or job_files or repo_files or volume_files or pull_files) and not args.dry_run
+    wrote = bool(new or job_files or repo_files or volume_files or pull_files or coverage_files) and not args.dry_run
     if wrote:
         try:
             commit_files(args.books_dir, plan.files)
@@ -2805,7 +3025,10 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     if pulls is not None:
         totals.update(pulls_booked=sum(s.status == "booked" for s in pulls), pulls_unchanged=sum(s.status == "unchanged" for s in pulls),
                       pulls_rejected=sum(s.status == "rejected" for s in pulls))
-    if adopted(books) and not only_visibility:
+    if coverage is not None:
+        totals.update({f"coverage_{status.replace(' ', '_')}": sum(s.status == status for s in coverage)
+                       for status in ("booked", "unchanged", "not measured", "rejected")})
+    if adopted(books) and not (only_visibility or only_coverage):
         jobs_rejected = sum(s.status == "rejected" for s in found.jobs)
         booked_jobs = [s for s in found.jobs if s.status == "booked"]
         totals.update(jobs_booked=len(booked_jobs), jobs_already_booked=sum(s.status == "already" for s in found.jobs),
@@ -2814,7 +3037,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                       step_rows=sum(s.jobs.step_count for s in booked_jobs))
     if args.json:
         out = {"dry_run": args.dry_run, "files": [_scan_json(s) for s in scans], "totals": totals, "wrote": wrote}
-        if adopted(books) and not only_visibility:
+        if adopted(books) and not (only_visibility or only_coverage):
             out["jobs"] = [_job_scan_json(s) for s in found.jobs]
         if visibility is not None:
             out["visibility"] = [_repo_scan_json(s) for s in visibility]
@@ -2822,11 +3045,13 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             out["volume"] = [_volume_scan_json(s) for s in volume]
         if pulls is not None:
             out["pulls"] = [_pull_scan_json(s) for s in pulls]
+        if coverage is not None:
+            out["coverage"] = [_coverage_scan_json(s) for s in coverage]
         print(json.dumps(out, sort_keys=True, indent=2))
     else:
-        _print_ingest(scans, totals, found, args.dry_run, only_jobs, visibility, only_visibility, volume, pulls)
+        _print_ingest(scans, totals, found, args.dry_run, only_jobs, visibility, only_visibility, volume, pulls, coverage, only_coverage)
     return 1 if (totals["rejected"] or unread or jobs_rejected or totals.get("visibility_rejected") or totals.get("volume_rejected")
-                 or totals.get("pulls_rejected")) else 0
+                 or totals.get("pulls_rejected") or totals.get("coverage_rejected")) else 0
 
 
 def _job_scan_json(scan: "JobScan") -> dict:
@@ -2850,7 +3075,8 @@ def _scan_json(scan: Scan) -> dict:
 
 def _print_ingest(scans: list[Scan], totals: dict, found: Scanned, dry_run: bool, only_jobs: bool = False,
                   visibility: "list[RepoScan] | None" = None, only_visibility: bool = False,
-                  volume: "list[VolumeScan] | None" = None, pulls: "list[PullScan] | None" = None) -> None:
+                  volume: "list[VolumeScan] | None" = None, pulls: "list[PullScan] | None" = None,
+                  coverage: "list[CoverageScan] | None" = None, only_coverage: bool = False) -> None:
     for s in scans:
         name = _show(s.path, 200) if not s.path.isprintable() else s.path
         if s.status == "booked":
@@ -2885,6 +3111,10 @@ def _print_ingest(scans: list[Scan], totals: dict, found: Scanned, dry_run: bool
         _print_volume(volume, dry_run)
     if pulls is not None:
         _print_pulls(pulls, dry_run)
+    if coverage is not None:
+        _print_coverage(coverage, dry_run)
+        if only_coverage and not coverage:
+            print("no coverage files")
     for folder, cap in found.unread:
         print(f"left unread, the {cap}: {printable(folder)}")
     if found.unread:
@@ -2898,7 +3128,7 @@ def _print_ingest(scans: list[Scan], totals: dict, found: Scanned, dry_run: bool
                      f"rejected {totals['jobs_rejected']}")
     if only_jobs:
         print(jobs_part[2:])
-    elif only_visibility:
+    elif only_visibility or only_coverage:
         pass
     else:
         print(f"{verb} {totals['booked']} runs, {totals['failures']} failures, "
@@ -2910,8 +3140,11 @@ def _print_ingest(scans: list[Scan], totals: dict, found: Scanned, dry_run: bool
     if "pulls_booked" in totals:
         print(f"{verb} {totals['pulls_booked']} merged pull requests; {totals['pulls_unchanged']} already booked, "
               f"rejected {totals['pulls_rejected']}")
+    if "coverage_booked" in totals:
+        print(f"{verb} coverage of {totals['coverage_booked']} weeks; {totals['coverage_unchanged']} unchanged, "
+              f"{totals['coverage_not_measured']} not measured, rejected {totals['coverage_rejected']}")
     if (totals["rejected"] or totals["unread"] or totals.get("jobs_rejected") or totals.get("visibility_rejected") or totals.get("volume_rejected")
-            or totals.get("pulls_rejected")):
+            or totals.get("pulls_rejected") or totals.get("coverage_rejected")):
         print("some files were rejected or not read: the others were booked and ingest exits 1 so it is not missed"
               if not dry_run else "some files were rejected or not read; ingest exits 1")
 
@@ -3181,6 +3414,23 @@ def _volume(repo: str, week: str, rows: list[VolumeRow]) -> dict | None:
             "test_lines_change": this.test_lines - prior.test_lines if prior else None}
 
 
+LARGEST_UNCOVERED = 5
+
+
+def _coverage(repo: str, week: str, rows: list[CoverageRow]) -> dict | None:
+    """What the repo's tests ran in exactly this week, or None: an earlier week's measurement is never shown as this one's."""
+    mine = [r for r in rows if r.repo == repo and r.week == week]
+    if not mine:
+        return None
+    one = mine[0]
+    uncovered = sorted((r for r in mine if r.lines > r.covered), key=lambda r: (r.covered - r.lines, r.path))
+    return {"week": week, "sha": one.sha, "evidence": one.evidence, "python": one.python, "system": one.system, "tool": one.tool,
+            "files": len(mine), "lines": sum(r.lines for r in mine), "covered": sum(r.covered for r in mine),
+            "attributed": sum(r.attributed for r in mine),
+            "largest_uncovered": [{"path": r.path, "lines": r.lines, "uncovered": r.lines - r.covered}
+                                  for r in uncovered[:LARGEST_UNCOVERED]]}
+
+
 PULL_PARTS = ("open_ms", "ci_ms", "rework_ms", "wait_ms")
 
 
@@ -3210,7 +3460,8 @@ def summarize(runs: list[RunRow], failures: list[FailureRow], weekly: list[Weekl
               kinds: Iterable[KindRow] = (), jobs: list[JobRow] | None = None,
               steps: list[StepRow] | None = None, skill_uses: list[SkillUseRow] | None = None,
               private: set[str] | None = None, public_only: bool = False, volume: list[VolumeRow] | None = None,
-              pulls: list[PullRow] | None = None, skill_tokens: bool = False) -> dict:
+              pulls: list[PullRow] | None = None, skill_tokens: bool = False,
+              coverage: list[CoverageRow] | None = None) -> dict:
     """The week's numbers as plain data: integers, strings, lists and dicts, nothing else. `jobs` and `steps` are
     given (possibly empty) only for adopted job books; each listed repo then gets a `lifecycle` and `recorded`, and a
     repo with runs in the job books and no `runs.csv` row that week is listed too, as an unrecorded one. `skill_uses` is
@@ -3218,7 +3469,8 @@ def summarize(runs: list[RunRow], failures: list[FailureRow], weekly: list[Weekl
     only when books/repos.csv exists; each listed repo then has a `visibility`. `public_only` marks a summary whose rows
     the caller already limited to public repos. `volume` is given (possibly empty) only when books/volume.csv exists;
     each listed repo, recorded or not, then has a `volume` (None when the week has no row). `pulls` likewise for
-    books/pulls.csv: each listed repo then has `pulls` (None when no pull request merged that week)."""
+    books/pulls.csv: each listed repo then has `pulls` (None when no pull request merged that week). `coverage` likewise
+    for books/coverage.csv: each listed repo then has `coverage` (None when the week has no row)."""
     recorded = sorted({r.repo for r in runs if week_of(r.started) == week})
     kinds = list(kinds)
     rules = {repo: {k.prefix: k.kind for k in kinds if k.repo == repo} for repo in recorded}
@@ -3234,6 +3486,11 @@ def summarize(runs: list[RunRow], failures: list[FailureRow], weekly: list[Weekl
     if pulls is not None:
         for repo, entry in repos.items():
             entry["pulls"] = _pulls(repo, week, pulls)
+    if coverage is not None:
+        for repo, entry in repos.items():
+            entry["coverage"] = _coverage(repo, week, coverage)
+            if public_only and entry["coverage"]:
+                del entry["coverage"]["evidence"]  # the link names the books repo
     if private is not None:
         for repo, entry in repos.items():
             entry["visibility"] = "private" if repo in private else "public"
@@ -3313,6 +3570,16 @@ def _render_pulls(p: dict | None) -> list[str]:
         spread(name, what) for name, what in zip(PULL_PARTS, ("open", "ci", "rework", "wait")))]
 
 
+def _render_coverage(c: dict | None) -> list[str]:
+    if c is None:
+        return ["  coverage: not measured"]
+    lines = [f"  coverage: {c['covered']} of {c['lines']} lines in {c['files']} files run ({c['attributed']} by a named test file)"]
+    if c["largest_uncovered"]:
+        lines.append("  most lines not run: " + "; ".join(
+            f"{printable(f['path'])} {f['uncovered']} of {f['lines']}" for f in c["largest_uncovered"]))
+    return lines
+
+
 def render_summary(s: dict) -> str:
     lines = ["public repos only"] if s.get("public_only") else []
     lines.append(f"quality summary for {s['week']} (from {s['generated_from']['runs']} runs, "
@@ -3326,6 +3593,8 @@ def render_summary(s: dict) -> str:
                 lines.extend(_render_volume(r["volume"], s["week"]))
             if "pulls" in r:
                 lines.extend(_render_pulls(r["pulls"]))
+            if "coverage" in r:
+                lines.extend(_render_coverage(r["coverage"]))
             continue
         change = r["suite_ms_change"]
         lines.append(f"{repo}: {r['runs']} runs ({r['red_runs']} red), {r['tests']} tests, suite median "
@@ -3352,6 +3621,8 @@ def render_summary(s: dict) -> str:
             lines.extend(_render_volume(r["volume"], s["week"]))
         if "pulls" in r:
             lines.extend(_render_pulls(r["pulls"]))
+        if "coverage" in r:
+            lines.extend(_render_coverage(r["coverage"]))
     if "skills" in s:
         lines.append(f"skills: {s['skills']['uses']} uses of {len(s['skills']['by_skill'])} skills")
     lines.append(f"threshold: suite median above {s['thresholds']['suite_median_ms']} ms")
@@ -3389,6 +3660,7 @@ def cmd_summary(args: argparse.Namespace) -> int:
     skills = _typed_rows(books, SKILLS, SkillUseRow) if books.tables[SKILLS].present else None
     skill_tokens = books.tables[SKILLS].present and not books.tables[SKILLS].legacy
     private = private_repos(books) if books.tables[REPOS].present else None
+    coverage = _typed_rows(books, COVERAGE, CoverageRow) if books.tables[COVERAGE].present else None
     volume = _typed_rows(books, VOLUME, VolumeRow) if books.tables[VOLUME].present else None
     pulls = _typed_rows(books, PULLS, PullRow) if books.tables[PULLS].present else None
     if args.public_only:  # drop the private repos' rows before any number is made, so none can leak; skill use is not per repo
@@ -3398,8 +3670,9 @@ def cmd_summary(args: argparse.Namespace) -> int:
         skills = None
         volume = public(volume) if volume is not None else None
         pulls = public(pulls) if pulls is not None else None
+        coverage = public(coverage) if coverage is not None else None
     result = summarize(runs, failures, weekly, week, kinds, job_rows, step_rows, skills, private, args.public_only, volume, pulls,
-                       skill_tokens)
+                       skill_tokens, coverage)
     print(json.dumps(result, indent=2, sort_keys=True) if args.json else render_summary(result))
     return 0
 
@@ -3652,6 +3925,8 @@ class FetchTally:
     volume_none: int = 0  # weeks without a push run, so without a row
     pulls_adopted: bool = False
     pulls: int = 0
+    coverage_asked: bool = False
+    coverage: int = 0
 
     def fail(self, where: str, why: str) -> None:
         self.failed += 1
@@ -3990,6 +4265,9 @@ def cmd_fetch(args: argparse.Namespace) -> int:
     if today is None or (args.since is not None and _day(args.since) is None):
         print("quality.py: --since and --today must be a date like 2026-11-15", file=sys.stderr)
         return 2
+    if args.coverage_repo is not None and not _GITHUB.fullmatch(args.coverage_repo):
+        print(f"quality.py: --coverage-repo must look like OWNER/NAME, got {_show(args.coverage_repo)}", file=sys.stderr)
+        return 2
     if _inside(args.out_dir, args.books_dir):
         print(f"quality.py: {args.out_dir} is inside the books folder; fetch never writes there", file=sys.stderr)
         return 2
@@ -4038,14 +4316,178 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         if pulls:
             fetch_pulls(gh, args.out_dir, repo, github, args.since or _latest_merged(books, repo) or (today - timedelta(days=LOOKBACK_DAYS)).isoformat(),
                         pulls_booked.get(repo, set()), tally)
+    if books.tables[COVERAGE].present:
+        if args.coverage_repo is None:
+            print(f"coverage: not fetched, no --coverage-repo OWNER/NAME was given ({COVERAGE} exists)")
+        else:
+            tally.coverage_asked = True
+            fetch_coverage(gh, args.out_dir, args.coverage_repo, {repo: github for repo, github, _ in watched}, set(watch_list(books)),
+                           args.since or coverage_since(books, today), today,
+                           {(r.cells["repo"], r.cells["evidence"]) for r in books.tables[COVERAGE].rows}, tally)
     t = tally
     print(f"fetched {t.runs} runs ({t.artifacts} artifacts); listed {t.listed}; skipped {t.forks} forks, "
           f"{t.pushes} pushes to a non-default branch, {t.booked} already booked, {t.empty} without test-results artifacts"
           + (f"; {t.jobs_runs} runs with jobs ({t.jobs} jobs)" if t.jobs_adopted else "")
           + (f"; volume counted for {t.volume_weeks} weeks ({t.volume_none} without a push run)" if t.volume_adopted else "")
           + (f"; {t.pulls} merged pull requests read" if t.pulls_adopted else "")
+          + (f"; {t.coverage} coverage records read" if t.coverage_asked else "")
           + f"; {t.failed} failed")
     return 1 if t.failed else 0
+
+
+# ---------------------------------------------------------------------------
+# fetch, coverage: one run of the books repo's own `coverage` workflow measures every watched repo
+# ---------------------------------------------------------------------------
+
+COVERAGE_WORKFLOW = "coverage"
+COVERAGE_EVENTS = ("schedule", "workflow_dispatch")
+COVERAGE_ARTIFACT_PREFIX = "coverage-"
+COVERAGE_MEMBER = "coverage.json"
+COVERAGE_DIR = "coverage"
+
+
+def coverage_since(books: Books, today: date) -> str:
+    """The usual LOOKBACK_DAYS, reaching back to the Monday of the latest booked week when that is earlier."""
+    start = today - timedelta(days=LOOKBACK_DAYS)
+    weeks = [r.cells["week"] for r in books.tables[COVERAGE].rows]
+    return (min(start, _week_days(max(weeks))[0]) if weeks else start).isoformat()
+
+
+def read_zip_member(raw: bytes, name: str, cap: int) -> bytes:
+    """One member of an artifact, in memory, under the caps and name rules of extract_archive."""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+    except (zipfile.BadZipFile, NotImplementedError):
+        raise Rejected("is not a zip archive this script reads") from None
+    with archive:
+        members = [i for i in archive.infolist() if not i.filename.endswith("/")]
+        if len(members) > MAX_ZIP_MEMBERS:
+            raise Rejected(f"has more than {MAX_ZIP_MEMBERS} files")
+        for info in members:
+            if not _safe_member(info.filename) or stat.S_ISLNK(info.external_attr >> 16):
+                raise Rejected(f"has an unsafe member name {_show(info.filename, 80)}")
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):  # zipfile does not bound what the others unpack per read
+                raise Rejected("has a member that is neither stored nor deflated")
+        wanted = [i for i in members if i.filename == name]
+        if len(wanted) != 1:
+            raise Rejected(f"does not hold exactly one {name}")
+        data = bytearray()
+        try:
+            with archive.open(wanted[0]) as member:
+                while chunk := member.read(1 << 16):
+                    data += chunk
+                    if len(data) > cap:
+                        raise Rejected(f"has a {name} larger than {_size(cap)}")
+        except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError):
+            raise Rejected(f"has a {name} that cannot be read") from None
+    return bytes(data)
+
+
+def _default_branch(gh: Gh, github: str) -> str:
+    info, why = _repo_info(gh, github)
+    branch = info.get("default_branch") if isinstance(info, dict) else None
+    if not isinstance(branch, str) or not branch:
+        raise GhError(why or f"gh api repos/{github} did not name a default branch")
+    return branch
+
+
+def _on_default_branch(gh: Gh, github: str, sha: str, branch: str) -> bool:
+    endpoint = f"repos/{github}/compare/{sha}...{urllib.parse.quote(branch)}?per_page=1"
+    try:
+        found = json.loads(gh.api(endpoint))
+    except ValueError:
+        raise GhError(f"gh api repos/{github}/compare did not answer with JSON") from None
+    base = found.get("merge_base_commit") if isinstance(found, dict) else None
+    return isinstance(base, dict) and base.get("sha") == sha and found.get("status") in ("identical", "ahead")
+
+
+def fetch_coverage(gh: Gh, out_dir: str, books_repo: str, watched: dict[str, str], known: set[str], since: str, today: date,
+                   booked: set[tuple[str, str]], tally: "FetchTally") -> None:
+    """Write OUT_DIR/<repo>/coverage/<run_id>-<attempt>.json for each artifact of each coverage run created since `since`
+    whose repo is in `watched` and whose record is not booked. What cannot be read or confirmed prints FAILED and is not written."""
+    print(f"coverage ({books_repo}): runs created since {since}")
+    try:
+        listing = list_runs(gh, books_repo, since, today)
+    except GhError as e:
+        tally.fail("coverage listing", str(e))
+        return
+    for problem in listing.problems:
+        tally.fail("coverage listing", problem)
+    runs = sorted((r for r in listing.runs.values() if r.get("name") == COVERAGE_WORKFLOW), key=lambda r: r["id"])
+    if not runs:
+        print(f"  coverage: no run of the {COVERAGE_WORKFLOW} workflow")
+        return
+    try:
+        default_branch = _default_branch(gh, books_repo)
+    except GhError as e:
+        tally.fail("coverage default branch", str(e))
+        return
+    branches: dict[str, str] = {}
+    for run in runs:
+        run_id, head = run["id"], run.get("head_repository")
+        if run.get("status") != "completed":
+            continue
+        if not isinstance(head, dict) or str(head.get("full_name") or "").lower() != books_repo.lower():
+            print(f"  skipped coverage {run_id}: fork; not downloaded")
+            continue
+        if run.get("event") not in COVERAGE_EVENTS or run.get("head_branch") != default_branch:
+            print(f"  skipped coverage {run_id}: {printable(str(run.get('event')))} of {printable(str(run.get('head_branch')))}, "
+                  f"not a scheduled or dispatched run of {printable(default_branch)}")
+            continue
+        started, attempt = run.get("run_started_at"), run.get("run_attempt")
+        if type(started) is not str or not _is_stamp(started) or type(attempt) is not int or attempt < 1:
+            tally.fail(f"coverage {run_id}", "the API gave no usable run_started_at and run_attempt")
+            continue
+        evidence = f"https://github.com/{books_repo}/actions/runs/{run_id}/attempts/{attempt}"
+        try:
+            listed = [a for page in gh.pages(f"repos/{books_repo}/actions/runs/{run_id}/artifacts?per_page=100")
+                      for a in page.get("artifacts", []) if isinstance(a, dict) and type(a.get("id")) is int]
+        except GhError as e:
+            tally.fail(f"coverage {run_id}", str(e))
+            continue
+        wanted: dict[str, dict] = {}
+        for artifact in sorted(listed, key=lambda a: a["id"]):
+            name = str(artifact.get("name"))
+            if not name.startswith(COVERAGE_ARTIFACT_PREFIX):
+                continue
+            repo = name[len(COVERAGE_ARTIFACT_PREFIX):]
+            if repo in watched:
+                wanted[repo] = artifact
+            elif repo not in known:
+                print(f"  skipped coverage {run_id}: artifact {_show(name, 80)} names no watched repo")
+        for repo, artifact in sorted(wanted.items()):
+            if (repo, evidence) in booked:
+                print(f"  skipped coverage {run_id} {repo}: already booked")
+                continue
+            made = artifact.get("created_at")
+            if type(made) is not str or not _is_stamp(made) or made < started:  # a re-run keeps the earlier attempts' artifacts
+                print(f"  skipped coverage {run_id} {repo}: not made by attempt {attempt}; start a new run to measure it")
+                continue
+            github, where = watched[repo], f"coverage {run_id} {repo}"
+            try:
+                if artifact.get("expired") is True:
+                    raise Rejected("artifact expired")
+                if type(artifact.get("size_in_bytes")) is int and artifact["size_in_bytes"] > MAX_ZIP_BYTES:
+                    raise Rejected(f"artifact is larger than {_size(MAX_ZIP_BYTES)}")
+                raw = gh.api(f"repos/{books_repo}/actions/artifacts/{artifact['id']}/zip")
+                if len(raw) > MAX_ZIP_BYTES:
+                    raise Rejected(f"artifact is larger than {_size(MAX_ZIP_BYTES)}")
+                record = _load_json(read_zip_member(raw, COVERAGE_MEMBER, MAX_COVERAGE_BYTES), COVERAGE_MEMBER)
+                sha = record.get("sha") if isinstance(record, dict) else None
+                if type(sha) is not str or not _SHA.fullmatch(sha):
+                    raise Rejected(f"{COVERAGE_MEMBER} names no commit")
+                if repo not in branches:
+                    branches[repo] = _default_branch(gh, github)
+                if not _on_default_branch(gh, github, sha, branches[repo]):
+                    raise Rejected(f"GitHub does not put {sha[:12]} on {printable(branches[repo])} of {printable(github)}")
+                _write_json(os.path.join(out_dir, repo, COVERAGE_DIR, f"{run_id}-{attempt}.json"),
+                            {"v": RECORD_VERSION, "repo": repo, "github": github, "week": week_of(started), "started": started,
+                             "evidence": evidence, "record": record})
+            except (Rejected, GhError, OSError) as e:
+                tally.fail(where, str(e) if not isinstance(e, OSError) else str(e.strerror))
+                continue
+            tally.coverage += 1
+            print(f"  coverage {run_id} {repo}: {sha[:12]} read")
 
 
 # ---------------------------------------------------------------------------
@@ -4935,6 +5377,120 @@ def _volume_scan_json(scan: VolumeScan) -> dict:
         out["reason"] = scan.reason
     if scan.row is not None:
         out.update(week=scan.row.week, sha=scan.row.sha)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# ingest, coverage: coverage/<run_id>-<attempt>.json into books/coverage.csv
+# ---------------------------------------------------------------------------
+
+COVERAGE_FILE_KINDS = {"v": int, "repo": str, "github": str, "week": str, "started": str, "evidence": str, "record": dict}
+MAX_COVERAGE_FETCHED_BYTES = 2 * MAX_COVERAGE_BYTES
+_ACTIONS_RUN = re.compile(r"https://github\.com/[^/\s]+/[^/\s]+/actions/runs/([1-9][0-9]*)/attempts/([1-9][0-9]*)")
+
+
+@dataclass
+class CoverageScan:
+    path: str
+    status: str
+    rows: list[CoverageRow] = field(default_factory=list)
+    order: tuple[str, int] = ("", 0)
+    repo: str = ""
+    week: str = ""
+    evidence: str = ""
+    reason: str = ""
+
+
+def read_coverage_file(path: str, folder_repo: str, stem: str, watched: dict[str, tuple[str, str]]) -> CoverageScan:
+    obj = _check_fields(_load_json(_read_file(path, MAX_COVERAGE_FETCHED_BYTES), "coverage.json"), COVERAGE_FILE_KINDS, "coverage.json")
+    if obj["v"] != RECORD_VERSION:
+        raise Rejected(f"coverage.json v must be {RECORD_VERSION}, got {_show(obj['v'])}")
+    if obj["repo"] != folder_repo:
+        raise Rejected(f"repo {printable(obj['repo'])} is not in folder {printable(folder_repo)}")
+    if folder_repo not in watched:
+        raise Rejected(f"repo {printable(folder_repo)} is not on the watch list")
+    github = watched[folder_repo][0]
+    if obj["github"].lower() != github.lower():
+        raise Rejected(f"github {printable(obj['github'])} is not {printable(github)}, the watch list's")
+    if not _is_stamp(obj["started"]):
+        raise Rejected(f"started must be a UTC stamp, got {_show(obj['started'])}")
+    if obj["week"] != week_of(obj["started"]):
+        raise Rejected(f"week {_show(obj['week'])} is not the week of started")
+    run = _ACTIONS_RUN.fullmatch(obj["evidence"])
+    if not run or f"{run[1]}-{run[2]}" != stem:
+        raise Rejected(f"evidence {_show(obj['evidence'])} is not the run and attempt the file is named for")
+    rows = check_coverage_record(obj["record"], obj["week"], folder_repo, obj["evidence"])
+    record = obj["record"]
+    red = record["failed"] or record["unfinished"]
+    return CoverageScan("", "not measured" if red else "booked", rows, (obj["started"], int(run[1])), folder_repo, obj["week"], obj["evidence"],
+                        f"{record['failed']} of {record['test_files']} test files failed, {record['unfinished']} did not finish" if red else "")
+
+
+def scan_coverage_files(root: str, watched: dict[str, tuple[str, str]], books: Books) -> list[CoverageScan]:
+    """One CoverageScan per <repo>/coverage/*.json under root, in path order. A linked folder is not entered."""
+    try:
+        names = sorted(os.listdir(root))
+    except OSError as e:
+        return [CoverageScan(".", "rejected", reason=f"cannot list the fetch folder ({e.strerror})")]
+    scans = []
+    for name in names:
+        folder = os.path.join(root, name, COVERAGE_DIR)
+        if os.path.islink(os.path.join(root, name)) or os.path.islink(folder) or not os.path.isdir(folder):
+            continue
+        try:
+            files = sorted(os.listdir(folder))
+        except OSError as e:
+            scans.append(CoverageScan(f"{name}/{COVERAGE_DIR}", "rejected", reason=f"cannot list the folder ({e.strerror})"))
+            continue
+        for file in files:
+            if not file.endswith(".json"):
+                continue
+            rel = f"{name}/{COVERAGE_DIR}/{file}"
+            try:
+                scan = read_coverage_file(os.path.join(folder, file), name, file[:-len(".json")], watched)
+            except Rejected as e:
+                scans.append(CoverageScan(rel, "rejected", reason=str(e)))
+                continue
+            scan.path = rel
+            scans.append(scan)
+    booked = {(r.week, r.repo): r.evidence for r in _typed_rows(books, COVERAGE, CoverageRow)}
+    owners = dict(booked)
+    for scan in sorted((s for s in scans if s.status == "booked"), key=lambda s: (s.order, s.path)):
+        owner = owners.setdefault((scan.week, scan.repo), scan.evidence)
+        if owner != scan.evidence:
+            scan.status, scan.reason = "unchanged", f"the week is owned by {owner}"
+        elif (scan.week, scan.repo) in booked:
+            scan.status, scan.reason = "unchanged", "already booked"
+    return scans
+
+
+def plan_coverage(books: Books, scans: list[CoverageScan]) -> dict[str, bytes | None]:
+    rows = [row for s in sorted(scans, key=lambda s: (s.order, s.path)) if s.status == "booked" for row in s.rows]
+    if not rows:
+        return {}
+    return {COVERAGE: _appended(books.tables[COVERAGE].data, "".join(_csv_line(r) for r in rows))}
+
+
+def _print_coverage(scans: list[CoverageScan], dry_run: bool) -> None:
+    for s in scans:
+        name = _show(s.path, 200) if not s.path.isprintable() else s.path
+        if s.status == "rejected":
+            print(f"rejected: {name}: {s.reason}")
+        elif s.status == "not measured":
+            print(f"not measured: coverage {s.repo} {s.week}: {s.reason}")
+        elif s.status == "unchanged":
+            print(f"coverage {s.repo} {s.week}: unchanged, {s.reason}")
+        else:
+            print(f"{'would book' if dry_run else 'booked'} coverage {s.repo} {s.week}: {sum(r.covered for r in s.rows)} of "
+                  f"{sum(r.lines for r in s.rows)} lines in {len(s.rows)} files, {sum(r.attributed for r in s.rows)} attributed")
+
+
+def _coverage_scan_json(scan: CoverageScan) -> dict:
+    out = {"path": scan.path, "status": scan.status}
+    if scan.reason:
+        out["reason"] = scan.reason
+    if scan.status != "rejected":
+        out.update(week=scan.week, evidence=scan.evidence)
     return out
 
 
@@ -6423,6 +6979,7 @@ MIN_LEAK_COMMIT = 8  # a shorter prefix names too many commits
 MIN_LEAK_TEST_ID = 12
 MIN_LEAK_NAME = 16  # a job or step name: `lint` and `Run tests` are in every repo
 MIN_LEAK_REPO_NAME = 4  # a private repo's own name, matched as a whole word
+MIN_LEAK_PATH = 12
 MAX_GRAM = 20
 _LINK_SLUG = re.compile(r"https://[^/\s]+/([^/\s]+/[^/\s]+)/(?:actions/runs/|commit/[0-9a-f]{40}#local-ci-|pull/[0-9])")
 _OWNER, _NAME = r"([A-Za-z0-9][A-Za-z0-9-]{0,38})", r"([A-Za-z0-9_][A-Za-z0-9._-]{0,99})"
@@ -6467,11 +7024,11 @@ class Needles:
 class LeakStrings:
     """What the books hold about private repos, by the kind of match it makes."""
     private: int
-    needles: Needles  # run links (kind link), test ids (test), job names (job) and step names (step)
+    needles: Needles  # run links (kind link), test ids (test), job names (job), step names (step) and source paths (path)
     slugs: frozenset[str]  # OWNER/NAME, lower case
     commits: list[str]  # sorted full shas
     names: re.Pattern | None  # the private repos' own names as whole words, any case
-    counts: dict[str, int]  # the strings checked, by links, commits, tests, jobs, steps, names
+    counts: dict[str, int]  # the strings checked, by links, commits, tests, jobs, steps, names and, with the coverage book, paths
 
 
 def leak_strings(books: Books, public_names: Iterable[str] = ()) -> LeakStrings:
@@ -6483,6 +7040,7 @@ def leak_strings(books: Books, public_names: Iterable[str] = ()) -> LeakStrings:
     tests: set[str] = set()
     jobs: dict[str, set[str]] = {"private": set(), "public": set()}
     steps: dict[str, set[str]] = {"private": set(), "public": set()}
+    paths: dict[str, set[str]] = {"private": set(), "public": set()}
     for rel, table in books.tables.items():
         if "repo" not in TABLE_SCHEMAS[rel]:
             continue
@@ -6493,10 +7051,12 @@ def leak_strings(books: Books, public_names: Iterable[str] = ()) -> LeakStrings:
                 jobs[side].add(c["job"])
             if "step" in c:
                 steps[side].add(c["step"])
+            if "path" in c:
+                paths[side].add(c["path"])
             if side == "public":
                 continue
             own_slugs = repo_slugs.setdefault(c["repo"].lower(), set())
-            if "evidence" in c:
+            if "evidence" in c and rel != COVERAGE:
                 evidence.add(c["evidence"])
                 found = _LINK_SLUG.match(c["evidence"])
                 if found and _GITHUB.fullmatch(found[1]):
@@ -6515,12 +7075,17 @@ def leak_strings(books: Books, public_names: Iterable[str] = ()) -> LeakStrings:
     shared = jobs["public"] | steps["public"]
     own = lambda names: {n for n in names if len(n) >= MIN_LEAK_NAME and n != UNPRINTABLE and n not in shared}
     job_names, step_names = own(jobs["private"]), own(steps["private"])
-    needles = Needles([(n, "link") for n in evidence] + [(n, "test") for n in tests] + [(n, "job") for n in job_names] + [(n, "step") for n in step_names])
+    public_ends = {"/".join(parts[i:]) for parts in (p.split("/") for p in paths["public"]) for i in range(len(parts))}
+    own_paths = {p for p in paths["private"] - public_ends if len(p) >= MIN_LEAK_PATH}
+    needles = Needles([(n, "link") for n in evidence] + [(n, "test") for n in tests] + [(n, "job") for n in job_names] + [(n, "step") for n in step_names]
+                      + [(n, "path") for n in own_paths])
     names = {n for n in names | {s.split("/", 1)[1] for s in slugs} if len(n) >= MIN_LEAK_REPO_NAME}
     # a whole word: `verify-NAME`, `NAME-extra`, `NAME.py` and a path part are other things; a sentence's full stop is fine
     word = re.compile(r"(?<![A-Za-z0-9_./-])(?:" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")(?![A-Za-z0-9_/-])(?!\.[A-Za-z0-9])", re.I) if names else None
     counts = {"links": len(evidence) + len(slugs), "commits": len(shas), "tests": len(tests), "jobs": len(job_names), "steps": len(step_names),
               "names": len(names)}
+    if books.tables[COVERAGE].present:
+        counts["paths"] = len(own_paths)
     return LeakStrings(len(private), needles, frozenset(slugs), sorted(shas), word, counts)
 
 
@@ -6620,7 +7185,8 @@ def cmd_leak_check(args: argparse.Namespace) -> int:
             print(f"{p}: unreadable: {w}")
         print(f"leak-check: {len(ordered)} matches in {len(paths)} files; checked against {leaks.private} private repos "
               f"({counts['links']} links, {counts['commits']} commits, {counts['tests']} tests, {counts['jobs']} job names, "
-              f"{counts['steps']} step names, {counts['names']} repo names)")
+              f"{counts['steps']} step names, {counts['names']} repo names"
+              + (f", {counts['paths']} paths" if "paths" in counts else "") + ")")
     return 1 if ordered or unreadable else 0
 
 
@@ -7178,14 +7744,15 @@ Per-test times under parallel workers (pytest-xdist, `-n`) include contention fo
 | `books/repos.csv` | change in a watched repo's visibility | optional until created with its header, then append-only. Columns `seen,repo,github,visibility`; `seen` is when `fetch` asked GitHub; `visibility` is `public`, `private`, `internal` or `unknown`; sorted by `(seen, repo)`, unique on `(repo, seen)`. A row is added only when the visibility differs from that repo's latest row, or the repo has none. See `quality.py help visibility` |
 | `books/skill-uses.csv` | skill invocation | optional until created with its header, then append-only. Columns `week,skill,source,version,tool,how,calls,searches,errors,verdict,use,input_tokens,output_tokens,cache_write_tokens`; unique on `use`. A file with the earlier header, without the three token columns, is still valid until `migrate-skills` moves it on. Written only by `book-skills` and `migrate-skills`: see `quality.py help book-skills` |
 | `books/volume.csv` | repo and complete ISO week | optional until created with its header, then append-only. Columns `week,repo,sha,rule,test_files,test_lines,source_files,source_lines,evidence`; `sha` is the commit counted and `evidence` the push run that names it; `rule` is how paths were classified (`v1`); unique on `(week, repo)`, not sorted. See `quality.py help volume` |
+| `books/coverage.csv` | ISO week, repo and source file | optional until created with its header, then append-only. Columns `week,repo,sha,path,lines,covered,attributed,python,system,tool,evidence`; unique on `(week, repo, path)`, not sorted. See `quality.py help coverage` |
 | `books/pulls.csv` | merged pull request | optional until created with its header, then append-only. Columns `merged,repo,number,opened,ready,head_ci_done,ci_ms,wait_ms,shas,checks,force_pushes,evidence`; `evidence` is `https://github.com/OWNER/NAME/pull/NUMBER` of that repo, a link no other book accepts; unique on `(repo, number)`, not sorted. See `quality.py help pulls` |
 
 `evidence` is the link to the CI run, always `https://github.com/OWNER/NAME/actions/runs/RUN/attempts/N` when ingest wrote it. A run is keyed by `(evidence, python)`. A test that has both an `error` and a `fail` line in one run is booked as `error`: the worst outcome wins, whatever order the lines come in.''',
     "fetch": r'''CI runs pull-request code, so anyone who can make a workflow run can write any recorder file, and `runs.csv` and `failures.csv` cannot be edited afterwards. **Who a run is comes from GitHub's API, never from the file.** Two commands do it in two steps:
 
 ```sh
-uv run --python 3.12 <skill dir>/scripts/quality.py fetch BOOKS_DIR OUT_DIR [--since YYYY-MM-DD] [--repo SLUG]
-uv run --python 3.12 <skill dir>/scripts/quality.py ingest BOOKS_DIR OUT_DIR [--dry-run] [--json] [--only jobs|visibility]
+uv run --python 3.12 <skill dir>/scripts/quality.py fetch BOOKS_DIR OUT_DIR [--since YYYY-MM-DD] [--repo SLUG] [--coverage-repo OWNER/NAME]
+uv run --python 3.12 <skill dir>/scripts/quality.py ingest BOOKS_DIR OUT_DIR [--dry-run] [--json] [--only jobs|visibility|coverage]
 ```
 
 **`fetch`** needs the `gh` CLI, signed in (on PATH, or its path in `QUALITY_GH`). For each repo in `books/watched.csv` it lists the completed runs of the watched workflow created on or after `--since` (default: 3 days before that repo's latest `started` in `runs.csv`, else 7 days before today UTC; a run listed again that is already booked is skipped, so the overlap is harmless). It writes `OUT_DIR/<repo>/<run_id>/manifest.json`, which holds only what the API reported (`v, repo, github, run_id, run_attempt, workflow, event, head_sha, head_branch, default_branch, started, updated, conclusion, fork`), and downloads the run's artifacts whose names start with `test-results-` into `OUT_DIR/<repo>/<run_id>/artifacts/<name>/`. It never writes under `BOOKS_DIR`. A run is not downloaded when:
@@ -7242,6 +7809,15 @@ Once adopted, `ingest` also books each run folder's `jobs.json` (which `fetch` w
 - **Rule `v1`** classifies a file by its path alone. It counts code files by suffix (`.py`, `.sh`, `.js`, `.ts`, `.tsx`, `.go`, `.rs`, `.rb`, `.java` and other common languages; not Markdown, JSON, YAML or SQL). It skips any file under `node_modules`, `vendor`, `third_party`, `dist`, `build` or `.git`. A file is a test when a folder in its path is `test`, `tests`, `__tests__`, `spec` or `e2e`, or its name is `test_*.py`, `*_test.py`, `*_test.go`, `conftest.py`, `*.test.*`, `*.spec.*` or `*_spec.rb`. Every other counted file is source. Lines are newlines, plus one for a last line without a newline. Helpers and fixtures under `tests/` count as test code. A change to the rule is a new `rule` value, and `summary` never compares rows of two rules.
 - **`ingest`**, once the file exists and without `--only`, reads each `OUT_DIR/<repo>/volume/<week>.json` as strictly as a manifest: exact keys and types, `v` 1, the folder's repo on the watch list with the same `github`, the file's name as its `week`, a week before the current UTC week, a run link of that repo (an Actions run or a local run) as `evidence`, and the row rules. A week not yet booked for the repo is appended (`booked volume REPO WEEK: test N lines, source M lines`). The same week with the same row prints `already booked`. With a different commit or count it is rejected (exit 1): a row is never changed. The totals line gains `booked volume of N weeks; M already booked, rejected R`, and `--json` gains a `volume` list and `volume_booked`, `volume_unchanged` and `volume_rejected` in `totals`.
 - **`check`**, when the file exists, holds its header, a real ISO `week`, `repo`, 40-hex `sha`, a known `rule`, non-negative integer counts, a run link as `evidence`, and uniqueness on `(week, repo)`. With `--base REF` it may only grow.''',
+    "coverage": r'''`books/coverage.csv` is **optional until created with its header** (`week,repo,sha,path,lines,covered,attributed,python,system,tool,evidence`). Without it, `check`, `fetch`, `ingest` and `summary` print, return and write what they always did, and a `coverage/` folder in the fetch folder is ignored. It answers which code no test runs. It is a measurement only, never a target.
+
+One row per source file with at least one statement: `path` is relative to the watched repo (POSIX, printable, no empty, `.` or `..` part, at most 300 characters), `attributed <= covered <= lines` and `lines >= 1`. `week` is the ISO week (UTC) the coverage run started. All rows of one `(week, repo)` agree on `sha`, `python`, `system`, `tool` and `evidence`. Rows are unique on `(week, repo, path)` and only appended.
+
+- **`record-coverage REPORT --outcomes FILE --repo SLUG --sha SHA --out FILE`** reads coverage.py's `coverage json --show-contexts` report (format 3, statement coverage) and an outcomes file: each test file's context name to its exit code, or `null` when it did not finish. `covered` is the executed lines, `attributed` those with a non-empty context. It exits 1 and writes nothing on another format, a report without contexts or with branch coverage, counts that do not add up, a bad path, no files, an empty outcomes file, a context the outcomes file does not name, or a report that covers no line or ties none to a test file. It names the test files that ran no measured line. The record also holds the number of test files, failed and unfinished. `python` and `system` are those of the machine running `record-coverage`, so run it where the tests ran.
+- **`fetch --coverage-repo OWNER/NAME`**, once the file exists, lists that repo's completed runs of the workflow named `coverage` (scheduled or dispatched, from its default branch, not a fork) and reads the artifact `coverage-SLUG` of each watched repo, which holds `coverage.json`. An artifact made before the run's latest attempt started is skipped, because GitHub keeps the earlier attempts' artifacts: start a new run instead of re-running part of one. It asks GitHub to compare the record's commit with the watched repo's default branch, and writes `OUT_DIR/<repo>/coverage/<run_id>-<attempt>.json` only when the commit is on it. With no `--since` it looks seven days back, or to the Monday of the latest booked week when that is earlier. Without the flag it prints one `coverage: not fetched` line.
+- **`ingest`** (also `--only coverage`, which reads no test artifacts) books the earliest green complete run of a week. Another run of that week, or the same run again, is `unchanged`. A run with a failed or unfinished test file is `not measured`: it books nothing, leaves the week open and does not change the exit code. A malformed file is rejected (exit 1).
+- **`summary`** gives each listed repo `coverage`: `null` unless it has rows for exactly the week, else `week, sha, evidence, python, system, tool, files, lines, covered, attributed` and `largest_uncovered` (up to five `path, lines, uncovered`). A repo is never listed only because it has coverage rows. `--public-only` leaves out `evidence`, which names the measuring repo.
+- **`leak-check`** takes a private repo's coverage commits and paths, a path of at least 12 characters that no public repo has. A coverage row's link is the measuring repo's run, so it names no repo.''',
     "pulls": r'''`books/pulls.csv` is **optional until created with its header** (`merged,repo,number,opened,ready,head_ci_done,ci_ms,wait_ms,shas,checks,force_pushes,evidence`). Without it, `check`, `fetch`, `ingest` and `summary` print, return and write what they always did, and a `pulls/` folder in the fetch folder is ignored. It answers one question from the CI speed plan (R44): does CI or a person hold a pull request up? It is a measurement only. One row per merged pull request, in the repo it was merged into.
 
 - **The three parts.** A pull request's open time is `merged` minus `opened`. `ready` is `opened`, or the latest `ready_for_review` event at or before the merge when that is later, so time spent as a draft is not CI and not waiting. Within `[ready, merged]`:
@@ -7266,8 +7842,9 @@ uv run --python 3.12 <skill dir>/scripts/quality.py summary BOOKS_DIR [--week 20
 - `repos.<repo>.visibility`, only when `books/repos.csv` exists: `public` or `private` for every listed repo, by the one rule that decides who is private (so a repo with no row is `private`). Without the file the key is absent.
 - `repos.<repo>.volume`, only when `books/volume.csv` exists, for every listed repo, recorded or not: the repo's latest row at or before the week (`week`, the week that row is for, then `sha`, `rule`, `evidence`, `test_files`, `test_lines`, `source_files`, `source_lines`), plus `prior_week`, the repo's latest week before that row with a row of the same rule, and `test_lines_change` and `source_lines_change` since it. The last three are `null` when there is no earlier row. `fetch` counts a week only once it has ended, so a summary of the week still running gives the week before: read `week` and say which week the numbers are for. It is `null` when the repo has no row at or before the week. No ratio is given: every number is an integer, so the brief divides. The text output adds `  volume: test N lines in F files, source M lines in G files; since WEEK: test +X, source +Y`, starting `  volume, latest row WEEK:` when the row is for an earlier week.
 - `repos.<repo>.pulls`, only when `books/pulls.csv` exists, for every listed repo, recorded or not: `null` when no pull request of the repo was merged in the week (the ISO week of `merged`), else `count`, `no_checks` (rows with `checks` 0) and `open_ms`, `ci_ms`, `rework_ms` and `wait_ms`, each `{"p50", "p95"}`: the median (the lower middle value for an even count) and the nearest-rank p95, the same helpers as the lifecycle's, so each is a value one pull request had. There is no summed share: a few pull requests left open overnight would set it, and the parts of the p50 pull request need not add up to its open time. `open_ms` is `merged - opened`, and `rework_ms` is that minus `ci_ms` and `wait_ms` of the same pull request. The text output adds `  pulls: N merged (K without checks); open p50 X ms (p95 Y); ci ...; rework ...; wait ...`, or `  pulls: none merged this week`.
+- `repos.<repo>.coverage`, only when `books/coverage.csv` exists, for every listed repo: `null` when the repo has no row for exactly the week. See `quality.py help coverage`.
 
-**A repo in `repos` has one of two shapes.** A *recorded* repo has at least one `runs.csv` row in the week. It is the object described above, plus `recorded: true` when the job books are adopted. An *unrecorded* repo is listed only when the job books are adopted, it has no `runs.csv` row in the week and at least one of its runs (by the week rule below) belongs to the week. No test record of it started in the week, usually because its CI has no test recorder. Its `lifecycle.with_suite` is then all zeros. The one exception is a run that straddles the week boundary: its jobs began in this week and its test record started in the next, so the repo is unrecorded here and that run's suite time still counts in `with_suite`. It is exactly `{"lifecycle": {...}, "recorded": false}` (plus `visibility` when known, `volume` when `books/volume.csv` exists and `pulls` when `books/pulls.csv` exists) and has none of `runs`, `suite_ms`, `tests`, `flaky` and the other test keys: an empty value is never booked as a 0. Its `lifecycle` is never `null`. The weekly brief says of such a repo that its tests are not recorded, and quotes only the `lifecycle` numbers. Without the job books only recorded repos exist and the output has no `recorded` key. The top-level `slowest_tests` and `thresholds` are about recorded repos only.
+**A repo in `repos` has one of two shapes.** A *recorded* repo has at least one `runs.csv` row in the week. It is the object described above, plus `recorded: true` when the job books are adopted. An *unrecorded* repo is listed only when the job books are adopted, it has no `runs.csv` row in the week and at least one of its runs (by the week rule below) belongs to the week. No test record of it started in the week, usually because its CI has no test recorder. Its `lifecycle.with_suite` is then all zeros. The one exception is a run that straddles the week boundary: its jobs began in this week and its test record started in the next, so the repo is unrecorded here and that run's suite time still counts in `with_suite`. It is exactly `{"lifecycle": {...}, "recorded": false}` (plus `visibility` when known, `volume` when `books/volume.csv` exists, `pulls` when `books/pulls.csv` exists and `coverage` when `books/coverage.csv` exists) and has none of `runs`, `suite_ms`, `tests`, `flaky` and the other test keys: an empty value is never booked as a 0. Its `lifecycle` is never `null`. The weekly brief says of such a repo that its tests are not recorded, and quotes only the `lifecycle` numbers. Without the job books only recorded repos exist and the output has no `recorded` key. The top-level `slowest_tests` and `thresholds` are about recorded repos only.
 
 **`--public-only`** is the form to use for anything shared outside the books: a brief for a public repo, a pull request body, a post. It needs `books/repos.csv` and exits 2 without it, because without visibility no repo can be called public. It leaves every private repo out completely: its entry in `repos`, its rows in `generated_from` and `slowest_tests`, and every name, number and string from its rows. It also leaves out `skills`, because skill use is not per repo and is not public. The object gains `public_only: true`, and the text output starts with the line `public repos only`. `--week` still defaults to the latest week in all of `runs.csv`, so a week does not change because a private repo was dropped. Run `leak-check` on the text anyway: a pass of either is not proof.
 
@@ -7342,7 +7919,7 @@ It matches, case-sensitive unless said:
 
 It does not match numbers (times have one second resolution and would match everywhere), anything the books do not hold (workflow text, `audit-ci` output, file paths in a repo), or the test ids of a repo whose tests are not recorded. **A pass is not proof.** It says only that none of these strings was found. Read the text too.
 
-Output is one line per match, `PATH:LINE: KIND: TEXT`, sorted, each once (`-` names stdin), then a line that is always printed so a pass is never empty: `leak-check: N matches in F files; checked against P private repos (L links, C commits, T tests, J job names, S step names, R repo names)`. A link inside a longer matched link is not listed twice. With `--json` it is one object, keys sorted: `v`, `matches` (`path`, `line`, `kind`, `text`), `files`, `private_repos` and `strings` (`links`, `commits`, `tests`, `jobs`, `steps`, `names`: how many strings were checked). Neither lists a private repo's name or any string that was not found in a file. The files and the books are untrusted text: everything printed has its control characters escaped and is cut to 1000 characters.
+Output is one line per match, `PATH:LINE: KIND: TEXT`, sorted, each once (`-` names stdin), then a line that is always printed so a pass is never empty: `leak-check: N matches in F files; checked against P private repos (L links, C commits, T tests, J job names, S step names, R repo names)`, with `, N paths` after the repo names once `books/coverage.csv` exists (a private repo's source paths, kind `path`: see `quality.py help coverage`). A link inside a longer matched link is not listed twice. With `--json` it is one object, keys sorted: `v`, `matches` (`path`, `line`, `kind`, `text`), `files`, `private_repos` and `strings` (`links`, `commits`, `tests`, `jobs`, `steps`, `names`, and `paths` with the coverage book: how many strings were checked). Neither lists a private repo's name or any string that was not found in a file. The files and the books are untrusted text: everything printed has its control characters escaped and is cut to 1000 characters.
 
 Exit 0: no match. Exit 1: a match, or a file that could not be read (`PATH: unreadable: why`, on stderr with `--json`). Exit 2: a usage error, books that fail `check`, or no `books/repos.csv`, because with no visibility booked nothing can be called public. A file is never opened through a symlink, and one over 1 MB, one that is not a regular file, or the 2001st file is refused.''',
     "audit-ci": r'''```sh
@@ -7403,7 +7980,7 @@ Exit 0 when every file was readable, whatever was found: this command reports an
 uv run --python 3.12 <skill dir>/scripts/quality.py check BOOKS_DIR [--base origin/main]
 ```
 
-`BOOKS_DIR` is the books repo root. Prints one `path:line: message` per problem, then `ok, N rows, 0 problems` or `N problems`. It checks each file's header, types, ranges, uniqueness and sort order (`tests-weekly.csv`), that `failed <= runs` and `max_ms <= total_ms`, that `week` is a real ISO week and `evidence` a run link, that every `started` and `week` is in 2020 to 2099, that `python` is 3.0 to 3.99 without leading zeros, that no cell is over 1000 characters, or breaks the text hygiene rule (`quality.py help ingest`), that `watched.csv` has a unique `repo`, a unique `(github, workflow)`, a `github` like `OWNER/NAME` and a workflow, that `kinds.csv`, when it exists, has the header `repo,prefix,kind`, a watched `repo`, a dotted `prefix`, a known `kind`, no repeated `(repo, prefix)` and rows sorted by `(repo, prefix)`, and across files: every `failures.csv` row belongs to a run in `runs.csv` (same `evidence` and `python`, and the same `started`, `repo` and `sha`), and each run has exactly `min(failed, 200)` `failures.csv` rows. A missing `failures.csv` is a problem: the books repo adds it in the same PR that moves its pin to this version. The job books are checked only when they exist: exactly one of `jobs.csv` and `steps.csv` is a problem on the missing one; with both, `check` holds them to their header, stamps, positive integer `job_id` and `number`, `conclusion` matching `[a-z_]{0,30}`, empty or non-negative `queue_ms`, `total_ms` and `ms`, the same text hygiene (`quality.py help ingest`), uniqueness, that every step has a job with the same `(evidence, job_id)` and `repo`, and that a job's `failed_step_number`, when set, is a step of that job whose conclusion is `failure`; `ok, N rows` counts their rows. `repos.csv`, `volume.csv` and `pulls.csv` are checked only when they exist, as `quality.py help visibility`, `volume` and `pulls` say. With `--base REF`, `runs.csv` and `failures.csv` (and `jobs.csv`, `steps.csv`, `repos.csv`, `skill-uses.csv`, `volume.csv` and `pulls.csv`, which are new when absent at REF and removed when present at REF and gone now) may only grow: no earlier line may change or go away; `BOOKS_DIR` must then be the top level of its git work tree. A file with CRLF line endings or a UTF-8 BOM is rejected by name. `exit_code` is an integer from 0 to 255; `runs.csv` has no `complete` column. Run it before committing to the books.
+`BOOKS_DIR` is the books repo root. Prints one `path:line: message` per problem, then `ok, N rows, 0 problems` or `N problems`. It checks each file's header, types, ranges, uniqueness and sort order (`tests-weekly.csv`), that `failed <= runs` and `max_ms <= total_ms`, that `week` is a real ISO week and `evidence` a run link, that every `started` and `week` is in 2020 to 2099, that `python` is 3.0 to 3.99 without leading zeros, that no cell is over 1000 characters, or breaks the text hygiene rule (`quality.py help ingest`), that `watched.csv` has a unique `repo`, a unique `(github, workflow)`, a `github` like `OWNER/NAME` and a workflow, that `kinds.csv`, when it exists, has the header `repo,prefix,kind`, a watched `repo`, a dotted `prefix`, a known `kind`, no repeated `(repo, prefix)` and rows sorted by `(repo, prefix)`, and across files: every `failures.csv` row belongs to a run in `runs.csv` (same `evidence` and `python`, and the same `started`, `repo` and `sha`), and each run has exactly `min(failed, 200)` `failures.csv` rows. A missing `failures.csv` is a problem: the books repo adds it in the same PR that moves its pin to this version. The job books are checked only when they exist: exactly one of `jobs.csv` and `steps.csv` is a problem on the missing one; with both, `check` holds them to their header, stamps, positive integer `job_id` and `number`, `conclusion` matching `[a-z_]{0,30}`, empty or non-negative `queue_ms`, `total_ms` and `ms`, the same text hygiene (`quality.py help ingest`), uniqueness, that every step has a job with the same `(evidence, job_id)` and `repo`, and that a job's `failed_step_number`, when set, is a step of that job whose conclusion is `failure`; `ok, N rows` counts their rows. `repos.csv`, `volume.csv`, `pulls.csv` and `coverage.csv` are checked only when they exist, as `quality.py help visibility`, `volume`, `pulls` and `coverage` say. With `--base REF`, `runs.csv` and `failures.csv` (and `jobs.csv`, `steps.csv`, `repos.csv`, `skill-uses.csv`, `volume.csv`, `pulls.csv` and `coverage.csv`, which are new when absent at REF and removed when present at REF and gone now) may only grow: no earlier line may change or go away; `BOOKS_DIR` must then be the top level of its git work tree. A file with CRLF line endings or a UTF-8 BOM is rejected by name. `exit_code` is an integer from 0 to 255; `runs.csv` has no `complete` column. Run it before committing to the books.
 
 `deps.yaml`, the dependency register at the books root, is checked when it exists; its entries are not counted in `N rows`, and `fetch`, `ingest` and `summary` never read it. It is `version: 1` and `deps:`, a list of maps (`deps: []` when empty), in the YAML that `audit-ci` reads: block style, one line per value. Each entry has exactly `repo`, `package`, `scope`, `why`, `replaces`, `added` and `review_by`, all non-empty text under the hygiene rule, so write `nothing` rather than `-` when it replaces nothing. A scoped npm name starts with `@` and must be quoted (`package: "@scope/name"`). `package` is a bare name, with no version, `@ref`, extra or address. `repo` matches `[a-z0-9][a-z0-9-]*`. `scope` is `runtime`, `dev` or `ci`, and `runtime` is refused for `agent-ledger`, which is standard library only. `added` and `review_by` are real `YYYY-MM-DD` dates with `review_by` after `added`; neither is compared with today, so a check never starts failing because time passed. One entry per repo and package, whatever the spelling: a name with `@` first is npm, another with `/` is an action (letter case is ignored in both), and the rest are compared as Python names (PEP 503). A problem is `deps.yaml:LINE: entry N (repo ..., package ...): why`; only a line the reader refused has its own line number.
 
@@ -7439,8 +8016,9 @@ COMMAND_TOPICS = {
     "record": ("record", "books"),
     "record-junit": ("record-junit", "books"),
     "check": ("check", "books"),
-    "fetch": ("fetch", "local-runs", "job-books", "visibility", "volume", "pulls"),
-    "ingest": ("ingest", "job-books", "visibility", "volume", "pulls"),
+    "record-coverage": ("coverage",),
+    "fetch": ("fetch", "local-runs", "job-books", "visibility", "volume", "pulls", "coverage"),
+    "ingest": ("ingest", "job-books", "visibility", "volume", "pulls", "coverage"),
     "summary": ("summary",),
     "book-skills": ("book-skills",),
     "migrate-skills": ("book-skills",),
@@ -7782,6 +8360,13 @@ def main(argv: list[str] | None = None) -> int:
     junit.add_argument("--sha", type=_sha_arg, metavar="SHA",
                        help="the commit the run tests, 40 lowercase hex (wins over GITHUB_SHA and git)")
     junit.set_defaults(func=cmd_record_junit)
+    coverage = sub.add_parser("record-coverage", help="turn coverage.py's JSON report (--show-contexts) into one record of lines run per file")
+    coverage.add_argument("report", metavar="REPORT")
+    coverage.add_argument("--outcomes", required=True, metavar="FILE", help="JSON: each test file's context name to its exit code, or null")
+    coverage.add_argument("--repo", required=True, metavar="SLUG")
+    coverage.add_argument("--sha", required=True, type=_sha_arg, metavar="SHA", help="the commit measured, 40 lowercase hex")
+    coverage.add_argument("--out", required=True, metavar="FILE")
+    coverage.set_defaults(func=cmd_record_coverage)
     check = sub.add_parser("check", help="validate the quality books")
     check.add_argument("books_dir", metavar="BOOKS_DIR")
     check.add_argument("--base", metavar="REF", help="fail if a runs.csv line at REF changed or was removed")
@@ -7792,6 +8377,7 @@ def main(argv: list[str] | None = None) -> int:
     fetch.add_argument("--since", metavar="YYYY-MM-DD", help="runs created on or after this day (default: 3 days before "
                        "the repo's latest started in runs.csv, else 7 days before today UTC)")
     fetch.add_argument("--repo", metavar="SLUG", help="only this watched repo")
+    fetch.add_argument("--coverage-repo", metavar="OWNER/NAME", help="the repo whose `coverage` workflow measures the watched repos")
     fetch.add_argument("--today", metavar="YYYY-MM-DD", help="the date to count the 7 days back from (for tests)")
     fetch.set_defaults(func=cmd_fetch)
     ingest = sub.add_parser("ingest", help="book the runs `fetch` downloaded into the quality books")
@@ -7799,8 +8385,9 @@ def main(argv: list[str] | None = None) -> int:
     ingest.add_argument("fetch_dir", metavar="FETCH_DIR")
     ingest.add_argument("--dry-run", action="store_true", help="say what would be booked; write nothing")
     ingest.add_argument("--json", action="store_true")
-    ingest.add_argument("--only", choices=["jobs", "visibility"], help="jobs: book only jobs.json files into books/jobs.csv and "
-                        "books/steps.csv; visibility: book only repo.json files into books/repos.csv. Either way no artifact is "
+    ingest.add_argument("--only", choices=["jobs", "visibility", "coverage"], help="jobs: book only jobs.json files into books/jobs.csv and "
+                        "books/steps.csv; visibility: book only repo.json files into books/repos.csv; coverage: book only coverage files into "
+                        "books/coverage.csv. In each case no artifact is "
                         "read and the three test books are left alone")
     ingest.set_defaults(func=cmd_ingest)
     summary = sub.add_parser("summary", help="the numbers for one week, from books that pass check")

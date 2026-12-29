@@ -10,7 +10,7 @@ short: "Test cost and catch rates: record test runs, find slow or flaky tests, w
 
 # Quality Director
 
-The Quality Director measures test economics across Beau's repos: how long each test takes, how often it fails, and what the suite costs per run. It writes numbers into the quality books (a private git repo with `books/runs.csv`, `books/failures.csv`, `books/tests-weekly.csv` the watch list `books/watched.csv`, and the optional `books/kinds.csv`, `books/repos.csv`, `books/volume.csv` and `books/pulls.csv`) and proposes changes. Phase 1 is measurement only.
+The Quality Director measures test economics across Beau's repos: how long each test takes, how often it fails, and what the suite costs per run. It writes numbers into the quality books (a private git repo with `books/runs.csv`, `books/failures.csv`, `books/tests-weekly.csv` the watch list `books/watched.csv`, and the optional `books/kinds.csv`, `books/repos.csv`, `books/volume.csv`, `books/pulls.csv` and `books/coverage.csv`) and proposes changes. Phase 1 is measurement only.
 
 ## The hard rule
 
@@ -38,7 +38,8 @@ The reference for each command's flags, columns, caps and validation rules is th
 |---|---|---|
 | `record tests --out FILE --repo NAME --sha SHA` | record a unittest run in CI (`--workers N` to run in parallel). Pass the PR head sha on `pull_request` events, because `GITHUB_SHA` is a merge commit. | `Q help record` |
 | `record-junit --junit FILE --out OUT --repo NAME -- pytest ...` | record a pytest run, same record as `record` | `Q help record-junit` |
-| `fetch BOOKS OUT` | download each watched repo's runs and test records from GitHub (needs `gh`) | `Q help fetch`, `local-runs`, `job-books`, `visibility`, `volume`, `pulls` |
+| `record-coverage REPORT --outcomes FILE --repo NAME --sha SHA --out FILE` | turn coverage.py's JSON report, contexts shown, into one record of the lines the test files ran | `Q help coverage` |
+| `fetch BOOKS OUT` | download each watched repo's runs and test records from GitHub (needs `gh`) | `Q help fetch`, `local-runs`, `job-books`, `visibility`, `volume`, `pulls`, `coverage` |
 | `ingest BOOKS OUT` | book what `fetch` downloaded | `Q help ingest` |
 | `summary BOOKS --json` | the numbers for one week, the only source of a brief's numbers | `Q help summary` |
 | `check BOOKS --base origin/main` | validate the books before committing to them | `Q help check`, `books` |
