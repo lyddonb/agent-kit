@@ -49,6 +49,9 @@ Go deep before going fast. The goal is less code of higher quality, with proof t
 | Proving a change works | **verify-work** |
 | A project has no scripted way to drive the app | **create-verification-skill**, then **maintain-verification-skill** daily |
 | Starting a product, or adopting an existing repo into this workflow | **scaffold-product** |
+| How this project measures success, or whether a change helped | **project-goals** |
+| Writing, applying or testing the project's own decision principles | **design-principles** |
+| Whether a post, tool or idea is worth adopting | **empirical-research** |
 | Designing before code | **architect** (uses **arena**) |
 | Lifecycle or status logic spread across flags; "find the implicit state machines" | **state-machines** |
 | A race, retry, invariant or parser where a bug is costly and tests can't reach it | **create-formal-verification-skill**, then **maintain-formal-verification-skill** after unchecked changes |

@@ -9,7 +9,7 @@ Every skill is plain text an agent reads, so all of them work in Claude Code, Co
 ## Every skill
 
 <!-- BEGIN GENERATED: bstack-skills-index (tools/kitgen.py; edit each skill's SKILL.md description instead) -->
-32 skills in `bstack` and `principles`. `beau-mode` picks among 15 playbooks.
+35 skills in `bstack` and `principles`. `beau-mode` picks among 15 playbooks.
 
 | Skill | Plugin | What it is for |
 |---|---|---|
@@ -22,6 +22,8 @@ Every skill is plain text an agent reads, so all of them work in Claude Code, Co
 | `create-formal-verification-skill` | bstack | Generate a project-local verify-AREA skill that formally verifies the code where a bug costs the most and tests reach the least, in any language, with whichever verification tool fits (model checker, prover, SMT-backed verifier). |
 | `create-verification-skill` | bstack | Generate a project-local verify-APP skill (for example verify-curator) that launches the real app, drives it like a user through a control CLI, captures evidence, and keeps a feature map. |
 | `debrief` | bstack | Close out a piece of work for the human. |
+| `design-principles` | bstack | Write, apply and test this project's own decision principles, the durable rules that say which side of a trade-off its owner picks, so agents can make more calls without asking. |
+| `empirical-research` | bstack | Research a new ask or idea (a post, a paper, a tool, a feature request, a hunch) against this project's goals, principles and skills, test the claim that matters by running something, and return adopt, adapt, reject or not proven. |
 | `figure-it-out` | bstack | Design a rigorous, auditable playbook for work no standard playbook fits (a large migration, an ambitious multi-part change, or anything the human will review after stepping away), then run it as a hypothesis loop with a decision trail. |
 | `how` | bstack | Explain how a subsystem, feature or code path works, at the level a senior engineer needs before changing it, covering runtime flow, key concepts, where things live and gotchas. |
 | `interrogate` | bstack | Adversarial multi-model review of a diff, branch, PR or design. |
@@ -30,6 +32,7 @@ Every skill is plain text an agent reads, so all of them work in Claude Code, Co
 | `maintain-verification-skill` | bstack | Periodic pass that keeps a project's verification skill and feature map honest. |
 | `no-comments` | bstack | Delete the comments a change adds and fix the code that leaned on them. |
 | `parallel-next` | bstack | Find the next planned work that can run alongside what other sessions are already doing, without touching their files or branches, and start the ones you pick, each in its own session under beau-mode. |
+| `project-goals` | bstack | Define and read how a project and each of its subsystems measure success, so an agent can tell whether a change helped without asking. |
 | `qualitydirector` | bstack | The Quality Director measures what a repo's tests cost and what they catch, from per-test time and outcome, and proposes changes for you to approve. |
 | `recall` | bstack | Rebuild the user's recent context on a topic from their own agent transcripts, the PRs, tickets and reports around it, and live git state, then return a short brief and the next move. |
 | `reflect` | bstack | Mine the current session for durable lessons and turn each one into a concrete, approved edit to a skill, playbook or principle, or a backlog item. |
@@ -229,6 +232,33 @@ It never names a cause while two hypotheses fit the facts. When it stalls, it as
 | Needs | For a new product, answers about the problem and goals. For an existing repo, its code and history. |
 | Returns | `docs/VISION.md` (goals G1, G2...), `docs/DECISIONS.md`, phase specs in `docs/phases/` (each an ideal state with three levels, criteria and anti-criteria with probes), `ROADMAP.md`, `HUMAN_TASKS.md`, `IDEAS.md`, an AGENTS.md that names the `verify-<app>` skill, and the output of `scaffold-product/scripts/check-product.py`. In adopt mode, also a table mapping old docs to new ones. It also upgrades a repo whose specs use the older `## Acceptance` format. |
 | Example | `/scaffold-product adopt this repo. it predates beau-mode.` |
+
+### project-goals
+
+| | |
+|---|---|
+| Use for | Saying how a project and its subsystems measure success, or reading where they stand today. |
+| Needs | Answers from the owner for anything the repo doesn't already show. |
+| Returns | The goals table and an optional Subsystems table in `docs/VISION.md`, with readings from measures it ran, and what is still `not measured`. |
+| Example | `/project-goals how do we measure success here, and where do we stand?` |
+
+### design-principles
+
+| | |
+|---|---|
+| Use for | Writing a project's own decision principles, deciding a call from them, or testing whether agents holding them choose as you would. |
+| Needs | Calls you already made (`docs/DECISIONS.md`, reviews, reverts). Subagents for the test. |
+| Returns | Drafts for you to confirm in `docs/VISION.md`; or the call with the principle that settled it, or a question when none does; or matches with and without the principles, with each miss explained. |
+| Example | `/design-principles write ours from the decisions we've made so far` |
+
+### empirical-research
+
+| | |
+|---|---|
+| Use for | A post, tool, request or hunch you might adopt. |
+| Needs | The source. It works best when the project has goals and principles written down. |
+| Returns | Adopt, adapt, reject or not proven for each claim, with the check that was run and its result, and at most three next steps. |
+| Example | `/empirical-research should we adopt what this post describes? <link>` |
 
 ### Product phase (a beau-mode playbook)
 

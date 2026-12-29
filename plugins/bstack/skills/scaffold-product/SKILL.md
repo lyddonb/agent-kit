@@ -1,6 +1,6 @@
 ---
 name: scaffold-product
-description: Set up a repo for product work with agents, either a new product or an existing repo that predates this workflow. Writes the vision, decision log, phase specs, roadmap and agent instructions, then creates its verification skill, and checks the result with check-product.py. Use for "start a new product", "scaffold this repo", "adopt this repo into beau-mode", or when beau-mode's Product phase playbook finds no docs/VISION.md.
+description: Set up a repo for product work with agents, either a new product or an existing repo that predates this workflow. Writes the vision, decision log, phase specs, roadmap and agent instructions, then creates its verification skill, and checks the result with check-product.py. Use for "start a new product", "scaffold this repo", "adopt this repo into beau-mode", or when beau-mode's Product phase playbook finds no docs/VISION.md or docs/phases/.
 license: MIT
 short: "Set up or adopt a repo for product work: vision, phase specs, roadmap, agent instructions, verification skill."
 ---
@@ -14,7 +14,7 @@ Three modes. Pick by whether the repo already has code, and whether it already h
 ## New product (empty or nearly empty repo)
 
 1. **Interview for the vision.** Ask about the problem, who has it, and what "good" would look like, one round of questions at a time (the **grilling** skill's style if it is installed). For each goal also ask what measures it (how they would read where it stands today), what moves it (the lever: something they can change), and the first move on that lever. Stop when you can fill every cell of the goals table. Don't invent goals, measures or levers: every cell comes from an answer.
-2. **Copy the templates** from [references/templates/](references/templates/) into the repo root, keeping their paths. Rename `docs/phases/P1-SLUG.md` to `P1-<slug>.md`. Fill every `{{...}}` placeholder from the interview. Leave none.
+2. **Copy the templates** from [references/templates/](references/templates/) into the repo root, keeping their paths. Keep a `docs/VISION.md` that is already there and add only the sections it lacks. Rename `docs/phases/P1-SLUG.md` to `P1-<slug>.md`. Fill every `{{...}}` placeholder from the interview. Leave none.
 3. **Spec the first phase** as the smallest slice that delivers one goal end to end. Its first PR sets up the skeleton and the verification skill.
 4. **Record the first decisions** (stack, layout, hosting) in `docs/DECISIONS.md` as `Proposed` until the human accepts them.
 5. Continue at **Every mode**.

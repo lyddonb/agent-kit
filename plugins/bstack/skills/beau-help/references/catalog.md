@@ -23,7 +23,7 @@
 
 - `principles`: Named engineering principles (prove it works, fix root causes, subtract before you add, build the lever, and 20 more) that steer how an agent designs, builds and verifies.
 
-## bstack 0.81.1
+## bstack 0.83.0
 
 - `architect`: Design before code: sketch two structurally different shapes, pick one; for /architect and "design this".
 - `arena`: Run N candidates at one task, score them with a judge on another model, graft the best; "arena this".
@@ -49,6 +49,8 @@
 - `create-formal-verification-skill`: Generate a verify-AREA skill that model-checks or proves races, retries and invariants where bugs cost most.
 - `create-verification-skill`: Generate a verify-APP skill that drives the real app like a user, for a repo with no scripted way to prove behavior.
 - `debrief`: Close out work: what changed, what is proven, what's next and why, the release note; keeps a change record.
+- `design-principles`: Write, apply and test a project's own decision principles, so agents ask you less.
+- `empirical-research`: Research an idea against your goals, principles and skills, and test it before adopting.
 - `figure-it-out`: Design an auditable playbook for large, cross-cutting or unattended work no standard playbook fits.
 - `how`: Explain how a subsystem or code path works before you change it; "where should this live".
 - `interrogate`: Adversarial multi-model review of a diff, PR or design; a finding stands only if a run proves it.
@@ -57,6 +59,7 @@
 - `maintain-verification-skill`: Periodic audit that a project's verify skill and feature map still match the code.
 - `no-comments`: Delete the comments a change adds and fix the code that leaned on them.
 - `parallel-next`: Find planned work that won't collide with sessions already in flight and start the ones you pick.
+- `project-goals`: Define and read how a project and its subsystems measure success.
 - `qualitydirector`: Test cost and catch rates: record test runs, find slow or flaky tests, weekly quality brief, leak-check, CI audit.
 - `recall`: Rebuild your recent context on a topic from transcripts, PRs and git; "catch me up on X", "where did I leave off".
 - `reflect`: Turn lessons from this session into approved edits to skills, playbooks or principles.

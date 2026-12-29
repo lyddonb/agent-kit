@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.83.0 (2026-12-28)
+
+- New `project-goals` skill sets and reads how a project and each of its subsystems measure success. Goals stay in `docs/VISION.md`, and a new optional `## Subsystems` table gives each part its own measure and the thing that must not get worse.
+- New `design-principles` skill writes a project's own decision principles from calls you already made, applies them to a new call, and tests them by having fresh agents replay past calls with and without them. It decides alone only when a confirmed principle settles a reversible call and you have let agents make that kind; otherwise it asks.
+- New `empirical-research` skill takes a post, tool or idea, checks it against your goals, principles, skills and roadmap, tests the claim that matters, and returns adopt, adapt, reject or not proven.
+- The AGENTS.md that `scaffold-product` writes now points agents at the project's principles. A repo with a vision but no `docs/phases/` still gets scaffolded when Product phase starts.
+- Try: `/empirical-research should we adopt what this post describes? <link>`
+
 ## architecture 0.11.1 (2026-12-26)
 
 - `arch.py roadmap-entry` no longer counts an id written after another repo's name (`other-repo R45`) when it picks the next free id, so a roadmap that ends at R20 gets R21. It knows a repo by its context-audit row in the books' `observations.csv`; an id after any other name still counts.
