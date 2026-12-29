@@ -2,7 +2,7 @@
   "version": 1,
   "goal": "Give agents working on agent-kit written goals and principles, confirmed by Beau, to judge an idea against.",
   "changed": [
-    "docs/VISION.md is new: five goals, three subsystems, non-goals and seven principles, each with its source. Beau confirmed them on 2026-12-28; blanks he has not filled say Not known (draft).",
+    "docs/VISION.md is new: five goals, three subsystems, non-goals and seven principles, each with its source. Beau confirmed them on 2026-12-28; blanks he has not filled say Not known (draft). G2 has a target: pull request checks take about 2 minutes at the median.",
     "README.md links to it."
   ],
   "claims": [
@@ -25,7 +25,7 @@
   ],
   "next": [
     {
-      "item": "Beau sets what good looks like for the five goals and two subsystems, and G4's next move.",
+      "item": "Beau sets what good looks like for G1, G3, G4, G5 and two subsystems, a target for G2's time from task to pull request, and G4's next move.",
       "source": "The Not known (draft) cells in docs/VISION.md",
       "why_now": "Without a target an agent can tell which way a number moved, not whether it is good enough.",
       "impact": "Agents can say when a goal is met and stop spending on it."
