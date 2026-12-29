@@ -58,6 +58,23 @@ This is the only source of numbers. It reports the latest week that has runs, an
 
 If `summary` exits 1, do not write a brief. Tell Beau the exact message and stop.
 
+## 3a. Check the dependency register
+
+Skip this when `BOOKS` has no `deps.yaml`, and say in the brief that dependencies were not checked.
+
+For each row of `BOOKS/books/watched.csv`, clone the default branch of its `github` repo afresh into `CLONES`, a new scratch folder (`mktemp -d`) outside every repo and outside `FETCHED`, then compare the clone with the register. `REPO` is the row's `repo`.
+
+```sh
+gh repo clone OWNER/NAME CLONES/REPO -- --depth 1
+Q audit-deps CLONES/REPO --books BOOKS --repo REPO
+```
+
+What it reads and what it does not: `Q help audit-deps`. Keep each repo's output for step 4.
+
+- A repo that will not clone is **not checked**: say so in the brief by its name. Never call it clean.
+- Exit 1, or anything under `unclear`, means the repo was checked only in part: say so, name the files, and do not call it clean. Its `unused` entries may be wrong.
+- Exit 2 is a setup problem or a register that `check` refuses: say that dependencies were not checked, with the message.
+
 ## 4. Write the brief
 
 Write `BOOKS/briefs/YYYY-MM-DD.md` (the same date as the branch) from `BOOKS/briefs/TEMPLATE.md`, keeping every section the template has, in its order.
@@ -65,6 +82,7 @@ Write `BOOKS/briefs/YYYY-MM-DD.md` (the same date as the branch) from `BOOKS/bri
 - **Headline:** one sentence naming the week and the one thing that most needs attention, or saying nothing does. If anything could not be fetched or booked, the same sentence says so.
 - **Time:** one table row per repo from `repos.<repo>`, then the top-level `slowest_tests`. A repo whose `recorded` is `false` has no test numbers at all: no test record of it started that week. Write "no test record" in its row, never 0, and give only its `lifecycle` numbers. When a repo's `visibility` is `private`, say so beside its name. The brief stays in the books; for anything shared outside them use `summary --public-only`.
 - **Reliability:** every entry of `flaky`, `failed_on_main` and `failed_on_other_runs` per repo, then every fetch failure, rejection and unread run. A flaky entry is a lead, not proof: say that a run without the failure may have skipped the test.
+- **Dependencies:** at the end of Reliability, from step 3a: for each watched repo, name every `unregistered`, `unused` and `past review` entry, or say it was not checked or only partly checked. Put every repo, entry, file and reason in backticks, and state no counts: `brief-check` fails a number that is not in the summary. A finding is a question for Beau, never a change to the watched repo or to `deps.yaml`.
 - **Not measured:** a `null` `caught_on_pr`, `failed_on_main` or `flaky`, in the repo or in `by_kind`, means the week had no run that could show one. Write "not measured", never 0, "none" or "nothing", wherever the brief would give it, including the Cost and catches table and a proposal about a slow test. Such a week is no evidence that a test catches nothing, so no proposal to cut, move or reschedule a test may rest on it.
 - **Fields lines:** where the template has a `<!-- fields ... -->` comment line above a table, copy it into the brief as it is. Never add, edit or remove one: when a cell does not match it, fix the cell.
 - **Changes since last brief:** the ids in `tests_added` and `tests_removed`. When a list is long, name the key and say the ids are in the summary at the foot. When a repo has a `volume`, give its `test_lines` and `source_lines`, the two changes since `prior_week`, and its `week`: the row is the repo's latest at or before the brief's week, and `fetch` counts a week only once it has ended, so it is usually the week before. Say which week the numbers are for. Write "no row" when it is `null`. These are measurements, not a proposal: no rung of the speed ladder reads them.
