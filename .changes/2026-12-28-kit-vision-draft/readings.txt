@@ -1,0 +1,25 @@
+$ the four commands under "Measures" in docs/VISION.md, run at 0061c2c on 2026-12-28
+{"median":121,"p90":162}
+## Tested installs
+
+Each row is one install of this repo, run in a real client. A row records what was run
+and what came back. "not verified" means nobody has run it yet.
+
+| Date | Tool and version | agent-kit commit | What was run | What was seen | Result |
+|---|---|---|---|---|---|
+| 2026-11-27 | Codex CLI 0.172.0 (npm), scratch `HOME` and `CODEX_HOME`, not signed in | `1819b59` | `codex plugin marketplace add lyddonb/agent-kit`, then `codex plugin add <plugin>@agent-kit` for all 7 plugins, `codex plugin list`, `codex mcp list` | All 7 plugins `installed, enabled`. `codex debug prompt-input` lists all 44 skills as `<plugin>:<skill>`. The app server's `mcpServerStatus/list` reports `context7` from `research-tools@agent-kit`, connected (Context7 4.9.1), with tools `resolve-library-id` and `query-docs` | ✅ skills, ✅ MCP |
+| 2026-11-27 | Codex CLI 0.39.0 (Homebrew and npm) | `1819b59` | `codex plugin marketplace add lyddonb/agent-kit`; by-hand `[mcp_servers.context7] url = ...` | `error: unexpected argument 'marketplace' found`; `codex mcp list` fails with `missing field 'command'` | ❌ too old: update first |
+| 2026-11-27 | Cursor CLI 2026.11.22, signed in | `1819b59` | one `cursor-agent -p --mode ask` prompt with `--plugin-dir` for all 7 plugins of a fresh clone, asking for each skill's path and each MCP server | All 44 skills listed with paths inside the clone. A `context7` server connected, but the user's `~/.cursor/mcp.json` already defines `context7` and no server appeared under the plugin's name, so it can't be told apart from the user's own. `--plugin-dir … mcp list` in a scratch home listed no servers. The tool call was refused in `-p` mode | ✅ skills (local clone); MCP not verified |
+| | Cursor app: install from the marketplace | | | | not verified |
+| | Codex app and IDE | | | | not verified |
+| | GitHub Copilot in VS Code | | | | not verified |
+| | pi | | | | not verified (not installed on the test machine) |
+| | OpenCode | | | | not verified (not installed on the test machine) |
+
+[HUMAN_TASKS.md H4](../HUMAN_TASKS.md#h4-verify-installs-in-each-tool-you-use--to-do) has
+the steps for the rows still marked not verified.
+| H4 | Verify installs in each tool you use | To do: Codex CLI and Cursor skills **done** by R1 (2026-11-27); the Cursor app and the Codex app are yours. Copilot, pi and OpenCode were dropped 2026-12-10 |
+| H14 | Allow bstack to ship R32's hooks | Yes, and R32 shipped in observe; step 3: `stop-checks` enforced 2026-12-08, `commit-gate` stays in observe and its decision is open |
+      49
+   56917
+    3588
