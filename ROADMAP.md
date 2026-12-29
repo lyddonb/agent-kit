@@ -1395,11 +1395,11 @@ fitting, and an accepted risk produces a roadmap entry in a fixture repo with an
 priority and a trigger line (R51's reader lists it as open, once R51 is built).
 **Why not done:** there is no register to propose from.
 **Prioritize when:** two R54 briefs have merged.
-**Status (2026-12-26):** in progress. The proposal file, its checks, the headroom line and the brief's
-proposal text are in architecture 0.9.0. An accepted risk writes its decision record and roadmap
-entry in 0.10.0. The daily job can stage the two summaries in 0.11.0. Next: the books take the new
-version and the brief steps, and the owner re-installs the job with the two flags. The knowledge-base
-notes moved to R57, which owns the map from risks to notes.
+**Status (2026-12-26):** done. Every clause of Done when holds on a433ed8. The proposal file, its
+checks, the headroom line and the brief's proposal text are in architecture 0.9.0, the decision
+record and `roadmap-entry` in 0.10.0, and the daily job's staged summaries in 0.11.0 (pull requests
+236, 237 and 238). The books use all three. Not yet seen: a weekly brief with a real proposal. The
+knowledge-base notes moved to R57, which owns the map from risks to notes.
 
 ### R56. Structure sensors
 **What:** Three more rule-based sensors: churn and size per file over time, files that most

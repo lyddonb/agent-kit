@@ -5,12 +5,12 @@ tier: 2                       # 1 routine, 2 significant, 3 critical (see the La
 predicate: "A 60,000-row export interrupted at row 30,000 and retried writes exactly 60,000 rows, in the integration test and on staging"
 scope: [src/export/**, tests/export/**, migrations/2026_11_export_cursor.sql]
 budget: {usd: 40, tokens: 6000000, wall_clock: 6h, max_parallel_agents: 4}   # at or under the policy's tier ceiling
-estimate: {usd: 25, tokens: 3500000, wall_clock: 3h, calls: {rollouts: 0, reviews: 4}}
+estimate: {usd: 25, tokens: 3500000, wall_clock: 3h, calls: {rollouts: 0, reviews: 3}}
 gates: [migration, delete-data, public-api, deploy, auth-permissions, new-dependency, secrets, outbound-message, license, spend]
 staffing:
   - {role: code, tool: claude-code, model: sonnet, count: 2, isolation: worktree, why: "the cursor table and the writer are disjoint files"}
-  - {role: reviewers, tool: claude-code, model: opus, count: 1, why: "interrogate each PR"}
-  - {role: reviewers, tool: cursor, model: grok-4.7-xhigh-fast, count: 1, why: "a second model family on each PR"}
+  - {role: reviewers, tool: claude-code, model: opus, count: 1, why: "interrogate unit 2, the writer"}
+  - {role: reviewers, tool: cursor, model: grok-4.7-xhigh-fast, count: 1, why: "a second model family on unit 2"}
 review: {lenses: [correctness, operability, maintainer], decision_review: false}
 spec_level: property-tests
 rollback: {export-cursor-migration: "expand then contract: the old column stays until PR 3 merges, so reverting PR 2 needs no data change"}
@@ -44,7 +44,7 @@ In: the export writer, a resume cursor stored per export, and its migration. Out
 
 ## Staffing and why
 
-Two `code` agents in worktrees take units 1 and 2 in parallel, since they touch disjoint files. Two reviewers from different model families (opus in Claude Code, grok in Cursor) interrogate each PR. Units 1 and 2 don't depend on each other, so they run at once; unit 3 waits for both.
+Two `code` agents in worktrees take units 1 and 2 in parallel, since they touch disjoint files. Two reviewers from different model families (opus in Claude Code, grok in Cursor) interrogate unit 2, where a mistake duplicates customer rows. Units 1 and 3 get the review `review_size.py` answers. Units 1 and 2 don't depend on each other, so they run at once; unit 3 waits for both.
 
 ## Guardrails
 
@@ -56,11 +56,11 @@ Exports contain customer data; test fixtures are synthetic. The cursor stores ro
 
 ## Review plan
 
-interrogate with opus and grok on each PR; verify-work on staging with a real 60,000-row export before closing.
+interrogate with opus and grok on unit 2, once; one reviewer on unit 1; verify-work on staging with a real 60,000-row export before closing.
 
 ## Budget and estimate
 
-About $25 for three units and four reviews, from the last two runs of similar size. Dollars are the main measure; tokens exclude cache reads.
+About $25 for three units and three reviews, from the last two runs of similar size. Dollars are the main measure; tokens exclude cache reads.
 
 ## Risks (pre-mortem)
 

@@ -134,7 +134,7 @@ Tests alone are not sufficient verification. A PR is verified only when its unit
 
 ## Appendix D. Links and reading list
 
-<Docs to read before editing. Which PRs need the how skill first and the interrogate skill before merge.>
+<Docs to read before editing. Which PRs need the how skill first, and which are risky and in what way, as a `--risk` kind for `review_size.py`.>
 ````
 
 **Reply:** the plan path, the PR ids with their dependencies and the review-gated set, what the prototypes proved and what stays unproven, and the checker's output.

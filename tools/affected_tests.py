@@ -44,7 +44,7 @@ TESTS_FOR = {
     "plugins/cfo/skills/cfo-books/": ("test_books*", "test_brief_check", "test_weekly_claude_code"),
     "plugins/bstack/hooks/": ("test_commit_gate", "test_leak_gate", "test_push_gate", "test_stop_checks"),
     "plugins/bstack/skills/beau-mode/": (
-        "test_check_plan", "test_pr_ready", "test_role", "test_second_opinion", "test_sweep"),
+        "test_check_plan", "test_pr_ready", "test_review_size", "test_role", "test_second_opinion", "test_sweep"),
     "plugins/bstack/skills/context-audit/": ("test_arch_daily_survey", "test_arch_survey", "test_context_audit"),
     "plugins/bstack/skills/debrief/": ("test_debrief", "test_receipt_script"),
     "plugins/bstack/skills/local-ci/": ("test_local_ci*",),
