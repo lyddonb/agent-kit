@@ -92,6 +92,7 @@ Adding a skill or plugin: [docs/AUTHORING.md](docs/AUTHORING.md).
 
 | File | Purpose |
 |---|---|
+| [docs/VISION.md](docs/VISION.md) | Goals, how each is measured, and the principles that settle trade-offs |
 | [ROADMAP.md](ROADMAP.md) | Planned work that is intentionally not done yet, with priorities |
 | [HUMAN_TASKS.md](HUMAN_TASKS.md) | Things only a person can do (accounts, publishing, decisions) — **includes blockers** |
 | [IDEAS.md](IDEAS.md) | Maybe-someday ideas that are not on the roadmap |

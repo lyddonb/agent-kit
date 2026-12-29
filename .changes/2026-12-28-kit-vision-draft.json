@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "goal": "Give agents working on agent-kit written goals and principles, confirmed by Beau, to judge an idea against.",
+  "changed": [
+    "docs/VISION.md is new: five goals, three subsystems, non-goals and seven principles, each with its source. Beau confirmed them on 2026-12-28; blanks he has not filled say Not known (draft). G2 has a target: pull request checks take about 2 minutes at the median.",
+    "README.md links to it."
+  ],
+  "claims": [
+    {
+      "claim": "The readings labeled M1 to M4 in docs/VISION.md match what their commands print.",
+      "verdict": "VERIFIED",
+      "check": "The commands were extracted from the file and run",
+      "commit": "0061c2c",
+      "record": ".changes/2026-12-28-kit-vision-draft/readings.txt",
+      "remaining": "M1 changes with every new pull request. The other goal measures have no reading, and the file says so."
+    },
+    {
+      "claim": "Agents make calls closer to Beau's with these goals and principles than without them.",
+      "verdict": "UNCHECKED",
+      "check": "Not run. Beau confirmed the wording in chat (\"Confirm all\"), which does not show the effect",
+      "commit": "0226898",
+      "record": "",
+      "remaining": "No set of past calls is left that the drafter had not seen, so a replay needs calls made after 2026-12-28."
+    }
+  ],
+  "next": [
+    {
+      "item": "Beau sets what good looks like for G1, G3, G4, G5 and two subsystems, a target for G2's time from task to pull request, and G4's next move.",
+      "source": "The Not known (draft) cells in docs/VISION.md",
+      "why_now": "Without a target an agent can tell which way a number moved, not whether it is good enough.",
+      "impact": "Agents can say when a goal is met and stop spending on it."
+    }
+  ],
+  "release": {
+    "none": "Repo documentation only; no plugin changes."
+  }
+}
