@@ -3,14 +3,15 @@
   "goal": "Let agents make more decisions the way a project's owner would, by adding the three skills Lauren Tan's post names: design principles, project goals and empirical research.",
   "changed": [
     "Three new bstack skills: `project-goals`, `design-principles` and `empirical-research`. They use docs/VISION.md and the files a repo already has.",
-    "beau-mode's skill table names them, and the AGENTS.md that scaffold-product writes points agents at the project's principles."
+    "beau-mode's skill table names them, and the AGENTS.md that scaffold-product writes points agents at the project's principles.",
+    "Product phase now scaffolds a repo that has a vision but no docs/phases/, because the new skills can create the vision alone."
   ],
   "claims": [
     {
       "claim": "A fresh agent following project-goals writes goals and subsystem measures as sourced drafts, runs what it can, and marks the rest `not measured` instead of inventing numbers.",
       "verdict": "VERIFIED",
       "check": "One subagent on a made-up repo, with its output read in full",
-      "commit": "5bfcdee",
+      "commit": "6e13e45",
       "record": ".changes/2026-12-28-three-owner-skills/dry-runs.md",
       "remaining": "One run on a toy repo, before the wording fixes that run led to. No real repo has used it."
     },
@@ -18,25 +19,25 @@
       "claim": "A fresh agent following design-principles drafts principles from past decisions and refuses to decide a new call from unconfirmed ones.",
       "verdict": "VERIFIED",
       "check": "One subagent on a made-up repo, with its output read in full",
-      "commit": "5bfcdee",
+      "commit": "6e13e45",
       "record": ".changes/2026-12-28-three-owner-skills/dry-runs.md",
-      "remaining": "One run, before the wording fixes it led to. Deciding from a confirmed principle was not run."
+      "remaining": "One run, before later wording fixes. Those include the rule that an agent decides alone only when the owner lets agents make that kind of call. Deciding from a confirmed principle was not run."
     },
     {
       "claim": "Agents given a project's written goals and principles match the owner's past calls more often than agents without them.",
       "verdict": "NOT VERIFIED",
       "check": "A replay of past calls from a private repo, two runs with the text and two without, with the bar set beforehand. The bar was not met.",
-      "commit": "5bfcdee",
+      "commit": "6e13e45",
       "record": "",
       "remaining": "The replay is private, so its output is not kept here. Most of its calls were accepted recommendations, which are weak evidence. The skill's Test section now warns about both."
     },
     {
-      "claim": "empirical-research gives a useful verdict when a fresh agent runs it.",
-      "verdict": "UNCHECKED",
-      "check": "Only its author followed it, on the post that prompted it",
-      "commit": "5bfcdee",
-      "record": "",
-      "remaining": "No fresh agent has run it."
+      "claim": "A fresh agent following empirical-research writes its bar first, measures, and returns a verdict without editing files nobody asked it to.",
+      "verdict": "VERIFIED",
+      "check": "Two subagents on a made-up repo. The first run failed this, the skill was fixed, and the second passed; both replies read in full",
+      "commit": "6e13e45",
+      "record": ".changes/2026-12-28-three-owner-skills/dry-runs.md",
+      "remaining": "One passing run on one idea. The verdict table's wording was tightened after it."
     }
   ],
   "next": [

@@ -50,3 +50,11 @@ A docs site collects dead links, and the docs team needs to know which ones to f
 - **Fewer false alarms over speed of reporting.** A real dead link may show up a day late (draft, from D1).
 - **Runs on a locked-down laptop.** Standard library only, even at the cost of async crawling (draft, from D2).
 - **Leave out what can't be classified, and say how many.** The list misses some dead links (draft, from D3).
+
+## empirical-research
+
+The idea: "loading pages.json with a streaming line-by-line JSONL reader instead of json.load makes this kind of tool much faster and use less memory on big sites".
+
+First run: it rejected the idea because no goal asked for speed, though every goal was an unconfirmed draft. It measured nothing and wrote a decision nobody asked for. The skill was changed so that only confirmed goals can reject, and files are edited only on request.
+
+Second run, a new agent on the changed skill: it wrote its bar first, then measured on generated data. The line reader was slower at 100,000 and 1,000,000 rows and used much less memory. Cut at a line boundary, the file loaded with no error and lost half its rows, where `json.load` failed. Verdict: reject. It edited nothing in the repo.
