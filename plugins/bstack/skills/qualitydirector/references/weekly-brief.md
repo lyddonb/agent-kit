@@ -19,7 +19,7 @@ In `BOOKS`, run `git fetch origin`. If an open PR's branch starts with `quality/
 ## 1. Fetch
 
 ```sh
-Q fetch BOOKS FETCHED
+Q fetch BOOKS FETCHED --coverage-repo lyddonb/quality
 ```
 
 Flags, caps and failure messages: `Q help fetch`.
@@ -86,6 +86,7 @@ Write `BOOKS/briefs/YYYY-MM-DD.md` (the same date as the branch) from `BOOKS/bri
 - **Not measured:** a `null` `caught_on_pr`, `failed_on_main` or `flaky`, in the repo or in `by_kind`, means the week had no run that could show one. Write "not measured", never 0, "none" or "nothing", wherever the brief would give it, including the Cost and catches table and a proposal about a slow test. Such a week is no evidence that a test catches nothing, so no proposal to cut, move or reschedule a test may rest on it.
 - **Fields lines:** where the template has a `<!-- fields ... -->` comment line above a table, copy it into the brief as it is. Never add, edit or remove one: when a cell does not match it, fix the cell.
 - **Changes since last brief:** the ids in `tests_added` and `tests_removed`. When a list is long, name the key and say the ids are in the summary at the foot. When a repo has a `volume`, give its `test_lines` and `source_lines`, the two changes since `prior_week`, and its `week`: the row is the repo's latest at or before the brief's week, and `fetch` counts a week only once it has ended, so it is usually the week before. Say which week the numbers are for. Write "no row" when it is `null`. These are measurements, not a proposal: no rung of the speed ladder reads them.
+- **Coverage:** when a repo has a `coverage` key, add to its Changes entry `covered` of `lines` in `files`, `attributed` (lines a named test file ran) and each `largest_uncovered` entry's `path`, `uncovered` and `lines`, with paths in backticks. Write "not measured" when it is `null`, never 0. It shows which code no test runs: it is not a target, so give no praise or blame and never propose adding, cutting or moving a test because of it.
 - **Proposals:** at most three, most valuable first. Each names the measured value it rests on, says what would change, and points to the question id that asks Beau to decide. Good proposals are specific and reversible, for example "move test X (`mean_ms` 8484 ms) to a nightly job". Never propose skipping, deleting, loosening or retrying a test, and never propose a dependency without a `deps.yaml` entry in the same question. Flaky tests do not each take a proposal: all of them are listed in Reliability, and one question asks Beau which to root-cause first. A proposal about CI speed follows [speed-ladder.md](speed-ladder.md), which says where its values come from; propose from the first open rung only.
 - **Questions:** the open questions from `questions.md` by id.
 

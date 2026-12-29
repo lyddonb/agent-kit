@@ -22,6 +22,7 @@ spec.loader.exec_module(quality)
 OTHER_TOOLS_FLAGS = {
     "uv": {"--python", "--no-project", "--with"},
     "pytest": {"--junitxml"},
+    "coverage json": {"--show-contexts"},
     "gh": {"--paginate", "--jq"},
     "git": {"--depth"},
     "the cfo weekly job": {"--quality-repo"},
