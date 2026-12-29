@@ -3,6 +3,14 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## architecture 0.11.1 (2026-12-26)
+
+- `arch.py roadmap-entry` no longer counts an id written after another repo's name (`other-repo R45`) when it picks the next free id, so a roadmap that ends at R20 gets R21. It knows a repo by its context-audit row in the books' `observations.csv`; an id after any other name still counts.
+
+## bstack 0.81.1 (2026-12-26)
+
+- beau-help lists architecture 0.11.1, whose `roadmap-entry` numbers an entry without counting another repo's ids.
+
 ## bstack 0.81.0 (2026-12-26)
 
 - Reviews fit the diff. `review_size.py` reads the change and answers `none`, `one` or `panel`, and Opening a PR runs it once. A change of 60 source lines or fewer gets no reviewer unless it is risky, most others get one, and only a large risky change (secrets, deploys, migrations, hooks) gets a panel.
