@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "goal": "A person who keeps a register of their repos' test and CI dependencies can have a machine check it, instead of remembering to.",
+  "changed": [
+    "`quality.py check` validates `deps.yaml`, the dependency register, when the books repo has one.",
+    "`quality.py audit-deps` compares a repo clone with the register and lists what is unregistered, unused, past its review date, or not readable.",
+    "The weekly brief's steps run it on a fresh clone of each watched repo."
+  ],
+  "claims": [
+    {
+      "claim": "The new rule breaks no books that passed before, and a bad register never blocks fetch, ingest or summary.",
+      "verdict": "VERIFIED",
+      "check": "replay over every merged pull request of a books repo; a test for the three commands",
+      "commit": "19985e4",
+      "record": ".changes/2026-12-28-dependency-register/proof.txt",
+      "remaining": "The register was empty in that history, so the replay shows no false alarm but no real catch either."
+    },
+    {
+      "claim": "audit-deps reports a planted unregistered package and none that is registered.",
+      "verdict": "VERIFIED",
+      "check": "tests/test_quality_deps.py, and a replay over four repos for 8 weeks",
+      "commit": "19985e4",
+      "record": ".changes/2026-12-28-dependency-register/proof.txt",
+      "remaining": "It does not see what a script or Makefile that a workflow calls installs. The help lists the limits."
+    },
+    {
+      "claim": "The weekly run follows the new step and names the findings in the brief.",
+      "verdict": "UNCHECKED",
+      "check": "none",
+      "commit": "",
+      "record": "",
+      "remaining": "No weekly run has used it yet; it starts when the books repo moves its pin."
+    }
+  ],
+  "next": [
+    {
+      "item": "Fill in the register in the books repo and move its pin.",
+      "source": "the quality roadmap, phase 2",
+      "why_now": "Until the pin moves, the books' CI runs the old check.",
+      "impact": "Whoever adds an undeclared package sees it named in the next weekly brief."
+    }
+  ],
+  "release": {
+    "see": "changes.yaml bstack 0.82.0"
+  }
+}
