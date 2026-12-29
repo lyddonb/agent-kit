@@ -11,6 +11,13 @@ What changed in each plugin release, newest first. In an agent, ask for `beau-he
 - The AGENTS.md that `scaffold-product` writes now points agents at the project's principles. A repo with a vision but no `docs/phases/` still gets scaffolded when Product phase starts.
 - Try: `/empirical-research should we adopt what this post describes? <link>`
 
+## bstack 0.82.0 (2026-12-28)
+
+- `quality.py check` validates `deps.yaml`, the register of packages and CI actions your watched repos use for tests: fields, scopes, dates and duplicates. Books without the file see no change, and a bad register never blocks booking a week.
+- `quality.py audit-deps REPO_DIR --books BOOKS --repo NAME` compares a clone with the register. It lists what is unregistered, registered but unused, or past its review date, and lists what it could not read instead of guessing.
+- The weekly brief names those entries for each watched repo.
+- Try: `Run `quality.py help audit-deps`.`
+
 ## architecture 0.11.1 (2026-12-26)
 
 - `arch.py roadmap-entry` no longer counts an id written after another repo's name (`other-repo R45`) when it picks the next free id, so a roadmap that ends at R20 gets R21. It knows a repo by its context-audit row in the books' `observations.csv`; an id after any other name still counts.

@@ -20,7 +20,7 @@ quality = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quality)
 
 OTHER_TOOLS_FLAGS = {
-    "uv": {"--python", "--no-project"},
+    "uv": {"--python", "--no-project", "--with"},
     "pytest": {"--junitxml"},
     "gh": {"--paginate", "--jq"},
     "git": {"--depth"},
