@@ -1,0 +1,14 @@
+tests/test_quality_deps.py with the audit and skill budget tests: 98 tests, OK.
+
+Replay of the new `check` rule over the merge commit of every merged pull request in the author's books repo:
+it fired on none, and `check` printed the same bytes as before this change on each. The register was empty in all
+of them, so the replay cannot show the rule catching a real past mistake. No past commit fails it.
+A filled-in register for the watched repos passes the rule.
+
+Replay of `audit-deps` over four repos, their default branch once a week for 8 weeks, against that register:
+no unregistered name in any week. The register was written from the names the same command found in those weeks.
+
+Two reviewers from two model families: 10 findings, two of them found by both. Fixed, each with a test that failed first:
+installs missed without a word (after an unquoted `$( )` or backtick, `uv tool run` behind another command,
+a variable before `install` or `--with`, a python default shell, .exe and .cmd names), package names `check`
+accepted though nothing can match them, and three inputs under the size limits that took quadratic time.

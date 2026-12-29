@@ -1,6 +1,18 @@
 {
   "entries": [
     {
+      "id": "bstack@0.82.0",
+      "date": "2026-12-28",
+      "plugin": "bstack",
+      "version": "0.82.0",
+      "changes": [
+        "`quality.py check` validates `deps.yaml`, the register of packages and CI actions your watched repos use for tests: fields, scopes, dates and duplicates. Books without the file see no change, and a bad register never blocks booking a week.",
+        "`quality.py audit-deps REPO_DIR --books BOOKS --repo NAME` compares a clone with the register. It lists what is unregistered, registered but unused, or past its review date, and lists what it could not read instead of guessing.",
+        "The weekly brief names those entries for each watched repo."
+      ],
+      "try": "Run `quality.py help audit-deps`."
+    },
+    {
       "id": "architecture@0.11.1",
       "date": "2026-12-26",
       "plugin": "architecture",

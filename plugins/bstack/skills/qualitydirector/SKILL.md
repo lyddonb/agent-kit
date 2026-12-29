@@ -43,6 +43,7 @@ The reference for each command's flags, columns, caps and validation rules is th
 | `summary BOOKS --json` | the numbers for one week, the only source of a brief's numbers | `Q help summary` |
 | `check BOOKS --base origin/main` | validate the books before committing to them | `Q help check`, `books` |
 | `audit-ci REPO_DIR` | read a repo's workflow files for CI speed facts | `Q help audit-ci` |
+| `audit-deps REPO_DIR --books BOOKS --repo NAME` | compare a repo clone with the dependency register `deps.yaml` | `Q help audit-deps` |
 | `book-skills BOOKS` | book skill use from this machine's agent transcripts | `Q help book-skills` |
 | `migrate-skills BOOKS` | add the token columns to an older `skill-uses.csv` | `Q help book-skills` |
 | `leak-check BOOKS FILE...` | check text for private repo details before it goes public | `Q help leak-check` |

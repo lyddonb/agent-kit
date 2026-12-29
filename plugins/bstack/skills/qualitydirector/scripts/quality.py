@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Quality Director's primitives: record a test run, fetch the runs of watched repos from GitHub,
 book them into the quality books, check the books, and summarize a week. `audit-ci` is separate: it reads a repo's
-workflow files, not the books.
+workflow files, not the books. `audit-deps` compares a repo clone with the books' dependency register, deps.yaml.
 
 Usage:
     uv run --python 3.12 quality.py record TESTS_DIR --out FILE --repo NAME [--sha SHA] [--workers N]
@@ -11,6 +11,7 @@ Usage:
     uv run --python 3.12 quality.py check BOOKS_DIR [--base REF]
     uv run --python 3.12 quality.py summary BOOKS_DIR [--week YYYY-Www] [--json] [--public-only]
     uv run --python 3.12 quality.py audit-ci REPO_DIR [--json]
+    uv run --python 3.12 quality.py audit-deps REPO_DIR --books BOOKS_DIR --repo NAME [--as-of YYYY-MM-DD] [--json]
     uv run --python 3.12 quality.py leak-check BOOKS_DIR FILE [FILE ...] [--public-name NAME ...] [--json]
     uv run --python 3.12 quality.py book-skills BOOKS_DIR [--claude-logs DIR] [--cursor-logs DIR] [--lock FILE]
                                                 [--since YYYY-MM-DD] [--dry-run] [--json]
@@ -296,7 +297,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
@@ -1881,7 +1882,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         print(f"quality.py: not a directory: {args.books_dir}", file=sys.stderr)
         return 2
     books = load(books_dir, args.base)
-    problems = run_checks(books)
+    problems = sorted(run_checks(books) + read_deps(books_dir)[1], key=lambda p: (p.path, p.line, p.message))
     for p in problems:
         print(p)
     if problems:
@@ -5590,8 +5591,8 @@ class AuditLimit(Exception):
     """The repo has more workflow files than audit-ci reads."""
 
 
-def audit_workflows(repo_dir: str) -> list[WorkflowFacts]:
-    """The facts of every workflow file under REPO_DIR/.github/workflows, sorted by path. Reads nothing else, writes nothing."""
+def _workflow_files(repo_dir: str) -> list[tuple[str, str, str | None]]:
+    """(path in the repo, path to open, why it cannot be opened or None) for each workflow file, sorted by path."""
     folder = repo_dir
     for part, rel in ((".github", ".github"), ("workflows", WORKFLOWS_DIR)):
         folder = os.path.join(folder, part)
@@ -5600,18 +5601,23 @@ def audit_workflows(repo_dir: str) -> list[WorkflowFacts]:
         except (FileNotFoundError, NotADirectoryError):
             return []
         except OSError as e:
-            return [_unreadable(rel, None, f"could not be inspected: {e.strerror}")]
+            return [(rel, folder, f"could not be inspected: {e.strerror}")]
         if stat.S_ISLNK(info.st_mode):
-            return [_unreadable(rel, None, "is a symbolic link, which this command does not follow")]
+            return [(rel, folder, "is a symbolic link, which this command does not follow")]
         if not stat.S_ISDIR(info.st_mode):
-            return [] if part == ".github" else [_unreadable(rel, None, "is not a directory")]
+            return [] if part == ".github" else [(rel, folder, "is not a directory")]
     try:
         names = sorted(n for n in os.listdir(folder) if n.endswith((".yml", ".yaml")))
     except OSError as e:
-        return [_unreadable(WORKFLOWS_DIR, None, f"could not be listed: {e.strerror}")]
+        return [(WORKFLOWS_DIR, folder, f"could not be listed: {e.strerror}")]
     if len(names) > MAX_WORKFLOWS:
         raise AuditLimit(f"{len(names)} workflow files (audit-ci reads at most {MAX_WORKFLOWS})")
-    return [_audit_file(os.path.join(folder, n), f"{WORKFLOWS_DIR}/{n}") for n in names]
+    return [(f"{WORKFLOWS_DIR}/{n}", os.path.join(folder, n), None) for n in names]
+
+
+def audit_workflows(repo_dir: str) -> list[WorkflowFacts]:
+    """The facts of every workflow file under REPO_DIR/.github/workflows, sorted by path. Reads nothing else, writes nothing."""
+    return [_audit_file(path, rel) if why is None else _unreadable(rel, None, why) for rel, path, why in _workflow_files(repo_dir)]
 
 
 def _facts_json(value: object) -> object:
@@ -5686,6 +5692,719 @@ def cmd_audit_ci(args: argparse.Namespace) -> int:
     report = audit_report(workflows)
     print(json.dumps(report, indent=2, sort_keys=True) if args.json else render_audit(workflows, report["summary"]))
     return 1 if report["summary"]["unreadable"] else 0
+
+
+# ---------------------------------------------------------------------------
+# deps: the books' dependency register, deps.yaml, and what a repo clone uses
+# ---------------------------------------------------------------------------
+#
+# `check` and `audit-deps` read the register; `run_checks` does not, so a bad register never blocks fetch, ingest or summary.
+# `audit-deps` opens files of the clone as audit-ci does (no symlink, the same caps) and runs nothing from it. What it cannot
+# read exactly is listed under `unclear`, never guessed. `quality.py help audit-deps` has the rules.
+
+DEPS = "deps.yaml"
+DEPS_VERSION = "1"
+DEP_SCOPES = ("runtime", "dev", "ci")
+STDLIB_ONLY_REPOS = ("agent-ledger",)
+_PYTHON_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+_ACTION_NAME = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.-]+(?:/[\w.-]+)*", re.A)
+_SCOPED_NPM = re.compile(r"@[A-Za-z0-9~-][\w.~-]*/[\w.~-]+", re.A)
+
+
+@dataclass(frozen=True)
+class DepEntry:
+    repo: str
+    package: str
+    scope: str
+    why: str
+    replaces: str
+    added: str
+    review_by: str
+
+
+DEP_FIELDS = tuple(DepEntry.__dataclass_fields__)
+
+
+def dep_name(eco: str, text: str) -> str:
+    """The name a use and a register entry are matched by: eco is `action`, `npm` or `python`."""
+    at = text.find("@", 1 if eco == "npm" else 0)
+    name = (text if at < 0 else text[:at]).lower()
+    return re.sub(r"[-_.]+", "-", name) if eco == "python" else name
+
+
+def _entry_eco(package: str) -> str:
+    return "npm" if package.startswith("@") else "action" if "/" in package else "python"
+
+
+def _is_bare_name(package: str) -> bool:
+    form = {"npm": _SCOPED_NPM, "action": _ACTION_NAME, "python": _PYTHON_NAME}[_entry_eco(package)]
+    return form.fullmatch(package) is not None
+
+
+def _entry_problems(entry: object) -> Iterator[str]:
+    if not isinstance(entry, dict):
+        yield "is not a map"
+        return
+    for name in sorted(set(entry) - set(DEP_FIELDS)):
+        yield f"unknown field {_show(name)}"
+    text = {}
+    for name in DEP_FIELDS:
+        value = entry.get(name)
+        if value is None:
+            yield f"missing field {name}"
+        elif not isinstance(value, str):
+            yield f"{name} is not text"
+        elif not value.strip():
+            yield f"{name} is empty"
+        else:
+            text[name] = value
+            why = text_problem(value[1:] if name == "package" and _SCOPED_NPM.fullmatch(value) else value)
+            if why:
+                yield f"{name} {why}"
+    if "package" in text and not _is_bare_name(text["package"]):
+        yield f"package must be a bare name (name, @scope/name or owner/action), got {_show(text['package'])}"
+    if "repo" in text and not _REPO.fullmatch(text["repo"]):
+        yield f"repo must match [a-z0-9][a-z0-9-]*, got {_show(text['repo'])}"
+    if "scope" in text and text["scope"] not in DEP_SCOPES:
+        yield f"scope must be one of {', '.join(DEP_SCOPES)}, got {_show(text['scope'])}"
+    if text.get("scope") == "runtime" and text.get("repo") in STDLIB_ONLY_REPOS:
+        yield f"{text['repo']} is standard library only, so its scope cannot be runtime"
+    days = {}
+    for name in ("added", "review_by"):
+        if name in text:
+            days[name] = _day(text[name])
+            if days[name] is None:
+                yield f"{name} must be a real date like 2026-11-15, got {_show(text[name])}"
+    if days.get("added") and days.get("review_by") and days["review_by"] <= days["added"]:
+        yield "review_by must be after added"
+
+
+def read_deps(books_dir: str) -> tuple[list[DepEntry] | None, list[Problem]]:
+    """The register and its problems. (None, []) when there is none; the entries are whole only when there are no problems."""
+    path = os.path.join(books_dir, DEPS)
+
+    def refused(why: str, line: int = 1) -> tuple[list[DepEntry], list[Problem]]:
+        return [], [Problem(DEPS, line, why)]
+
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return None, []
+    except OSError as e:
+        return refused(f"cannot read file ({e.strerror})")
+    data, why = _read_regular_file(path)
+    if data is None:
+        return refused(f"the file {why}")
+    try:
+        doc = read_workflow_yaml(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        return refused("not UTF-8 text")
+    except WorkflowUnreadable as e:
+        at = re.fullmatch(r"line (\d+): (.*)", str(e), re.S)
+        return refused(at[2], int(at[1])) if at else refused(str(e))
+    if not isinstance(doc, dict) or set(doc) != {"version", "deps"}:
+        return refused("the top level must be exactly `version` and `deps`")
+    if doc["version"] != DEPS_VERSION:
+        return refused(f"version must be {DEPS_VERSION}, got {_show(doc['version'])}")
+    if not isinstance(doc["deps"], list):
+        return refused("deps must be a list (`deps: []` when empty)")
+    entries, problems, seen = [], [], {}
+    for number, raw in enumerate(doc["deps"], 1):
+        fields = raw if isinstance(raw, dict) else {}
+        repo, package = fields.get("repo"), fields.get("package")
+        label = f"entry {number} (repo {_show(repo or '?')}, package {_show(package or '?')})"
+        found = list(_entry_problems(raw))
+        if isinstance(repo, str) and isinstance(package, str) and package.strip():
+            first = seen.setdefault((repo, dep_name(_entry_eco(package), package)), number)
+            if first != number:
+                found.append(f"the same repo and package as entry {first}")
+        problems.extend(Problem(DEPS, 1, f"{label}: {message}") for message in found)
+        if not found:
+            entries.append(DepEntry(**fields))
+    return entries, problems
+
+
+class _Install(NamedTuple):
+    """How one install command reads its arguments. `rest` says which positional arguments are packages: `all`, only the
+    `first` (the rest belong to the tool it runs), or `none` (they are the command to run). The other fields are option
+    names: `values` take one that is no package, `flags` take none, `adds` name a package, `names` name the package the
+    positional command comes from, `local` install a folder, `lists` read a requirements file."""
+    eco: str
+    rest: str
+    values: str = ""
+    flags: str = ""
+    adds: str = ""
+    names: str = ""
+    local: str = ""
+    lists: str = ""
+
+
+_PIP_VALUES = ("-c --constraint -i --index-url --extra-index-url -f --find-links -t --target --prefix --root --python-version "
+               "--platform --implementation --abi --only-binary --no-binary --upgrade-strategy --progress-bar --src --log "
+               "--cache-dir --trusted-host --proxy --retries --timeout --report --config-settings -C --use-feature "
+               "--use-deprecated --exists-action --cert --client-cert")
+_PIP_FLAGS = ("-U --upgrade -q -qq --quiet -v -vv --verbose --user --no-cache-dir --no-deps --pre --force-reinstall "
+              "--ignore-installed -I --break-system-packages --disable-pip-version-check --require-hashes --no-build-isolation "
+              "--dry-run --no-warn-script-location --prefer-binary --no-index --no-input --isolated")
+_UV_VALUES = "-p --python --index --default-index -i --index-url --extra-index-url -f --find-links --index-strategy --cache-dir --link-mode --resolution"
+_UV_FLAGS = ("-q --quiet -v --verbose -U --upgrade --no-cache --system --break-system-packages --reinstall --force "
+             "--frozen --locked --no-sync --no-project --isolated --offline --refresh --compile-bytecode --no-progress "
+             "--no-deps --require-hashes --strict --all-extras --all-groups --no-dev --dev --exact --only-dev "
+             "--no-default-groups --all-packages --no-env-file --prerelease-allow --pre")
+_UVX = _Install("python", "first", _UV_VALUES, _UV_FLAGS, adds="--with --with-editable", names="--from", lists="--with-requirements")
+_NPM = _Install("npm", "all", "--prefix -w --workspace --registry --cache --tag --omit --include --loglevel --install-strategy --userconfig",
+                "-g --global -D --save-dev -S --save -E --save-exact --no-save --legacy-peer-deps -f --force --ignore-scripts "
+                "--no-audit --no-fund -s --silent --prefer-offline --offline --no-package-lock -O --save-optional -P --save-prod "
+                "--verbose --no-optional --production --foreground-scripts --engine-strict -q --quiet --unsafe-perm "
+                "--package-lock-only --no-progress --dry-run --workspaces")
+INSTALLS = {
+    ("pip", "install"): _Install("python", "all", _PIP_VALUES, _PIP_FLAGS, local="-e --editable", lists="-r --requirement"),
+    ("uv", "pip", "install"): _Install("python", "all", f"{_PIP_VALUES} {_UV_VALUES} --extra --group", f"{_PIP_FLAGS} {_UV_FLAGS}",
+                                       local="-e --editable", lists="-r --requirement"),
+    ("uv", "tool", "install"): _UVX._replace(rest="all"),
+    ("uv", "tool", "run"): _UVX,
+    ("uvx",): _UVX,
+    ("uv", "run"): _Install("python", "none", f"{_UV_VALUES} --extra --group --only-group --no-group --package --directory --project --env-file",
+                            f"{_UV_FLAGS} -m --module", adds="--with --with-editable", lists="--with-requirements"),
+    ("pipx", "install"): _Install("python", "all", "--python --suffix --pip-args --index-url",
+                                  "-f --force --include-deps --system-site-packages -q --quiet --verbose", adds="--preinstall"),
+    ("pipx", "run"): _Install("python", "first", "--python --pip-args --index-url", "--no-cache -q --quiet --verbose --system-site-packages",
+                              adds="--with", names="--spec"),
+    ("npm", "install"): _NPM, ("npm", "i"): _NPM, ("npm", "ci"): _NPM, ("npm", "add"): _NPM,
+    ("npx",): _Install("npm", "first", "--registry --cache --loglevel", "-y --yes -q --quiet --ignore-existing", names="-p --package"),
+}
+_COMMAND_PREFIXES = ("then", "do", "else", "elif", "if", "while", "until", "!", "{", "time", "exec", "command", "nohup", "sudo", "env")
+MAX_NESTED_COMMANDS = 8
+_UNREAD_COMMANDS = {("npm", "exec"), ("npm", "x"), ("npm", "install-test"), ("npm", "it"), ("npm", "install-ci-test"),
+                    ("npm", "update"), ("uv", "add"), ("uv", "pip", "sync"), ("pipx", "inject"), ("pipx", "install-all")}
+_UNREAD_INSTALLS = tuple((re.compile(head), re.compile(tail) if tail else None) for head, tail in (
+    (r"(?<![\w-])(?:uvx|npx)(?![\w-])", None), (r"(?<![\w-])pipx(?=\s)", r"\b(?:install|run)\b"),
+    (r"(?<![\w-])pip[0-9.]*(?=\s)", r"\binstall\b"), (r"(?<![\w-])npm(?=\s)", r"\b(?:install|i|ci|add)(?![\w-])"),
+    (r"(?<![\w-])uv(?=\s)", r"\binstall\b|--with\b|\btool\s+run\b")))
+_REPO_ITSELF = re.compile(r"\./?(?:\[[^\]]*\])?")
+_PYTHON_REQUIREMENT = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?:\s*\[[A-Za-z0-9._,\s-]*\])?\s*"
+                                 r"(?:(?:===|==|!=|~=|>=|<=|<|>)[^@:/]*|;.*|@[\w.+!*-]+)?", re.S)
+_NPM_REQUIREMENT = re.compile(r"((?:@[A-Za-z0-9~-][\w.~-]*/)?[A-Za-z0-9_~-][\w.~-]*)(?:@[^:/@]*)?", re.A)
+_ARCHIVES = (".whl", ".tar.gz", ".tgz", ".zip")
+_ACTION_USE = re.compile(r"[A-Za-z0-9][\w.-]*/[\w./-]+@[^\s@]+", re.A)
+
+
+def _may_install(text: str) -> bool:
+    for head, tail in _UNREAD_INSTALLS:
+        found = head.search(text)
+        if found and (tail is None or tail.search(text, found.end())):
+            return True
+    return False
+
+
+def _closing(text: str, start: int, opener: str) -> tuple[int | None, list[tuple[int, int]]]:
+    """Where the `"` or `$(` that `opener` names, opened at `start`, closes (None: it does not), and the span of each
+    `$( )` directly inside a double quote."""
+    open_, spans, begin, i = [opener[-1]], [], start, start + len(opener)
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 1
+        elif open_[-1] == '"':
+            if c == '"':
+                open_.pop()
+                if not open_:
+                    return i, spans
+            elif text.startswith("$(", i):
+                if len(open_) == 1:
+                    begin = i
+                open_.append("(")
+                i += 1
+        elif c == "'":
+            i = text.find("'", i + 1)
+            if i < 0:
+                break
+        elif c in "\"(":
+            open_.append(c)
+        elif c == ")":
+            open_.pop()
+            if not open_:
+                return i, spans
+            if len(open_) == 1:
+                spans.append((begin, i + 1))
+        i += 1
+    return None, spans
+
+
+def shell_commands(text: str, depth: int = 0) -> tuple[list[list[str]], list[str]]:
+    """The words of each command in a `run:` script, and what could not be split. Redirections and heredoc bodies are
+    left out; `${{ }}`, `$( )` and backticks stay in a word as characters no package name has. The commands inside a
+    substitution come last."""
+    text = re.sub(r"\$\{\{(?:(?!\$\{\{).)*?\}\}", "$EXPRESSION", text.replace("\r\n", "\n"), flags=re.S)
+    commands: list[list[str]] = [[]]
+    nested: list[list[str]] = []
+    doubts: list[str] = []
+    heredocs: list[str] = []
+    word: list[str] | None = None
+    redirected = False
+    i, end = 0, len(text)
+
+    def put(piece: str) -> None:
+        nonlocal word
+        if word is None:
+            word = []
+        word.append(piece)
+
+    def finish() -> None:
+        nonlocal word, redirected
+        if word is not None:
+            if not redirected:
+                commands[-1].append("".join(word))
+            word, redirected = None, False
+
+    def substitute(inner: str) -> str:
+        if depth >= MAX_NESTED_COMMANDS:
+            doubts.append("commands inside commands, nested too deep to read")
+        elif inner.strip():
+            found_commands, found_doubts = shell_commands(inner, depth + 1)
+            nested.extend(found_commands)
+            doubts.extend(found_doubts)
+        return "$SUBSTITUTION"
+
+    while i < end:
+        c = text[i]
+        if c == "\\":
+            if text[i + 1:i + 2] != "\n":
+                put(text[i + 1:i + 2])
+            i += 2
+            continue
+        if c in "\"'":
+            close, spans = _closing(text, i, '"') if c == '"' else (text.find("'", i + 1), [])
+            if close is None or close < 0:
+                doubts.append("a quote that does not end")
+                break
+            pieces, at = [], i + 1
+            for begin, after in spans:
+                pieces += [text[at:begin], substitute(text[begin + 2:after - 1])]
+                at = after
+            inner = "".join(pieces) + text[at:close]
+            if c == '"' and "`" in inner and _may_install(inner):
+                doubts.append("an install inside backticks")
+            put(re.sub(r'\\\n|\\([\\"$`])', lambda m: m[1] or "", inner) if c == '"' else inner)
+            i = close + 1
+            continue
+        if c == "`" or text.startswith("$(", i):
+            start = i + (1 if c == "`" else 2)
+            close = text.find("`", start) if c == "`" else _closing(text, i, "$(")[0]
+            if close is None or close < 0:
+                doubts.append("a command substitution that does not end")
+                break
+            put(substitute(text[start:close]))
+            i = close + 1
+            continue
+        if c == "#" and word is None:
+            while i < end and text[i] != "\n":
+                i += 1
+            continue
+        if c == "<" and text[i + 1:i + 2] == "<" and text[i + 2:i + 3] != "<":
+            finish()
+            found = re.compile(r"-?[ \t]*\\?(['\"]?)([\w.-]+)\1").match(text, i + 2)
+            if found is None:
+                doubts.append("a heredoc this command does not read")
+                break
+            heredocs.append(found[2])
+            i = found.end()
+            continue
+        if c in "<>" or (c == "&" and text[i + 1:i + 2] == ">"):
+            if word is not None and "".join(word).isdigit():
+                word = None
+            finish()
+            while i < end and text[i] in "<>&|":
+                i += 1
+            redirected = True
+            continue
+        if c in " \t\r":
+            finish()
+        elif c in "\n;&|()":
+            finish()
+            redirected = False
+            commands.append([])
+            if c == "\n":
+                for delimiter in heredocs:
+                    closing = re.compile(rf"^[ \t]*{re.escape(delimiter)}[ \t]*$", re.M).search(text, i + 1)
+                    if closing is None:
+                        doubts.append("a heredoc that does not end")
+                    body_end = closing.end() if closing else end
+                    if _may_install(text[i + 1:body_end]):
+                        doubts.append("an install inside a heredoc")
+                    i = body_end
+                heredocs = []
+        else:
+            put(c)
+        i += 1
+    finish()
+    return [words for words in commands + nested if words], doubts
+
+
+class _Uses:
+    """What one clone uses, and what could not be read."""
+
+    def __init__(self) -> None:
+        self.found: dict[tuple[str, str], set[str]] = {}
+        self.unclear: set[tuple[str, str]] = set()
+        self.failed = False
+
+    def add(self, eco: str, text: str, file: str) -> None:
+        self.found.setdefault((eco, _audit_text(dep_name(eco, text))), set()).add(_audit_text(file))
+
+    def doubt(self, file: str, why: str) -> None:
+        self.unclear.add((_audit_text(file), _audit_text(why)))
+
+    def broken(self, file: str, why: str) -> None:
+        self.doubt(file, why)
+        self.failed = True
+
+    def requirement(self, eco: str, text: str, file: str) -> None:
+        if _REPO_ITSELF.fullmatch(text):
+            return
+        match = (_PYTHON_REQUIREMENT if eco == "python" else _NPM_REQUIREMENT).fullmatch(text)
+        if match is None or text.lower().endswith(_ARCHIVES):
+            self.doubt(file, f"{text}: not a package name this command can read")
+        else:
+            self.add(eco, match[1], file)
+
+    def command(self, words: list[str], file: str) -> None:
+        for _ in range(MAX_NESTED_COMMANDS):
+            words = self.one_command(words, file)
+            if not words:
+                return
+        self.doubt(file, "commands that run commands, nested too deep to read")
+
+    def one_command(self, words: list[str], file: str) -> list[str]:
+        """Reads one command and returns the command it runs in turn, or nothing."""
+        start = 0
+        while start < len(words) and (words[start] in _COMMAND_PREFIXES or re.match(r"[A-Za-z_]\w*\+?=", words[start])):
+            start += 1
+        words = words[start:]
+        if not words:
+            return []
+        head, args = re.sub(r"\.(?:exe|cmd)$", "", words[0].rsplit("/", 1)[-1]), words[1:]
+        if re.fullmatch(r"python[0-9.]*", head):
+            at = next((n for n, a in enumerate(args) if a.startswith("-m") or not a.startswith("-")), len(args))
+            if at < len(args) and args[at].startswith("-m"):
+                module = args[at][2:] or "".join(args[at + 1:at + 2])
+                if module in ("pip", "pipx", "uv"):
+                    head, args = module, args[at + (1 if args[at][2:] else 2):]
+        if re.fullmatch(r"pip[0-9.]*", head):
+            head = "pip"
+        key, stuck, at = (head,), False, 0
+        while key not in INSTALLS and any(k[:len(key)] == key for k in INSTALLS):
+            while at < len(args) and args[at].startswith("-"):
+                name, equals, _ = args[at].partition("=")
+                if any(name in spec.values.split() for k, spec in INSTALLS.items() if k[0] == head):
+                    at += 1 if equals else 2
+                elif any(name in spec.flags.split() for k, spec in INSTALLS.items() if k[0] == head):
+                    at += 1
+                else:
+                    stuck = True
+                    break
+            if at >= len(args) or stuck:
+                break
+            key, at = key + (args[at],), at + 1
+        spec = INSTALLS.get(key)
+        if spec is not None:
+            return self.arguments(spec, args[at:], file)
+        joined = " ".join(words)
+        known_tool = not stuck and any(k[0] == head for k in INSTALLS)
+        hidden = ("$" in words[0] and (any(w in ("install", "add", "i") for w in words[1:]) or words[1:3] == ["tool", "run"])
+                  or known_tool and any("$" in part for part in key))
+        if hidden or key in _UNREAD_COMMANDS or (not known_tool and _may_install(joined)):
+            self.doubt(file, f"{joined}: may install something in a form this command does not read")
+        return []
+
+    def arguments(self, spec: _Install, args: list[str], file: str) -> list[str]:
+        options = {name: kind for kind in ("values", "flags", "adds", "names", "local", "lists")
+                   for name in getattr(spec, kind).split()}
+        named = False
+        at = 0
+        while at < len(args):
+            arg, at = args[at], at + 1
+            if arg == "--":
+                continue
+            if not arg.startswith("-") or arg == "-":
+                if spec.rest == "none":
+                    if "$" in arg and any(later.startswith("--with") for later in args[at:]):
+                        self.doubt(file, f"{arg}: a variable before --with, so what follows it is not read")
+                    return args[at - 1:]
+                if not named:
+                    self.requirement(spec.eco, arg, file)
+                if spec.rest == "first":
+                    break
+                continue
+            name, equals, value = arg.partition("=")
+            if name not in options and not arg.startswith("--") and len(arg) > 2 and options.get(arg[:2], "flags") != "flags":
+                name, equals, value = arg[:2], "=", arg[2:]
+            kind = options.get(name)
+            if kind is None:
+                self.doubt(file, f"{arg}: an option this command does not know, so what follows it is not read")
+                break
+            if kind == "flags":
+                continue
+            if not equals:
+                value, at = args[at] if at < len(args) else "", at + 1
+            if kind in ("adds", "names"):
+                named = named or kind == "names"
+                parts = re.findall(r"(?:\[[^\]]*\]?|[^,\[])+", value) if name.startswith("--with") else []
+                for part in parts or [value]:
+                    self.requirement(spec.eco, part, file)
+            elif kind == "lists":
+                self.doubt(file, f"{name} {value}: what a requirements file installs is not read")
+            elif kind == "local" and not _REPO_ITSELF.fullmatch(value):
+                self.doubt(file, f"{name} {value}: a local or remote install this command does not read")
+        return []
+
+
+def _default_shell(node: dict, usual: str) -> str:
+    """`defaults.run.shell` of a workflow or a job, else `usual`."""
+    for key in ("defaults", "run", "shell"):
+        node = node.get(key) if isinstance(node, dict) else None
+    return node if isinstance(node, str) else usual
+
+
+class _Clone:
+    def __init__(self, root: str) -> None:
+        self.root = root
+        self.uses = _Uses()
+        self.actions: set[str] = set()
+        self.workflows: set[str] = set()
+
+    def data(self, path: str, rel: str) -> bytes | None:
+        data, why = _read_regular_file(path)
+        if data is None:
+            self.uses.broken(rel, why)
+        return data
+
+    def yaml(self, path: str, rel: str) -> dict | None:
+        data = self.data(path, rel)
+        if data is None:
+            return None
+        try:
+            doc = read_workflow_yaml(data.decode("utf-8"))
+        except UnicodeDecodeError:
+            self.uses.broken(rel, "is not UTF-8 text")
+        except WorkflowUnreadable as e:
+            self.uses.broken(rel, str(e))
+        else:
+            if isinstance(doc, dict):
+                return doc
+            self.uses.broken(rel, "the top level is not a map")
+        return None
+
+    def exists(self, *parts: str) -> bool:
+        try:
+            os.lstat(os.path.join(self.root, *parts))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            return True
+        return True
+
+    def scan(self) -> _Uses:
+        files = _workflow_files(self.root)
+        self.workflows = {rel for rel, _, _ in files}
+        for rel, path, why in files:
+            if why is not None:
+                self.uses.broken(rel, why)
+                continue
+            doc = self.yaml(path, rel)
+            if doc is None:
+                continue
+            jobs = doc.get("jobs")
+            if not isinstance(jobs, dict) or not all(isinstance(job, dict) for job in jobs.values()):
+                self.uses.broken(rel, "there is no jobs map of maps")
+                continue
+            usual = _default_shell(doc, "")
+            for job in jobs.values():
+                if "uses" in job:
+                    self.use(job["uses"], rel, called=True)
+                if "steps" in job:
+                    self.steps(job["steps"], rel, _default_shell(job, usual))
+        self.pyproject()
+        self.package_json()
+        return self.uses
+
+    def steps(self, steps: object, rel: str, usual: str = "") -> None:
+        if not isinstance(steps, list) or not all(isinstance(step, dict) for step in steps):
+            self.uses.doubt(rel, "steps is not a list of maps")
+            return
+        for step in steps:
+            if "uses" in step:
+                self.use(step["uses"], rel)
+            if "run" not in step:
+                continue
+            script = step["run"]
+            if not isinstance(script, str):
+                self.uses.doubt(rel, "a run that is not text")
+            elif str(step.get("shell", usual)).startswith("python"):
+                if re.search(r"\b(?:pip[0-9.]*|pipx|uvx?|npm|npx)\b", script):
+                    self.uses.doubt(rel, "a run step in Python that names an installer")
+            else:
+                commands, doubts = shell_commands(script)
+                for why in doubts:
+                    self.uses.doubt(rel, why)
+                for words in commands:
+                    self.uses.command(words, rel)
+
+    def use(self, value: object, rel: str, called: bool = False) -> None:
+        if not isinstance(value, str) or "${{" in value or "\0" in value:
+            self.uses.doubt(rel, f"uses {value}: not a fixed name")
+        elif value == "." or value.startswith("./"):
+            parts = [part for part in value.split("/") if part not in ("", ".")]
+            if len(parts) > MAX_YAML_DEPTH:
+                self.uses.doubt(rel, f"uses {value}: a path too deep to read")
+                return
+            if ".." in parts:
+                self.uses.broken(rel, f"uses {value}: leaves the repo, so it is not read")
+            elif not called:
+                self.local_action(parts, rel, value)
+            elif "/".join(parts) not in self.workflows:
+                self.uses.doubt(rel, f"uses {value}: not a workflow file in the clone")
+        elif _ACTION_USE.fullmatch(value):
+            self.uses.add("action", value, rel)
+        else:
+            self.uses.doubt(rel, f"uses {value}: not an action this command reads")
+
+    def local_action(self, parts: list[str], rel: str, value: str) -> None:
+        for depth in range(1, len(parts) + 1):
+            if os.path.islink(os.path.join(self.root, *parts[:depth])):
+                self.uses.broken("/".join(parts[:depth]), "is a symbolic link, which this command does not follow")
+                return
+        name = next((n for n in ("action.yml", "action.yaml") if self.exists(*parts, n)), None)
+        if name is None:
+            self.uses.doubt(rel, f"uses {value}: no action.yml or action.yaml in the clone")
+            return
+        action = "/".join([*parts, name])
+        if action in self.actions:
+            return
+        if len(self.actions) >= MAX_WORKFLOWS:
+            raise AuditLimit(f"over {MAX_WORKFLOWS} local actions (audit-deps reads at most that many)")
+        self.actions.add(action)
+        doc = self.yaml(os.path.join(self.root, *parts, name), action)
+        if doc is None:
+            return
+        runs = doc.get("runs")
+        using = runs.get("using") if isinstance(runs, dict) else None
+        if using == "composite":
+            self.steps(runs.get("steps"), action)
+        elif using == "docker":
+            self.uses.doubt(action, "a docker action: what its image installs is not read")
+        elif not (isinstance(using, str) and using.startswith("node")):
+            self.uses.doubt(action, "runs.using is not composite, docker or node")
+
+    def pyproject(self) -> None:
+        rel = "pyproject.toml"
+        data = self.data(os.path.join(self.root, rel), rel) if self.exists(rel) else None
+        if data is None:
+            return
+        try:
+            import tomllib
+        except ImportError:
+            self.uses.broken(rel, "reading it needs Python 3.11 or later")
+            return
+        try:
+            groups = tomllib.loads(data.decode("utf-8")).get("dependency-groups", {})
+        except (ValueError, RecursionError):
+            self.uses.broken(rel, "is not UTF-8 TOML")
+            return
+        if not isinstance(groups, dict) or not all(isinstance(items, list) for items in groups.values()):
+            self.uses.broken(rel, "dependency-groups is not a table of lists")
+            return
+        for items in groups.values():
+            for item in items:
+                if isinstance(item, str):
+                    self.uses.requirement("python", item, rel)
+                elif not (isinstance(item, dict) and set(item) == {"include-group"}):
+                    self.uses.doubt(rel, "a dependency group entry that is neither text nor include-group")
+
+    def package_json(self) -> None:
+        rel = "package.json"
+        data = self.data(os.path.join(self.root, rel), rel) if self.exists(rel) else None
+        if data is None:
+            return
+        try:
+            doc = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError):
+            self.uses.broken(rel, "is not UTF-8 JSON")
+            return
+        dev = doc.get("devDependencies", {}) if isinstance(doc, dict) else None
+        if not isinstance(dev, dict):
+            self.uses.broken(rel, "devDependencies is not a map")
+            return
+        for name, spec in dev.items():
+            if isinstance(spec, str) and ":" not in spec and "/" not in spec and _NPM_REQUIREMENT.fullmatch(name):
+                self.uses.add("npm", name, rel)
+            else:
+                self.uses.doubt(rel, f"{name}: an alias, link or address, not a registry version")
+
+
+def deps_report(entries: list[DepEntry], uses: _Uses, repo: str, as_of: str) -> dict:
+    mine = sorted((e for e in entries if e.repo == repo), key=lambda e: e.package)
+    unregistered: dict[tuple[str, str], set[str]] = {}
+    used = set()
+    by_name: dict[tuple[str, str], list[DepEntry]] = {}
+    for e in mine:
+        for eco in ("action", "npm", "python"):
+            by_name.setdefault((eco, dep_name(eco, e.package)), []).append(e)
+    for (eco, name), files in uses.found.items():
+        rows = by_name.get((eco, name), [])
+        used.update(rows)
+        if not rows:
+            unregistered.setdefault((name, "action" if eco == "action" else "package"), set()).update(files)
+    return {"v": AUDIT_VERSION, "repo": repo, "as_of": as_of,
+            "unregistered": [{"name": name, "kind": kind, "files": sorted(files)}
+                             for (name, kind), files in sorted(unregistered.items())],
+            "unused": [asdict(e) for e in mine if e.scope != "runtime" and e not in used],
+            "past_review": [asdict(e) for e in mine if e.review_by < as_of],
+            "unclear": [{"file": file, "reason": why} for file, why in sorted(uses.unclear)]}
+
+
+def render_deps(report: dict) -> str:
+    sections = {
+        "unregistered": [f"{u['kind']} {u['name']} ({', '.join(u['files'])})" for u in report["unregistered"]],
+        "unused": [f"{e['package']} (scope {e['scope']})" for e in report["unused"]],
+        "past_review": [f"{e['package']} (review by {e['review_by']})" for e in report["past_review"]],
+        "unclear": [f"{u['file']}: {u['reason']}" for u in report["unclear"]],
+    }
+    lines = [f"audit-deps: {report['repo']} as of {report['as_of']}"]
+    for title, items in sections.items():
+        lines.append(f"{title.replace('_', ' ')}:" + ("" if items else " none"))
+        lines.extend(f"  {printable(item)}" for item in items)
+    return "\n".join(lines)
+
+
+def cmd_audit_deps(args: argparse.Namespace) -> int:
+    as_of = args.as_of or utc_stamp()[:10]
+    problem = None
+    if not os.path.isdir(args.repo_dir):
+        problem = f"not a directory: {args.repo_dir}"
+    elif not _REPO.fullmatch(args.repo):
+        problem = f"--repo must match [a-z0-9][a-z0-9-]*, got {_show(args.repo)}"
+    elif _day(as_of) is None:
+        problem = f"--as-of must be a real date like 2026-11-15, got {_show(as_of)}"
+    if problem is None:
+        entries, problems = read_deps(args.books)
+        if entries is None:
+            problem = f"no {DEPS} in {args.books}"
+        elif problems:
+            _print_problems(problems)
+            problem = f"{DEPS} fails check"
+    if problem is not None:
+        print(f"quality.py: {problem}", file=sys.stderr)
+        return 2
+    clone = _Clone(args.repo_dir)
+    try:
+        uses = clone.scan()
+    except AuditLimit as e:
+        print(f"quality.py: {_audit_text(e)}", file=sys.stderr)
+        return 1
+    report = deps_report(entries, uses, args.repo, as_of)
+    print(json.dumps(report, indent=2, sort_keys=True) if args.json else render_deps(report))
+    return 1 if uses.failed else 0
 
 
 # ---------------------------------------------------------------------------
@@ -6658,11 +7377,35 @@ Without `--json` it prints one block per workflow and one line per job. With `--
 - `summary`: `workflows`, `unreadable`, `jobs` (of readable workflows), `jobs_without_timeout` (`timeout_minutes` is `null`), `pull_request_workflows_without_cancel` (readable workflows that run on pull requests, whose workflow-level `cancel_in_progress` is `no` and that have a job whose own is `no`; `unknown` is never counted), `jobs_with_matrix`, `jobs_with_caching`, `path_filters`.
 
 `unknown` means the file does not say in a form this command reads exactly: an expression, or a shape it does not interpret. It is not a finding. Say so in a proposal and ask the human, or read the workflow.''',
+    "audit-deps": r'''```sh
+uv run --python 3.12 <skill dir>/scripts/quality.py audit-deps REPO_DIR --books BOOKS_DIR --repo NAME [--as-of YYYY-MM-DD] [--json]
+```
+
+Read-only. It compares what a clone at `REPO_DIR` uses with the rows of `BOOKS_DIR/deps.yaml` whose `repo` is `NAME` (the rules of the file: `quality.py help check`). It runs nothing from the clone, follows no symlink, and reads at most 1 MB per file, 200 workflows and 200 local actions.
+
+What it reads:
+
+- `uses:` on steps and on jobs, in `.github/workflows/*.yml|*.yaml`. For a step's `uses: ./path` it reads that folder's `action.yml` or `action.yaml` in the clone and the steps of a composite one.
+- `run:` text in those files: `pip install`, `python -m pip install`, `uv pip install`, `uv tool install`, `uv tool run`, `uvx`, `uv run --with`, `pipx install`, `pipx run`, `npm install`, `npm i`, `npm ci`, `npm add` and `npx`. Installing the repo itself (`.`, `.[extra]`, `-e .`) is no dependency. `npx NAME` is read as the package `NAME`, even when it is the program of a package installed earlier.
+- At the root only: every group in `pyproject.toml` `[dependency-groups]` and `devDependencies` in `package.json`.
+
+What it does not see: what a script, Makefile or Dockerfile that a workflow calls installs; runtime dependencies; extras under `optional-dependencies`; a program named by a Windows path with backslashes; other package managers (yarn, pnpm, poetry, apt, brew, gem, cargo, go) and `uv add`; `pyproject.toml` or `package.json` in a subfolder; what a remote action or reusable workflow installs itself.
+
+The result has `repo`, `as_of` (`--as-of`, else today in UTC), `v` (1) and four lists:
+
+- `unregistered`: `name`, `kind` (`action` or `package`) and the `files` it is in, for a use with no row. A row of any scope registers its package.
+- `unused`: this repo's `ci` and `dev` rows that nothing read uses. `runtime` rows are never listed, since runtime use is not read.
+- `past_review`: this repo's rows with `review_by` before `as_of`.
+- `unclear`: `file` and `reason`, for anything not read exactly (`npm exec`, `npm update`, `uv add`, `uv pip sync` and `pipx inject` among them): a variable or expression where a name goes, a requirements file, a URL or VCS link, an option the command does not know, a local action the clone lacks, and more. While it is not empty, `unregistered` may be short and `unused` may be wrong.
+
+Exit 0 when every file was readable, whatever was found: this command reports and never fails a build. Exit 1 when a file was unreadable (a symlink, over 1 MB, text the reader refuses, a path that leaves the repo, `pyproject.toml` on Python 3.10) or a limit was hit; only a limit prints no result. Exit 2 for a usage error, a missing `deps.yaml`, or one that `check` refuses.''',
     "check": r'''```sh
 uv run --python 3.12 <skill dir>/scripts/quality.py check BOOKS_DIR [--base origin/main]
 ```
 
 `BOOKS_DIR` is the books repo root. Prints one `path:line: message` per problem, then `ok, N rows, 0 problems` or `N problems`. It checks each file's header, types, ranges, uniqueness and sort order (`tests-weekly.csv`), that `failed <= runs` and `max_ms <= total_ms`, that `week` is a real ISO week and `evidence` a run link, that every `started` and `week` is in 2020 to 2099, that `python` is 3.0 to 3.99 without leading zeros, that no cell is over 1000 characters, or breaks the text hygiene rule (`quality.py help ingest`), that `watched.csv` has a unique `repo`, a unique `(github, workflow)`, a `github` like `OWNER/NAME` and a workflow, that `kinds.csv`, when it exists, has the header `repo,prefix,kind`, a watched `repo`, a dotted `prefix`, a known `kind`, no repeated `(repo, prefix)` and rows sorted by `(repo, prefix)`, and across files: every `failures.csv` row belongs to a run in `runs.csv` (same `evidence` and `python`, and the same `started`, `repo` and `sha`), and each run has exactly `min(failed, 200)` `failures.csv` rows. A missing `failures.csv` is a problem: the books repo adds it in the same PR that moves its pin to this version. The job books are checked only when they exist: exactly one of `jobs.csv` and `steps.csv` is a problem on the missing one; with both, `check` holds them to their header, stamps, positive integer `job_id` and `number`, `conclusion` matching `[a-z_]{0,30}`, empty or non-negative `queue_ms`, `total_ms` and `ms`, the same text hygiene (`quality.py help ingest`), uniqueness, that every step has a job with the same `(evidence, job_id)` and `repo`, and that a job's `failed_step_number`, when set, is a step of that job whose conclusion is `failure`; `ok, N rows` counts their rows. `repos.csv`, `volume.csv` and `pulls.csv` are checked only when they exist, as `quality.py help visibility`, `volume` and `pulls` say. With `--base REF`, `runs.csv` and `failures.csv` (and `jobs.csv`, `steps.csv`, `repos.csv`, `skill-uses.csv`, `volume.csv` and `pulls.csv`, which are new when absent at REF and removed when present at REF and gone now) may only grow: no earlier line may change or go away; `BOOKS_DIR` must then be the top level of its git work tree. A file with CRLF line endings or a UTF-8 BOM is rejected by name. `exit_code` is an integer from 0 to 255; `runs.csv` has no `complete` column. Run it before committing to the books.
+
+`deps.yaml`, the dependency register at the books root, is checked when it exists; its entries are not counted in `N rows`, and `fetch`, `ingest` and `summary` never read it. It is `version: 1` and `deps:`, a list of maps (`deps: []` when empty), in the YAML that `audit-ci` reads: block style, one line per value. Each entry has exactly `repo`, `package`, `scope`, `why`, `replaces`, `added` and `review_by`, all non-empty text under the hygiene rule, so write `nothing` rather than `-` when it replaces nothing. A scoped npm name starts with `@` and must be quoted (`package: "@scope/name"`). `package` is a bare name, with no version, `@ref`, extra or address. `repo` matches `[a-z0-9][a-z0-9-]*`. `scope` is `runtime`, `dev` or `ci`, and `runtime` is refused for `agent-ledger`, which is standard library only. `added` and `review_by` are real `YYYY-MM-DD` dates with `review_by` after `added`; neither is compared with today, so a check never starts failing because time passed. One entry per repo and package, whatever the spelling: a name with `@` first is npm, another with `/` is an action (letter case is ignored in both), and the rest are compared as Python names (PEP 503). A problem is `deps.yaml:LINE: entry N (repo ..., package ...): why`; only a line the reader refused has its own line number.
 
 Known limits:
 
@@ -6702,6 +7445,7 @@ COMMAND_TOPICS = {
     "book-skills": ("book-skills",),
     "migrate-skills": ("book-skills",),
     "audit-ci": ("audit-ci",),
+    "audit-deps": ("audit-deps",),
     "leak-check": ("leak-check",),
     "brief-check": ("brief-check",),
 }
@@ -7083,6 +7827,13 @@ def main(argv: list[str] | None = None) -> int:
     audit.add_argument("repo_dir", metavar="REPO_DIR")
     audit.add_argument("--json", action="store_true")
     audit.set_defaults(func=cmd_audit_ci)
+    deps = sub.add_parser("audit-deps", help="compare a repo clone with the books' dependency register, deps.yaml (read-only)")
+    deps.add_argument("repo_dir", metavar="REPO_DIR")
+    deps.add_argument("--books", required=True, metavar="BOOKS_DIR")
+    deps.add_argument("--repo", required=True, metavar="NAME", help="the repo's name in deps.yaml")
+    deps.add_argument("--as-of", metavar="YYYY-MM-DD", help="the day review_by is held against (default today, UTC)")
+    deps.add_argument("--json", action="store_true")
+    deps.set_defaults(func=cmd_audit_deps)
     leak = sub.add_parser("leak-check", help="look for what the books know about private repos in files that may go public (read-only)")
     leak.add_argument("books_dir", metavar="BOOKS_DIR")
     leak.add_argument("files", nargs="+", metavar="FILE", help="a text file, or - for stdin")
