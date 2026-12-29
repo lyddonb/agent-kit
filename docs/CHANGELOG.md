@@ -3,6 +3,13 @@
 
 What changed in each plugin release, newest first. In an agent, ask for `beau-help new`.
 
+## bstack 0.81.0 (2026-12-26)
+
+- Reviews fit the diff. `review_size.py` reads the change and answers `none`, `one` or `panel`, and Opening a PR runs it once. A change of 60 source lines or fewer gets no reviewer unless it is risky, most others get one, and only a large risky change (secrets, deploys, migrations, hooks) gets a panel.
+- The script prints the reviewer's brief. A finding counts only when this diff causes it, it happens today, and the reviewer ran it. Latent risks, areas checked and found fine, and second rounds are out.
+- `interrogate` runs two adversaries from two model families instead of every `reviewers` entry, and doesn't wait on a slow one. A governed run gets its tier's panel once, on its riskiest unit, instead of on every pull request.
+- Try: `Run `python3 <beau-mode skill folder>/scripts/review_size.py` on a branch before you open its pull request.`
+
 ## architecture 0.11.0 (2026-12-26)
 
 - `daily-survey.sh --cfo-repo OWNER/NAME` and `--quality-repo OWNER/NAME` copy the CFO's and the Quality Director's `summary --json` into the books as `inputs/cfo.json` and `inputs/quality.json`, so a cloud brief can judge an option against cash headroom. Both are off until you run `--install` again with them.

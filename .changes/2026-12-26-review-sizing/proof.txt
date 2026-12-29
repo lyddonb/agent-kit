@@ -1,0 +1,10 @@
+review_size.py over agent-kit's last 150 merged pull requests, by each one's file list:
+none 84, one 62, panel 4
+panel: 139 (commit gate hook), 145 (stop hook), 176 (push gate), 194 (leak gate in commit)
+
+The printed brief, given to one reviewer on pull request 237 as it was before its own review (c4280a3):
+one finding, reproduced on a real roadmap: next_roadmap_id counts another repo's ids in prose, so a file
+whose highest entry is R20 and which mentions "agent-kit R45" gets R46.
+The review that ran at the time reported eight findings on the same commit.
+
+The same brief, given to one reviewer on this change: three findings, all fixed in this change.
